@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // OpenCode 1.x only (secondary support): custom provider package via file://.
+  // Replace the path with where you unzipped this project on Windows.
+  "provider": {
+    "chemseddine201": {
+      "name": "شمس الدين 201",
+      "npm": "file:///C:/Users/YOU/opencode-chemseddine201/src/provider.js",
+      "models": {
+        "chemseddine201": { "name": "شمس الدين 201" }
+      }
+    }
+  }
+}

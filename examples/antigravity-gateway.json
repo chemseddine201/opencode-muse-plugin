@@ -1,0 +1,21 @@
+{
+  "gateway": {
+    "enabled": true,
+    "url": "http://127.0.0.1:8787",
+    "apiKey": "REPLACE_WITH_LOCAL_PROXY_TOKEN",
+    "wireProtocol": "openai"
+  },
+  "models": {
+    "defaultModelId": "chemseddine201",
+    "list": [
+      {
+        "modelId": "chemseddine201",
+        "displayName": "شمس الدين 201",
+        "provider": "openai",
+        "maxTokens": 200000,
+        "maxOutputTokens": 32000,
+        "supportsThinking": false
+      }
+    ]
+  }
+}

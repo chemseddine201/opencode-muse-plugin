@@ -1,0 +1,14 @@
+node_modules/
+.tmp-chemseddine201-*/
+*.zip
+*.tgz
+# Secrets — never commit
+token
+**/token
+*.token
+.env
+.env.*
+# Debug logs (may contain raw model replies)
+*.log
+debug*.txt
+*debug-log*

@@ -1,0 +1,11 @@
+name: Local Config
+version: 1.0.0
+schema: v1
+models:
+  - name: شمس الدين 201
+    provider: openai
+    model: chemseddine201
+    apiBase: http://127.0.0.1:8787/v1
+    apiKey: REPLACE_WITH_LOCAL_PROXY_TOKEN
+    roles: [chat, edit, apply]
+    capabilities: [tool_use]

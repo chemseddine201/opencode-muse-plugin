@@ -1,0 +1,19 @@
+[
+  {
+    "name": "شمس الدين 201",
+    "vendor": "customendpoint",
+    "apiKey": "REPLACE_WITH_LOCAL_PROXY_TOKEN",
+    "apiType": "chat-completions",
+    "models": [
+      {
+        "id": "chemseddine201",
+        "name": "شمس الدين 201",
+        "url": "http://127.0.0.1:8787/v1/chat/completions",
+        "toolCalling": true,
+        "vision": false,
+        "maxInputTokens": 200000,
+        "maxOutputTokens": 32000
+      }
+    ]
+  }
+]
