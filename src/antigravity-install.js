@@ -13,6 +13,7 @@ import {
   antigravitySettingsPath, extendBaseUrl, extendPort, mergeExtendSetting,
   removeExtendSetting,
 } from "./antigravity-extend.js";
+import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -132,12 +133,63 @@ export const EXTEND_WARNING = [
   "    npx opencode-muse-plugin restore-antigravity",
 ];
 
+
+/**
+ * Hub environment CLOUD_CODE_URL (IDE >= 2.6 copies jetski.cloudCodeUrl
+ * into the hub, but builds that read the env directly need it set
+ * beside the setting). User-level env only; previous value is backed
+ * up in extend state and restored on remove, only-if-ours.
+ * `runner(file, args)` is injectable for tests.
+ */
+export function hubEnvCommands(platform, action, url) {
+  if (platform === "win32") {
+    if (action === "get") return ["reg", ["query", "HKCU\\Environment", "/v", "CLOUD_CODE_URL"]];
+    if (action === "set") return ["reg", ["add", "HKCU\\Environment", "/v", "CLOUD_CODE_URL", "/t", "REG_SZ", "/d", url, "/f"]];
+    return ["reg", ["delete", "HKCU\\Environment", "/v", "CLOUD_CODE_URL", "/f"]];
+  }
+  if (platform === "darwin") {
+    if (action === "get") return ["launchctl", ["getenv", "CLOUD_CODE_URL"]];
+    if (action === "set") return ["launchctl", ["setenv", "CLOUD_CODE_URL", url]];
+    return ["launchctl", ["unsetenv", "CLOUD_CODE_URL"]];
+  }
+  if (action === "get") return ["systemctl", ["--user", "show-environment"]];
+  if (action === "set") return ["systemctl", ["--user", "set-environment", `CLOUD_CODE_URL=${url}`]];
+  return ["systemctl", ["--user", "unset-environment", "CLOUD_CODE_URL"]];
+}
+
+function defaultEnvRunner(file, args) {
+  const res = spawnSync(file, args, { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  return { status: res.status ?? 1, stdout: res.stdout ?? "", error: res.error ?? null };
+}
+
+export function readHubEnv({ platform = process.platform, runner = defaultEnvRunner } = {}) {
+  try {
+    const [file, args] = hubEnvCommands(platform, "get");
+    const res = runner(file, args);
+    if (res.status !== 0) return null;
+    const text = String(res.stdout ?? "");
+    if (platform === "win32") {
+      const m = /CLOUD_CODE_URL\s+REG_\w+\s+(\S+)/.exec(text);
+      return m ? m[1] : null;
+    }
+    if (platform === "darwin") return text.trim() || null;
+    const m = /^CLOUD_CODE_URL=(.*)$/m.exec(text);
+    return m ? m[1].trim() : null;
+  } catch { return null; }
+}
+
+function writeHubEnv({ platform, runner, url }) {
+  const [file, args] = hubEnvCommands(platform, url ? "set" : "unset", url);
+  const res = runner(file, args);
+  return res.status === 0;
+}
+
 /**
  * Apply extend mode: set jetski.cloudCodeUrl in Antigravity IDE
  * settings.json (timestamped backup first, path printed) and remember the
  * previous value so restore can put it back exactly.
  */
-export function applyAntigravityExtend({ platform = process.platform, env = process.env, home = homedir(), port, dryRun = false, log = (l) => console.log(l), now = () => new Date(), settingsPath = null } = {}) {
+export function applyAntigravityExtend({ platform = process.platform, env = process.env, home = homedir(), port, dryRun = false, log = (l) => console.log(l), now = () => new Date(), settingsPath = null, envRunner = defaultEnvRunner } = {}) {
   const path = settingsPath || antigravitySettingsPath(platform, env, home);
   const url = extendBaseUrl(extendPort(env, port ?? undefined));
   const result = { path, url, changed: false, backupPath: null, previousValue: null, dryRun, detected: existsSync(path) };
@@ -150,29 +202,44 @@ export function applyAntigravityExtend({ platform = process.platform, env = proc
     log("  If your Antigravity build ignores jetski.cloudCodeUrl, Muse Desktop");
     log("  simply will not appear; restore-antigravity removes the setting.");
   }
-  if (!merged.changed) {
-    log(`✓ Antigravity extend: already set (${path} -> ${url})`);
-    return result;
-  }
+  const previousEnv = readHubEnv({ platform, runner: envRunner });
+  result.cloudCodeUrl = url;
+  result.cloudCodeUrlPrevious = previousEnv === url
+    ? (readExtendState(env, home)?.cloudCodeUrlPrevious ?? null)
+    : previousEnv;
   if (dryRun) {
     log(`[dry-run] Would back up and set jetski.cloudCodeUrl=${url} in ${path}` +
       (merged.previousValue != null ? ` (previous value: ${JSON.stringify(merged.previousValue)})` : ""));
+    log(`[dry-run] Would set hub env CLOUD_CODE_URL=${url}` +
+      (previousEnv != null && previousEnv !== url
+        ? ` (previous value backed up: ${previousEnv})` : ""));
+    return result;
+  }
+  if (!merged.changed && previousEnv === url) {
+    log(`✓ Antigravity extend: already set (${path} -> ${url}, CLOUD_CODE_URL set)`);
     return result;
   }
   mkdirSync(dirname(path), { recursive: true });
-  if (existingText) {
+  if (merged.changed && existingText) {
     const stamp = now().toISOString().replace(/[:.]/g, "-");
     result.backupPath = `${path}.bak-${stamp}`;
     writeFileSync(result.backupPath, existingText);
     log(`  Backup written before modifying: ${result.backupPath}`);
-  } else {
+  } else if (merged.changed) {
     log("  Created new file (nothing existed to back up).");
   }
-  writeFileSync(path, merged.text);
+  if (merged.changed) writeFileSync(path, merged.text);
+  result.cloudCodeUrlSet = previousEnv === url
+    || writeHubEnv({ platform, runner: envRunner, url });
+  if (!result.cloudCodeUrlSet) {
+    log("! Could not set hub env CLOUD_CODE_URL automatically; set it yourself:");
+    log(`    CLOUD_CODE_URL=${url}`);
+  }
   mkdirSync(appConfigDir(env, home), { recursive: true });
   writeFileSync(extendStatePath(env, home), JSON.stringify({
     settingsPath: path, url, previousValue: merged.previousValue,
     backupPath: result.backupPath, installedAt: now().toISOString(),
+    cloudCodeUrl: url, cloudCodeUrlPrevious: result.cloudCodeUrlPrevious,
   }, null, 2) + "\n", { mode: 0o600 });
   log(`✓ Antigravity extend: jetski.cloudCodeUrl set to ${url} in ${path}`);
   log("  Native Antigravity models and the default model are untouched.");
@@ -180,33 +247,60 @@ export function applyAntigravityExtend({ platform = process.platform, env = proc
 }
 
 /** Undo extend mode only: restore/remove our jetski.cloudCodeUrl. */
-export function removeAntigravityExtend({ platform = process.platform, env = process.env, home = homedir(), port, dryRun = false, log = (l) => console.log(l), now = () => new Date(), settingsPath = null } = {}) {
+export function removeAntigravityExtend({ platform = process.platform, env = process.env, home = homedir(), port, dryRun = false, log = (l) => console.log(l), now = () => new Date(), settingsPath = null, envRunner = defaultEnvRunner } = {}) {
   const state = readExtendState(env, home);
   const path = settingsPath || state?.settingsPath || antigravitySettingsPath(platform, env, home);
   const url = state?.url || extendBaseUrl(extendPort(env, port ?? undefined));
   const result = { path, url, changed: false, action: null, backupPath: null, dryRun };
-  if (!existsSync(path)) return result;
-  const existingText = readFileSync(path, "utf8");
-  const removed = removeExtendSetting(existingText, {
-    url, previousValue: state?.previousValue ?? null,
-  });
-  if (!removed.changed) return result;
+  const existingText = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const removed = existingText
+    ? removeExtendSetting(existingText, {
+      url, previousValue: state?.previousValue ?? null,
+    })
+    : { changed: false, action: null };
+  // Hub env: restore the backed-up previous value, but only when the
+  // current value is still ours (never touch a user-set value).
+  const envOurs = state?.cloudCodeUrl
+    ? readHubEnv({ platform, runner: envRunner }) === state.cloudCodeUrl
+    : false;
+  if (!removed.changed && !envOurs) return result;
   result.changed = true;
   result.action = removed.action;
+  result.cloudCodeUrlRemoved = envOurs;
   if (dryRun) {
-    log(`[dry-run] Would ${removed.action === "restored-previous" ? "restore the previous jetski.cloudCodeUrl" : "remove jetski.cloudCodeUrl"} in ${path}.`);
+    if (removed.changed) {
+      log(`[dry-run] Would ${removed.action === "restored-previous" ? "restore the previous jetski.cloudCodeUrl" : "remove jetski.cloudCodeUrl"} in ${path}.`);
+    }
+    if (envOurs) {
+      log(state.cloudCodeUrlPrevious
+        ? `[dry-run] Would restore hub env CLOUD_CODE_URL=${state.cloudCodeUrlPrevious}.`
+        : "[dry-run] Would remove hub env CLOUD_CODE_URL (ours).");
+    }
     return result;
   }
-  const stamp = now().toISOString().replace(/[:.]/g, "-");
-  result.backupPath = `${path}.bak-${stamp}`;
-  writeFileSync(result.backupPath, existingText);
-  writeFileSync(path, removed.text);
+  if (removed.changed) {
+    const stamp = now().toISOString().replace(/[:.]/g, "-");
+    result.backupPath = `${path}.bak-${stamp}`;
+    writeFileSync(result.backupPath, existingText);
+    writeFileSync(path, removed.text);
+  }
+  if (envOurs) {
+    writeHubEnv({ platform, runner: envRunner,
+      url: state.cloudCodeUrlPrevious ?? null });
+  }
   try { writeFileSync(extendStatePath(env, home), "{}\n"); } catch { /* state is best-effort */ }
   log(`✓ Antigravity extend removed (${path}): ` +
     (removed.action === "restored-previous"
       ? "previous jetski.cloudCodeUrl restored."
       : "jetski.cloudCodeUrl removed; Antigravity talks to Google directly again."));
-  log(`  Backup of the previous file kept: ${result.backupPath}`);
+  if (envOurs) {
+    log(state.cloudCodeUrlPrevious
+      ? "  Hub env CLOUD_CODE_URL restored to its previous value."
+      : "  Hub env CLOUD_CODE_URL removed (was ours).");
+  }
+  if (result.backupPath) {
+    log(`  Backup of the previous file kept: ${result.backupPath}`);
+  }
   return result;
 }
 

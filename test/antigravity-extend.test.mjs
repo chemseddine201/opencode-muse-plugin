@@ -78,7 +78,7 @@ test("injectExtendModel preserves native models, order and default", () => {
   assert.equal(out.models["gemini-x"].quotaInfo.remainingFraction, 0.5);
   assert.equal(out.defaultAgentModelId, "gemini-x");
   assert.deepEqual(out.agentModelSorts[0].groups[0].modelIds,
-    ["gemini-x", "claude-y", "muse-desktop"]);
+    ["gemini-x", "claude-y", "muse-desktop-medium"]);
   assert.equal(out.models["muse-desktop"].displayName, "Muse Desktop");
   // M334 is taken by a native model, so allocation skips to M335.
   assert.equal(out.models["muse-desktop"].model, "MODEL_PLACEHOLDER_M335");
@@ -177,6 +177,25 @@ test("extend proxy: catalog forwarded with OAuth, injected; native passthrough; 
   });
 });
 
+function fakeEnvRunner(state = { value: null }) {
+  return (file, args) => {
+    const joined = args.join(" ");
+    if (/show-environment|getenv|query/.test(joined)) {
+      return { status: 0, stdout: state.value ? `CLOUD_CODE_URL=${state.value}\n` : "", stderr: "" };
+    }
+    if (/set-environment|setenv|add/.test(joined)) {
+      const m = /CLOUD_CODE_URL=(\S+)/.exec(joined) ?? /(http:\/\/\S+)$/.exec(joined);
+      state.value = m ? m[1] : state.value;
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (/unset-environment|unsetenv|delete/.test(joined)) {
+      state.value = null;
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+}
+
 function fakeRunner() {
   return (file, args) => {
     if (file === "muse-cli") return { status: 0, stdout: "ok", stderr: "" };
@@ -209,8 +228,10 @@ test("default install writes nothing Antigravity-related (extend is opt-in only)
 test("extend install backs up settings, sets URL, warns; restore removes only ours", () => {
   const { home, settingsPath } = tempHomeWithSettings();
   const lines = [];
+  const envState = { value: "http://previous.example" };
+  const envRunner = fakeEnvRunner(envState);
   const summary = install({
-    home, env: {}, platform: "linux", runner: fakeRunner(),
+    home, env: {}, platform: "linux", runner: fakeRunner(), envRunner,
     log: (l) => lines.push(l), extendAntigravity: true,
     configPath: join(home, ".config", "opencode", "opencode.jsonc"),
   });
@@ -224,13 +245,22 @@ test("extend install backs up settings, sets URL, warns; restore removes only ou
   assert.equal(settings["editor.fontSize"], 14);
   assert.ok(lines.some((l) => /UNOFFICIAL/.test(l) && /suspended/.test(lines.join("\n"))));
   assert.ok(lines.some((l) => l.includes("serve-extend")));
+  // Hub env set to ours, previous value backed up in state.
+  assert.equal(envState.value, URL);
+  assert.equal(summary.antigravityExtend.cloudCodeUrlPrevious,
+    "http://previous.example");
 
-  const restored = restoreAntigravity({ home, env: {}, platform: "linux", log: () => {} });
+  const restored = restoreAntigravity({
+    home, env: {}, platform: "linux", log: () => {}, envRunner });
+  // Previous hub env restored (only-if-ours removal).
+  assert.equal(envState.value, "http://previous.example");
   assert.equal(restored.extend.changed, true);
   assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), { "editor.fontSize": 14 });
   // Second restore is a safe no-op.
-  const again = restoreAntigravity({ home, env: {}, platform: "linux", log: () => {} });
+  const again = restoreAntigravity({
+    home, env: {}, platform: "linux", log: () => {}, envRunner });
   assert.equal(again.extend.changed, false);
+  assert.equal(envState.value, "http://previous.example");
 });
 
 test("extend + with-antigravity together is refused; dry-run writes nothing", () => {
@@ -243,6 +273,7 @@ test("extend + with-antigravity together is refused; dry-run writes nothing", ()
   const before = readFileSync(settingsPath, "utf8");
   const summary = install({
     dryRun: true, home, env: {}, platform: "linux", runner: fakeRunner(),
+    envRunner: fakeEnvRunner(),
     log: () => {}, extendAntigravity: true,
     configPath: join(home, ".config", "opencode", "opencode.jsonc"),
   });
@@ -326,8 +357,8 @@ test("catalog failover: daily empty -> production native; logs redacted; placeho
   assert.equal(readPlaceholderState(statePath), "MODEL_PLACEHOLDER_M334");
   const joined = logs.join("\n");
   assert.doesNotMatch(joined, /OAUTHSECRET|QUERYSECRET|PROJECTSECRET|Bearer/);
-  assert.match(joined, /upstream=daily nativeModels=0 injected=no sorts=0 .*error=EmptyNativeCatalog/);
-  assert.match(joined, /upstream=production nativeModels=1 injected=yes/);
+  assert.match(joined, /upstream=daily upstreamUrl=https:\/\/daily-cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels nativeModels=0 injected=no sorts=0 .*error=EmptyNativeCatalog/);
+  assert.match(joined, /upstream=production upstreamUrl=https:\/\/cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels nativeModels=1 injected=yes/);
 });
 
 test("catalog error/empty on both upstreams: no injection, upstream passed through", async () => {
@@ -408,12 +439,15 @@ test("loadCodeAssist failover on production 5xx; native generation never retried
   assert.match(generationCalls[0], /daily-cloudcode/);
 });
 
-test("injectExtendModel clones native entry shape, omits quota, fills every display list", () => {
+test("injectExtendModel clones shape, explicit fields, natives byte-identical", () => {
   const catalog = {
     models: {
       "gemini-x": {
         displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16",
         supportsImages: true, supportsThinking: true, thinkingBudget: 1024,
+        thinkingLevel: 2, apiProvider: "API_PROVIDER_OTHER",
+        nested: { checkpoint: "gemini-x", slot: "MODEL_PLACEHOLDER_M16" },
+        modelExperiments: { checkpoint: "gemini-x" },
         recommended: false, maxTokens: 1048576, maxOutputTokens: 65536,
         quotaInfo: { remainingFraction: 0.5 }, disabled: false,
         description: "native", isInternal: false, supportsVideo: true,
@@ -447,7 +481,22 @@ test("injectExtendModel clones native entry shape, omits quota, fills every disp
   assert.equal(out.models["muse-desktop-low"].model, "MODEL_PLACEHOLDER_M336");
   assert.equal(out.models["muse-desktop-high"].model, "MODEL_PLACEHOLDER_M337");
   assert.equal(out.models["muse-desktop-medium"].model, "MODEL_PLACEHOLDER_M338");
-  assert.equal(out.models["muse-desktop-medium"].displayName, "Muse Desktop");
+  assert.equal(out.models["muse-desktop-medium"].displayName, "Muse Desktop Medium");
+  assert.equal(out.models["muse-desktop-low"].displayName, "Muse Desktop Low");
+  assert.equal(out.models["muse-desktop-high"].displayName, "Muse Desktop High");
+  // thinkingLevel stays numeric 1/2/3 (int32 in the real schema).
+  assert.equal(entry.thinkingLevel, 2);
+  assert.equal(out.models["muse-desktop-low"].thinkingLevel, 1);
+  assert.equal(out.models["muse-desktop-medium"].thinkingLevel, 2);
+  assert.equal(out.models["muse-desktop-high"].thinkingLevel, 3);
+  // Explicit add-model recipe fields.
+  assert.equal(entry.apiProvider, "API_PROVIDER_GOOGLE_GEMINI");
+  assert.equal(entry.modelProvider, "MODEL_PROVIDER_GOOGLE");
+  assert.equal(entry.tokenizerType, "LLAMA_WITH_SPECIAL");
+  assert.deepEqual(entry.supportedMimeTypes, ["text/plain"]);
+  // Nested native-pointing fields stripped; experiments point at self.
+  assert.deepEqual(entry.nested, {});
+  assert.deepEqual(entry.modelExperiments, { checkpoint: "muse-desktop" });
   assert.equal(entry.maxTokens, 1048576);
   assert.equal(entry.maxOutputTokens, 65536);
   assert.equal(entry.supportsVideo, true);
@@ -467,28 +516,20 @@ test("injectExtendModel clones native entry shape, omits quota, fills every disp
   assert.equal(out.defaultAgentModelId, "gemini-x");
   // Every sort group/list gains our id, natives keep their order.
   assert.deepEqual(out.agentModelSorts[0].groups[0].modelIds,
-    ["gemini-x", "muse-desktop"]);
+    ["gemini-x", "muse-desktop-medium"]);
   assert.deepEqual(out.agentModelSorts[0].groups[1].modelIds,
-    ["claude-y", "gemini-x-high", "muse-desktop"]);
-  assert.deepEqual(out.agentModelSorts[1].modelIds, ["claude-y", "muse-desktop"]);
-  // Own groupedModels group cloned from the native variant list, and
-  // our id appended as a variant inside the existing native group
-  // (native variants keep their order, ours last).
-  assert.deepEqual(out.groupedModels["gemini-x"].variants, [
-    { modelId: "gemini-x", thinkingLevel: "LOW" },
-    { modelId: "gemini-x-high", thinkingLevel: "HIGH" },
-    { modelId: "muse-desktop-medium", thinkingLevel: "MEDIUM" }]);
-  assert.deepEqual(out.commandModelIds, ["gemini-x", "claude-y", "muse-desktop"]);
+    ["claude-y", "gemini-x-high", "muse-desktop-medium"]);
+  assert.deepEqual(out.agentModelSorts[1].modelIds,
+    ["claude-y", "muse-desktop-medium"]);
+  // Native group and role lists byte-identical; only our own group added.
+  assert.deepEqual(out.groupedModels["gemini-x"], catalog.groupedModels["gemini-x"]);
+  assert.deepEqual(out.commandModelIds, catalog.commandModelIds);
   assert.deepEqual(out.groupedModels["muse-desktop"].variants, [
     { modelId: "muse-desktop-low", thinkingLevel: "LOW" },
     { modelId: "muse-desktop-medium", thinkingLevel: "MEDIUM" },
     { modelId: "muse-desktop-high", thinkingLevel: "HIGH" }]);
-  // Every tiered list appended; web-search list deliberately untouched.
-  assert.deepEqual(out.tieredModelIds, {
-    flash: ["gemini-x", "muse-desktop"],
-    pro: ["claude-y", "muse-desktop"],
-    flashLite: ["muse-desktop"],
-  });
+  // tieredModelIds byte-identical (routing, not picker).
+  assert.deepEqual(out.tieredModelIds, catalog.tieredModelIds);
   assert.deepEqual(out.webSearchModelIds, ["gemini-x"]);
   // Input untouched and injection idempotent (no duplicates anywhere).
   assert.equal("muse-desktop" in catalog.models, false);
@@ -541,11 +582,12 @@ test("extend proxy catalog log carries structure counts, still redacted", async 
     assert.ok(catalog.models["muse-desktop"]);
     assert.deepEqual(catalog.groupedModels["muse-desktop"].variants,
       ["muse-desktop-low", "muse-desktop-medium", "muse-desktop-high"]);
-    assert.deepEqual(catalog.tieredModelIds.flash, ["gemini-x", "muse-desktop"]);
+    assert.deepEqual(catalog.tieredModelIds.flash, ["gemini-x"]);
   }, { logger: (line) => logs.push(line) });
   const joined = logs.join("\n");
   assert.match(joined, /injected=yes sorts=1 sortGroups=1 groupedModels=1 tieredModelIds=1 webSearchModelIds=0/);
-  assert.match(joined, /placeholder=MODEL_PLACEHOLDER_M\d+ inSorts=yes inGrouped=yes inTiered=yes/);
+  assert.match(joined, /placeholder=MODEL_PLACEHOLDER_M\d+ inSorts=yes inGrouped=yes inTiered=no inOtherLists=no thinkingLevelType=- sortIdPattern=base/);
+  assert.match(joined, /upstreamUrl=https:\/\/daily-cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels/);
   assert.match(joined, /groupSizes=[0-9,]+ groupedFields=[A-Za-z0-9_:,]+ entryFields=[A-Za-z,]+/);
   assert.doesNotMatch(joined, /OAUTHSECRET|PROJECTSECRET|gemini-x/);
 });
@@ -576,16 +618,9 @@ test("groupedModels referencing placeholders under unknown fields retarget to us
   };
   const out = injectExtendModel(catalog);
   const slot = out.models["muse-desktop"].model;
-  // Appended inside native groups, natives/order/default untouched.
-  assert.deepEqual(out.groupedModels["family-a"].members.slice(0, 2),
-    catalog.groupedModels["family-a"].members);
-  assert.equal(out.groupedModels["family-a"].members[2].model,
-    out.models["muse-desktop-medium"].model);
-  assert.deepEqual(out.groupedModels["family-a"].nested.choices,
-    ["MODEL_PLACEHOLDER_M18", out.models["muse-desktop-medium"].model]);
-  assert.deepEqual(out.groupedModels["family-b"].tiers,
-    [{ ref: "claude-y", effort: "MEDIUM" },
-     { ref: "muse-desktop-medium", effort: "MEDIUM" }]);
+  // Native groups byte-identical.
+  assert.deepEqual(out.groupedModels["family-a"], catalog.groupedModels["family-a"]);
+  assert.deepEqual(out.groupedModels["family-b"], catalog.groupedModels["family-b"]);
   assert.equal(out.defaultAgentModelId, "gemini-x");
   assert.deepEqual(Object.keys(out.models).slice(0, 3),
     ["gemini-x", "gemini-x-high", "claude-y"]);
@@ -628,10 +663,10 @@ test("real groupedModels shape: base-id key, thinkingGroup values, no refs", asy
   });
   const catalog = {
     models: {
-      "gemini-x-low": { displayName: "Gemini X Low", model: "MODEL_PLACEHOLDER_M16", thinkingLevel: "LOW" },
-      "gemini-x-medium": { displayName: "Gemini X Medium", model: "MODEL_PLACEHOLDER_M17", thinkingLevel: "MEDIUM" },
-      "gemini-x-high": { displayName: "Gemini X High", model: "MODEL_PLACEHOLDER_M18", thinkingLevel: "HIGH" },
-      "claude-y-medium": { displayName: "Claude Y Medium", model: "MODEL_PLACEHOLDER_M19", thinkingLevel: "MEDIUM" },
+      "gemini-x-low": { displayName: "Gemini X Low", model: "MODEL_PLACEHOLDER_M16", thinkingLevel: 1 },
+      "gemini-x-medium": { displayName: "Gemini X Medium", model: "MODEL_PLACEHOLDER_M17", thinkingLevel: 2 },
+      "gemini-x-high": { displayName: "Gemini X High", model: "MODEL_PLACEHOLDER_M18", thinkingLevel: 3 },
+      "claude-y-medium": { displayName: "Claude Y Medium", model: "MODEL_PLACEHOLDER_M19", thinkingLevel: 2 },
     },
     defaultAgentModelId: "gemini-x-medium",
     agentModelSorts: [{ groups: [{ modelIds: ["gemini-x-medium"] }] }],
@@ -644,19 +679,28 @@ test("real groupedModels shape: base-id key, thinkingGroup values, no refs", asy
   const out = injectExtendModel(catalog);
   // Per-level ids like native families, each with its own slot;
   // primary muse-desktop slot stays first/stable.
-  for (const id of ["muse-desktop", "muse-desktop-low",
-    "muse-desktop-medium", "muse-desktop-high"]) {
-    assert.ok(out.models[id], id);
-    assert.equal(out.models[id].displayName, "Muse Desktop");
-  }
+  assert.equal(out.models["muse-desktop"].displayName, "Muse Desktop");
+  assert.equal(out.models["muse-desktop-low"].displayName, "Muse Desktop Low");
+  assert.equal(out.models["muse-desktop-medium"].displayName, "Muse Desktop Medium");
+  assert.equal(out.models["muse-desktop-high"].displayName, "Muse Desktop High");
   assert.equal(new Set(["muse-desktop", "muse-desktop-low",
     "muse-desktop-medium", "muse-desktop-high"]
     .map((id) => out.models[id].model)).size, 4);
-  assert.equal(out.models["muse-desktop-medium"].thinkingLevel, "MEDIUM");
+  assert.equal(out.models["muse-desktop-low"].thinkingLevel, 1);
+  assert.equal(out.models["muse-desktop-medium"].thinkingLevel, 2);
+  assert.equal(out.models["muse-desktop-high"].thinkingLevel, 3);
+  assert.deepEqual(out.tieredModelIds, catalog.tieredModelIds);
+  assert.deepEqual(out.agentModelSorts[0].groups[0].modelIds,
+    ["gemini-x-medium", "muse-desktop-medium"]);
   // Own group keyed by base id, named ours, 3-level template preferred;
   // native groups/order/default untouched.
-  assert.deepEqual(out.groupedModels["muse-desktop"],
-    group("Muse Desktop", ["LOW", "MEDIUM", "HIGH"]));
+  const { thinkingSuffix, ...ownGroup } = out.groupedModels["muse-desktop"];
+  assert.equal(thinkingSuffix, undefined);
+  assert.deepEqual(ownGroup, {
+    displayName: "Muse Desktop",
+    supportedThinkingLevels: ["LOW", "MEDIUM", "HIGH"],
+    thinkingDisplayName: "Thinking",
+  });
   assert.deepEqual(out.groupedModels["gemini-x"], catalog.groupedModels["gemini-x"]);
   assert.deepEqual(out.groupedModels["claude-y"], catalog.groupedModels["claude-y"]);
   assert.deepEqual(Object.keys(out.models).slice(0, 4), Object.keys(catalog.models));

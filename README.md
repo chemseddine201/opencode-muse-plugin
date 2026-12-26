@@ -2,30 +2,50 @@
 
 **English** | [العربية](#النسخة-العربية)
 
+**OpenCode Muse plugin: use your personal Muse agent in OpenCode, VS Code
+and Antigravity via muse-cli — no Muse Code subscription or API key.**
+
+```bash
+npx opencode-muse-plugin install
+```
+
+Then restart OpenCode and pick **Muse Desktop** via `/models`, or run:
+
+```bash
+opencode run --model opencode-muse-plugin/muse-desktop "Explain this repo"
+```
+
+It works through the community
+[`muse-cli`](https://github.com/nikships/muse-cli), which talks to your own
+muse.ai account; usage counts against your personal Muse quota.
+Also works in **Continue, Cline**, and any editor that supports a custom
+OpenAI-compatible endpoint.
+
+### How is this different from Muse Code plugins?
+
+| | This plugin | Muse Code subscription plugins |
+|---|---|---|
+| Account | Your personal muse.ai agent | Muse Code subscription |
+| Transport | Community `muse-cli` text send | Official Muse CLI / Meta API |
+| Streaming | Buffered (full reply, then emitted) | Native token streaming |
+| Tool calls | Strict-JSON text envelope, editor executes | Native structured tool calls |
+| Model catalog | Muse Desktop only (no discovery source yet) | Account catalog with variants |
+| Editors | OpenCode, VS Code, Antigravity, Continue, Cline | Mostly OpenCode |
+
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.8.6.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.7.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.8.6, or run
+> versions. If you already hit the bug, install/update to 0.8.7, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
 > section and this plugin's model from `models.list`, restore
 > `defaultModelId`, or restore the timestamped `.bak-*` backup next to
 > that file.
-
-Use **your personal [muse.ai](https://muse.ai) agent** as a coding
-model — **Muse Desktop** — inside **OpenCode, VS Code, Antigravity,
-Continue, Cline**, and any editor that supports a custom OpenAI-compatible
-endpoint.
-
-It works through the community
-[`muse-cli`](https://github.com/nikships/muse-cli), which talks to your own
-Muse account. No Muse Code subscription and no API key are involved;
-usage counts against your personal Muse quota.
 
 > **Unofficial.** This is a community project by
 > [chemseddine201](https://github.com/chemseddine201). It is not affiliated
@@ -283,8 +303,9 @@ npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
 ```
 
 How it works: the installer sets `jetski.cloudCodeUrl` in Antigravity
-IDE's `settings.json` (timestamped backup first, path printed; any
-previous value is remembered for restore) to a local extend proxy
+IDE's `settings.json` and hub env `CLOUD_CODE_URL` (timestamped backup
+first, path printed; any previous values are remembered for restore)
+to a local extend proxy
 (`127.0.0.1:8788`). That proxy forwards Antigravity's Cloud Code
 traffic to Google untouched — including your OAuth headers — except it
 injects Muse Desktop into the model catalog response, and routes only
@@ -292,58 +313,41 @@ Muse Desktop generation requests to this plugin's local proxy
 (`serve-extend` starts both). If the extend proxy is not running,
 Antigravity cannot reach Cloud Code at all: start `serve-extend`, or
 undo with `restore-antigravity` (below), which also removes/restores
-the `jetski.cloudCodeUrl` setting.
+the `jetski.cloudCodeUrl` setting and `CLOUD_CODE_URL` env.
 
 
-Since 0.8.2, `serve-extend` prints safe request logs only
-(method/path/status/upstream label/native model count/injected yes-or-no/
-error class; never tokens, query strings, bodies, project IDs, or account
-identifiers). Since 0.8.3, catalog log lines also carry catalog-structure
-counts only (`sorts`, `sortGroups`, `groupedModels`, `tieredModelIds`,
-`webSearchModelIds`), and the injected Muse Desktop entry is cloned from
-a native catalog entry's shape (without its quota info) and added to
-every display list — all `agentModelSorts` groups, its own `groupedModels`
-group, and every `tieredModelIds` list — because on 0.8.2 a real test
-showed `injected=yes` with natives visible but Muse Desktop missing
-from the picker. Since 0.8.4 it uses one placeholder slot per effort variant
-(low/medium/high, the proven community pattern), is also appended as a
-variant inside
-every existing native `groupedModels` group (the family structure the
-picker renders), keeps the cloned thinking capability/fields, joins any
-other top-level native-id list, and catalog log lines add safe
-diagnostics (`placeholder`, `inSorts`/`inGrouped`/`inTiered`/
-`inOtherLists`, `groupSizes`, `entryFields`) — because on 0.8.3 a real
-test still showed natives only despite `injected=yes`. Since 0.8.5,
-grouped variants are also retargeted by native placeholder identity
-(not only model id), reference-bearing arrays inside `groupedModels`
-are found recursively under any field name, and catalog log lines add
-a safe `groupedFields` summary (field names/types/counts only) —
-because on 0.8.4 a real test showed `inGrouped=no`. Since 0.8.6, a
-`muse-desktop-medium` entry (own placeholder slot) matches the native
-per-level id format (`base-low`/`-medium`/`-high`), and our
-`groupedModels` group is named Muse Desktop — because the 0.8.5 real
-log showed grouped values carry no model references, only displayName
-and thinking levels, keyed by base model id. Account setup
-(`loadCodeAssist`) starts on the production
-Cloud Code endpoint and can fail over to the daily endpoint; the model
-catalog is daily-first unless a route was learned from account setup, and
-only that read-only catalog request fails over. Generation is sent exactly
-once and is never retried on another upstream. Muse Desktop is injected
-only when the native catalog is non-empty and a stable placeholder identity
-can be allocated without colliding with a native model; if the native
-catalog fails, is empty/unparseable, or no safe placeholder exists, the
-upstream response passes through and Muse Desktop is **not** shown alone.
-Troubleshooting: keep the `serve-extend` window open, fully restart
-Antigravity, and read the `[antigravity-extend]` lines — for example
-`upstream=daily nativeModels=0 injected=no` followed by
-`upstream=production nativeModels=18 injected=yes` means the daily catalog
-was empty and production supplied the native list. If a catalog line says
-`injected=yes` but Muse Desktop still does not appear in the picker,
-send the whole `[antigravity-extend]` catalog line (it contains counts
-only, no secrets) so the catalog structure can be checked. If every
-catalog line says `injected=no`, native models stay as Google returned
-them; run
-`npx opencode-muse-plugin restore-antigravity` to undo extend mode.
+`serve-extend` prints safe request logs only
+(method/path/status/upstream/native count/injected yes-or-no/error class,
+catalog-structure counts, and post-injection diagnostics; never tokens,
+query strings, bodies, project IDs, or account identifiers). Since
+0.8.7 the injection follows the live-verified antigravity-add-model
+recipe: native models, `defaultAgentModelId`, `tieredModelIds` and role
+lists stay **byte-identical**; only `agentModelSorts` gains
+`muse-desktop-medium` (native per-level pattern), `groupedModels` gains
+our own base-id group (no cloned `thinkingSuffix`), and our entries
+(low/medium/high, distinct display names, one persisted placeholder slot
+each, avoiding deprecated-model enums) carry explicit
+`apiProvider`/`modelProvider`/`tokenizerType`/`supportedMimeTypes` with
+`thinkingLevel` kept in the template's own type (numeric 1/2/3 in the
+real catalog — versions ≤ 0.8.6 wrote `"MEDIUM"` strings, which the hub
+dropped). The installer also sets hub env `CLOUD_CODE_URL` beside
+`jetski.cloudCodeUrl` (IDE ≥ 2.6), backing up any previous value;
+`restore-antigravity` restores/removes both, only when they are still
+ours. Catalog log lines carry the full `upstreamUrl` (detects a hub
+bypassing the proxy via a hardcoded daily endpoint) plus
+`thinkingLevelType` and `sortIdPattern`; generation lines carry
+`requestedModel` and `route=ours|native`. Account setup
+(`loadCodeAssist`) starts on production and can fail over to daily; the
+catalog is daily-first unless a route was learned, and only that
+read-only request fails over. Generation is sent exactly once, never
+retried on another upstream, and Muse Desktop is injected only over a
+non-empty native catalog with a safe placeholder — otherwise the
+upstream response passes through and ours is **not** shown alone.
+Troubleshooting: keep `serve-extend` open, fully restart Antigravity,
+and read the `[antigravity-extend]` lines; if a catalog line says
+`injected=yes` but Muse Desktop is missing from the picker, share that
+whole line (counts only, no secrets). No catalog lines at all means the
+hub bypassed the proxy — check `CLOUD_CODE_URL`/the setting and restart.
 
 > **Warning — unofficial, account risk.** Extend mode intercepts
 > Antigravity's internal Cloud Code API (`v1internal`) locally. It is
@@ -417,7 +421,8 @@ Antigravity / Cline┘        │
 - Long prompts are chunked (Windows command-line limits; `muse-cli send`
   is argument-only).
 - **No token streaming**: replies are buffered — latency equals one full
-  remote agent turn. Attachments/images are not forwarded.
+  remote agent turn. Attachments/images are rejected with a clear error
+  before sending, never silently omitted.
 
 ### Performance (delta context)
 
@@ -435,6 +440,39 @@ therefore latency and quota use — roughly flat as a session grows,
 instead of growing with the whole history every turn. Replies are still
 buffered (no token streaming). Disable with
 `OPENCODE_MUSE_PLUGIN_DELTA=off` to restore full-history resend.
+
+## Doctor
+
+Read-only health checks (Node, muse-cli presence/version/login, OpenCode,
+discovered models, Antigravity mode) with timings and exact fix commands.
+Changes nothing, prints no credentials:
+
+```bash
+npx opencode-muse-plugin doctor
+```
+
+## Compatibility
+
+- Node.js ≥ 18 (developed/tested on Node 24; zero dependencies).
+- OpenCode V2 plugin registration (`LanguageModelV3` via the AI SDK hook);
+  OpenCode 1.x via `examples/opencode-v1.jsonc`.
+- Windows, macOS, Linux. Antigravity extend targets the VS Code-based
+  Antigravity IDE (`jetski.cloudCodeUrl` + hub env `CLOUD_CODE_URL`).
+
+## Limitations (honest)
+
+- **Buffered streaming**: `muse-cli send` returns the complete reply;
+  there is no token-by-token streaming.
+- **Text-envelope tool calls**: tools are serialized into the prompt and
+  the reply must be a strict-JSON envelope; invalid calls degrade to text.
+- **No attachments**: images/files are rejected with a clear error before
+  anything is sent — never silently omitted.
+- **One discovered model**: muse-cli exposes no model catalog, so only
+  Muse Desktop shows; context/output numbers are conservative local
+  caps, not discovered limits, and no reasoning variants are advertised
+  because no real effort control exists.
+- **Model selection is a preference**: the selected id is sent as an
+  explicit instruction; gateway routing to it is not guaranteed.
 
 ## Configuration (environment variables)
 
@@ -502,14 +540,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.6.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.7.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.8.6 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.7 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
@@ -554,6 +592,17 @@ npx opencode-muse-plugin install
 
 ```bash
 npx opencode-muse-plugin update
+```
+
+</div>
+
+لفحص الصحة دون تغيير أي شيء (Node وmuse-cli وتسجيل الدخول وOpenCode
+ووضع Antigravity) مع أوامر إصلاح دقيقة:
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin doctor
 ```
 
 </div>

@@ -21,6 +21,9 @@ const modelInfo = (model) => ({
   cost: [],
   status: "active",
   enabled: true,
+  // Conservative local caps, NOT discovered model limits: muse-cli
+  // exposes no catalog metadata (see models.js). No variants are
+  // advertised because no real reasoning-effort control exists.
   limit: { context: 200000, output: 32000 },
 });
 

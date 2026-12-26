@@ -48,14 +48,18 @@ import {
   allocatePlaceholders,
   authRouteKey, endpointLabelFromLoadCodeAssist, errorClass,
   extendStatePath, formatExtendLog, nativeModelCount, orderedEndpoints,
-  readPlaceholderState, upstreamEndpoints, writePlaceholderState,
+  readPlaceholderStates, upstreamEndpoints, writePlaceholderState,
 } from "./antigravity-extend-routing.js";
 import {
-  geminiToOpenAi, isOurGeneration, openAiToGemini,
+  geminiToOpenAi, hasUnsupportedAttachment, isOurGeneration,
+  openAiToGemini, requestedModelLabel,
 } from "./antigravity-translation.js";
 import { catalogDiagnostics, catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
 
-export { geminiToOpenAi, isOurGeneration, openAiToGemini };
+export {
+  geminiToOpenAi, hasUnsupportedAttachment, isOurGeneration,
+  openAiToGemini, requestedModelLabel,
+};
 export { catalogDiagnostics, catalogStructure, injectExtendModel };
 export const DEFAULT_EXTEND_PORT = 8788;
 export const DEFAULT_UPSTREAM = PRODUCTION_UPSTREAM;
@@ -237,8 +241,10 @@ export function createExtendServer(options = {}) {
   const statePath = options.statePath === null
     ? null
     : (options.statePath ?? extendStatePath(options.env ?? process.env, options.home));
-  let placeholder = options.placeholder ?? readPlaceholderState(statePath);
-  let placeholders = placeholder ? [placeholder] : [];
+  let placeholders = options.placeholders
+    ?? (options.placeholder ? [options.placeholder]
+      : readPlaceholderStates(statePath));
+  let placeholder = placeholders[0] ?? null;
   const log = typeof logger === "function"
     ? (fields) => { try { logger(formatExtendLog(fields)); } catch { /* logging never breaks proxying */ } }
     : () => {};
@@ -273,7 +279,21 @@ export function createExtendServer(options = {}) {
       const routeKey = authRouteKey(req);
       const route = routes.get(routeKey);
 
+      if (isGeneration) {
+        log({ method: req.method, path: url.pathname,
+          upstream: "route-check",
+          requestedModel: requestedModelLabel(bodyJson),
+          route: isOurGeneration(bodyJson, modelId, placeholders)
+            ? "ours" : "native" });
+      }
       if (isGeneration && isOurGeneration(bodyJson, modelId, placeholders)) {
+        if (hasUnsupportedAttachment(bodyJson)) {
+          return sendJson(res, 400, { error: { message:
+            "Attachments are not supported for Muse Desktop: your " +
+            "personal Muse cannot receive binary files/images through " +
+            "muse-cli send, so nothing was sent. Describe the " +
+            "attachment or paste its text instead." } });
+        }
         let local;
         try {
           local = await fetchImpl(`http://127.0.0.1:${localProxyPort}/v1/chat/completions`, {
@@ -319,14 +339,18 @@ export function createExtendServer(options = {}) {
           } catch (e) {
             lastError = e;
             log({ method: req.method, path: url.pathname, status: 502,
-              upstream: endpoint.label, nativeModels: 0, injected: false,
+              upstream: endpoint.label,
+              upstreamUrl: `${endpoint.baseUrl}${url.pathname}`,
+              nativeModels: 0, injected: false,
               errorClass: errorClass(e) });
             continue;
           }
           last = attempt;
           if (!attempt.ok) {
             log({ method: req.method, path: url.pathname, status: attempt.status,
-              upstream: endpoint.label, nativeModels: 0, injected: false });
+              upstream: endpoint.label,
+              upstreamUrl: `${endpoint.baseUrl}${url.pathname}`,
+              nativeModels: 0, injected: false });
             continue;
           }
           let catalog = null;
@@ -334,7 +358,9 @@ export function createExtendServer(options = {}) {
           const count = catalog ? nativeModelCount(catalog, modelId) : 0;
           if (!catalog || count === 0) {
             log({ method: req.method, path: url.pathname, status: attempt.status,
-              upstream: endpoint.label, nativeModels: count, injected: false,
+              upstream: endpoint.label,
+              upstreamUrl: `${endpoint.baseUrl}${url.pathname}`,
+              nativeModels: count, injected: false,
               catalog: catalog ? catalogStructure(catalog) : null,
               errorClass: catalog ? "EmptyNativeCatalog" : "UnparseableCatalog" });
             continue;
@@ -343,20 +369,22 @@ export function createExtendServer(options = {}) {
           const identity = allocatePlaceholder(catalog, placeholder, modelId);
           if (!identity) {
             log({ method: req.method, path: url.pathname, status: attempt.status,
-              upstream: endpoint.label, nativeModels: count, injected: false,
+              upstream: endpoint.label,
+              upstreamUrl: `${endpoint.baseUrl}${url.pathname}`,
+              nativeModels: count, injected: false,
               catalog: catalogStructure(catalog),
               errorClass: "NoSafePlaceholder" });
             return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
           }
-          if (identity !== placeholder) {
-            placeholder = identity;
-            try { writePlaceholderState(statePath, placeholder); } catch { /* identity still stable in-process */ }
-          }
+          placeholder = identity;
           placeholders = allocatePlaceholders(catalog, 4, identity, modelId)
             ?? [identity];
+          try { writePlaceholderState(statePath, placeholders); } catch { /* identity still stable in-process */ }
           const injectedCatalog = injectExtendModel(catalog, { modelId, placeholder: identity });
           log({ method: req.method, path: url.pathname, status: attempt.status,
-            upstream: endpoint.label, nativeModels: count, injected: true,
+            upstream: endpoint.label,
+            upstreamUrl: `${endpoint.baseUrl}${url.pathname}`,
+            nativeModels: count, injected: true,
             catalog: catalogStructure(catalog),
             diagnostics: catalogDiagnostics(injectedCatalog, modelId) });
           return sendBuffer(res, attempt.status,

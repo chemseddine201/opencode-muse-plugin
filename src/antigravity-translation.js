@@ -4,13 +4,44 @@ import { MODEL_ID } from "./core.js";
 
 // --- Generation translation (Gemini envelope <-> our OpenAI proxy) --------
 
+/** Raw requested model value: top-level or nested request.model. */
+export function requestedModelValue(body) {
+  if (!body || typeof body !== "object") return null;
+  const value = body.model ?? body.request?.model ?? null;
+  if (value && typeof value === "object") {
+    return value.model ?? value.id ?? value.name ?? null;
+  }
+  return value;
+}
+
+/** Safe log form of the requested model (ids only, never bodies). */
+export function requestedModelLabel(body) {
+  const value = requestedModelValue(body);
+  if (typeof value === "number") return `enum:${value}`;
+  if (typeof value !== "string" || !value) return "-";
+  return /^[A-Za-z0-9._:\/-]+$/.test(value) ? value : "-";
+}
+
+/**
+ * Match every form the hub may send for our model: slug, models/<slug>,
+ * placeholder, models/<placeholder>, numeric placeholder value,
+ * nested request.model, and -thinking suffixed forms.
+ */
 export function isOurGeneration(body, modelId = MODEL_ID, placeholder = null) {
-  if (!body || typeof body !== "object") return false;
-  const placeholders = Array.isArray(placeholder) ? placeholder : [placeholder];
-  return body.model === modelId
-    || body.model === `${modelId}-low` || body.model === `${modelId}-medium`
-    || body.model === `${modelId}-high`
-    || placeholders.includes(body.model);
+  const value = requestedModelValue(body);
+  const placeholders = (Array.isArray(placeholder) ? placeholder : [placeholder])
+    .filter((x) => typeof x === "string");
+  if (typeof value === "number") {
+    return placeholders.some((slot) => {
+      const m = /^MODEL_PLACEHOLDER_M(\d+)$/.exec(slot);
+      return m && Number(m[1]) === value;
+    });
+  }
+  if (typeof value !== "string" || !value) return false;
+  let name = value.startsWith("models/") ? value.slice(7) : value;
+  if (name.endsWith("-thinking")) name = name.slice(0, -"-thinking".length);
+  const slugs = [modelId, `${modelId}-low`, `${modelId}-medium`, `${modelId}-high`];
+  return slugs.includes(name) || placeholders.includes(name);
 }
 
 function partsToText(parts) {
@@ -18,6 +49,17 @@ function partsToText(parts) {
     .map((p) => (typeof p?.text === "string" ? p.text : ""))
     .filter(Boolean)
     .join("\n");
+}
+
+/** True when the envelope carries binary parts we cannot forward. */
+export function hasUnsupportedAttachment(body) {
+  const contents = body?.request?.contents;
+  for (const content of Array.isArray(contents) ? contents : []) {
+    for (const part of Array.isArray(content?.parts) ? content.parts : []) {
+      if (part?.inlineData || part?.fileData) return true;
+    }
+  }
+  return false;
 }
 
 /** Cloud Code generation envelope -> OpenAI chat-completions body. */

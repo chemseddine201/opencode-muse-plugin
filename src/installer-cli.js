@@ -59,6 +59,7 @@ export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as
 Usage:
   npx opencode-muse-plugin [install] [options]
   npx opencode-muse-plugin update [options]
+  npx opencode-muse-plugin doctor
   npx opencode-muse-plugin restore-antigravity [options]
   npx opencode-muse-plugin serve-extend [options]
   opencode-muse-plugin [install] [options]
@@ -89,7 +90,8 @@ Options:
                        appears ALONGSIDE Antigravity's existing models
                        (native models/default untouched) via a local
                        unofficial Cloud Code proxy. Sets jetski.cloudCodeUrl
-                       in Antigravity IDE settings.json (backup first).
+                       in Antigravity IDE settings.json and hub env
+                       CLOUD_CODE_URL (previous values backed up first).
                        WARNING: unofficial interception of Antigravity's
                        internal API; Google's terms may not allow it and
                        your account could be suspended. The extend proxy
@@ -105,6 +107,11 @@ Options:
   --help, -h           Show this help.
 
 Other commands:
+  doctor               Read-only health checks: Node, muse-cli presence/
+                       version/login, OpenCode, discovered models, and
+                       Antigravity mode (untouched/extend/gateway), each
+                       with timing and an exact fix command. Changes
+                       nothing and prints no credentials.
   update [options]     Check npm for a newer version; if one exists, install
                        it and re-link all editors. If already current,
                        re-runs install to refresh editor links. Accepts the

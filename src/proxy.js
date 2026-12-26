@@ -15,7 +15,10 @@
 //   envelope protocol as the OpenCode plugin (see core.js).
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { parseReply, estimateTokens, MODEL_ID, discoverModels } from "./core.js";
+import {
+  parseReply, estimateTokens, MODEL_ID, discoverModels,
+  UNSUPPORTED_ATTACHMENT_MESSAGE,
+} from "./core.js";
 import { resolveOptions } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
@@ -60,8 +63,11 @@ export function convertMessages(messages) {
     if (Array.isArray(m.content)) {
       for (const part of m.content) {
         if (part?.type === "text" && part.text) parts.push({ type: "text", text: part.text });
-        else if (part?.type === "image_url" || part?.type === "input_image") {
-          parts.push({ type: "image", mediaType: "image/*" });
+        else if (["image_url", "input_image", "input_file", "file",
+          "input_audio", "audio", "video"].includes(part?.type)) {
+          // Never silently omit: reject before anything is sent.
+          throw Object.assign(
+            new Error(UNSUPPORTED_ATTACHMENT_MESSAGE), { status: 400 });
         }
       }
     }

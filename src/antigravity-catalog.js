@@ -1,53 +1,15 @@
 // Model-catalog injection for Antigravity extend mode.
 //
-// Real test evidence (v0.8.2, 2026-12-26): fetchAvailableModels returned
-// 18 native models, our entry was injected (injected=yes) and natives
-// stayed visible, but Muse Desktop did not appear in the picker. The
-// v0.8.2 entry was a hand-built minimal object added only to the first
-// agentModelSorts group. Public catalog-schema notes describe a richer
-// response: models is a map of ModelDetails (displayName, supportsImages,
-// supportsThinking, thinkingBudget, recommended, maxTokens,
-// maxOutputTokens, quotaInfo, disabled, description, model, isInternal,
-// ...), plus agentModelSorts, webSearchModelIds, tieredModelIds
-// ({flash|pro|flashLite: [id]}) and groupedModels (a map of variant
-// lists grouping per-tier ids). Community custom-model proxies also omit
-// quotaInfo for custom models, since they do not consume Google quota.
-//
-// So v0.8.3 clones a native entry's exact shape, adds our id to every
-// display list (all sort groups, a groupedModels group of our own, and
-// every tiered list), and logs only catalog-structure counts so the next
-// real test shows which lists the account's catalog actually carries.
-//
-// v0.8.4 real test: groupedModels=2 for 18 natives and the picker shows
-// 7 grouped family entries (Medium/High effort variants), Muse Desktop
-// still hidden. Public notes: the picker is built from catalog sort/group
-// entries, groupedModels groups per-thinking-level ids into one family
-// entry, and custom models use unused placeholder slots M334..M365.
-// Likely filters: a brand-new groupedModels group is not rendered as a
-// family, and/or a non-thinking entry is dropped from an effort-variant
-// picker. So v0.8.4 also appends our id as a variant inside every
-// existing native group (the structure the picker demonstrably renders),
-// keeps the cloned thinking capability/fields, adds our id to any other
-// top-level native-id list (e.g. commandModelIds), and logs safe
-// diagnostics (allocated placeholder, per-group sizes, presence in each
-// list, entry field names) to pinpoint any remaining filter.
-//
-// v0.8.4 real log: inSorts/inTiered/inOtherLists=yes but inGrouped=no,
-// groupSizes=0,0,0 — groupedModels values carry no native model-id
-// references under the field names we checked. groupedModels is
-// map<string, ModelVariantList> in the catalog protobuf schema, so its
-// variants likely reference models by placeholder enum value (each
-// entry's `model`, e.g. MODEL_PLACEHOLDER_Mxxx) and/or unknown fields.
-// v0.8.5 retargets by native ids AND native placeholder values,
-// recursively finds reference-bearing arrays inside groups whatever
-// their field names, and logs a safe grouped field-name/type summary.
-//
-// v0.8.6 real log: groupedModels values carry only displayName /
-// supportedThinkingLevels / thinkingDisplayName / thinkingSuffix —
-// no model references at all. It is map<baseId, thinkingGroup>, and
-// native families publish per-level ids (base-low/-medium/-high).
-// So we add muse-desktop-medium (own slot) and name our cloned
-// group "Muse Desktop" instead of keeping the native displayName.
+// Real tests (v0.8.2-0.8.6): 18 natives, injected=yes, natives
+// visible, Muse Desktop hidden from the picker every time.
+// v0.8.7 follows the live-verified antigravity-add-model recipe:
+// natives/defaultAgentModelId/tieredModelIds/role lists stay
+// byte-identical (tiered drives flash/pro routing, not the picker);
+// only agentModelSorts gains muse-desktop-medium (native per-level
+// pattern), groupedModels gains our own base-id group, and entries
+// carry explicit provider/tokenizer/mime fields. thinkingLevel is
+// int32 in the real catalog schema: writing "MEDIUM" strings (as
+// <=0.8.6 did) type-corrupts our entries and the hub drops them.
 import { MODEL_ID, MODEL_NAME } from "./core.js";
 import {
   allocatePlaceholders, nativeModelCount,
@@ -137,41 +99,104 @@ function pickTemplate(catalog, modelId) {
   return entries.find(({ entry }) => usableTemplate(entry))?.entry ?? null;
 }
 
+const LEVEL_NUMBER = { low: 1, medium: 2, high: 3 };
+
+/** thinkingLevel in the template's own type: numeric stays 1/2/3. */
+function levelValue(template, level) {
+  const current = template?.thinkingLevel;
+  if (typeof current === "number") return LEVEL_NUMBER[level];
+  if (typeof current === "string") return level.toUpperCase();
+  return undefined;
+}
+
+/** Drop nested cloned fields that still point at a native model. */
+function stripNativeRefs(value, refs) {
+  if (Array.isArray(value)) {
+    return value
+      .filter((v) => !(typeof v === "string"
+        && (refs.ids.has(v) || refs.placeholders.has(v))))
+      .map((v) => stripNativeRefs(v, refs));
+  }
+  if (isObject(value)) {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item === "string"
+        && (refs.ids.has(item) || refs.placeholders.has(item))) continue;
+      out[key] = stripNativeRefs(item, refs);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Retarget a cloned value's native references at our own entry. */
+function retargetToSelf(value, refs, modelId, identity) {
+  if (typeof value === "string") {
+    if (refs.ids.has(value)) return modelId;
+    if (refs.placeholders.has(value)) return identity;
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((v) => retargetToSelf(v, refs, modelId, identity));
+  }
+  if (isObject(value)) {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = retargetToSelf(item, refs, modelId, identity);
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
  * Clone a native entry's shape and retarget it at Muse Desktop.
- * Only identity/display fields change, plus clearly-safe capability
- * fields: no images/thinking (our proxy is text-only), never disabled
- * or internal, and no quotaInfo — community custom-model proxies omit
- * it because custom models do not consume Google quota, and a cloned
- * quota would misreport the native model's remaining fraction as ours.
+ * Identity/display/capability fields are set explicitly (add-model
+ * recipe); nested fields still pointing at natives are stripped;
+ * quotaInfo is omitted (proven fine for custom models; a cloned
+ * quota would misreport the native model's fraction as ours).
+ * Every overwritten field keeps the template's type.
  */
-function buildEntry(template, { modelId, displayName, identity }) {
+function buildEntry(template, { modelId, displayName, identity, level = "medium", refs }) {
   const entry = template ? JSON.parse(JSON.stringify(template)) : {};
   delete entry.id;
   delete entry.modelId;
   delete entry.name;
   delete entry.quotaInfo;
-  entry.displayName = displayName;
-  entry.model = identity;
-  entry.supportsImages = false;
-  // Keep the cloned thinking capability and budget/level fields: the
-  // current picker renders effort variants (Medium/High), and a
-  // non-thinking entry may be filtered out of it. Our proxy ignores
-  // thinking settings, so retaining them is harmless.
-  if (!("supportsThinking" in entry)) entry.supportsThinking = true;
-  if ("disabled" in entry) entry.disabled = false;
-  if ("isInternal" in entry) entry.isInternal = false;
-  if ("recommended" in entry) entry.recommended = true;
-  if ("description" in entry) {
-    entry.description = "Personal Muse via muse-cli (unofficial)";
+  if (entry.modelExperiments !== undefined && refs) {
+    entry.modelExperiments = retargetToSelf(
+      entry.modelExperiments, refs, modelId, identity);
   }
-  if (!(Number.isFinite(entry.maxTokens) && entry.maxTokens > 0)) {
-    entry.maxTokens = 200000;
+  const cleaned = refs ? stripNativeRefs(entry, refs) : entry;
+  cleaned.displayName = displayName;
+  cleaned.model = identity;
+  cleaned.apiProvider = "API_PROVIDER_GOOGLE_GEMINI";
+  cleaned.modelProvider = "MODEL_PROVIDER_GOOGLE";
+  cleaned.tokenizerType = "LLAMA_WITH_SPECIAL";
+  if (!Array.isArray(cleaned.supportedMimeTypes)
+    || cleaned.supportedMimeTypes.length === 0) {
+    cleaned.supportedMimeTypes = ["text/plain"];
   }
-  if (!(Number.isFinite(entry.maxOutputTokens) && entry.maxOutputTokens > 0)) {
-    entry.maxOutputTokens = 32000;
+  cleaned.supportsImages = false;
+  // Keep cloned thinking capability/budget: the picker renders
+  // effort variants; our proxy ignores thinking settings.
+  if (!("supportsThinking" in cleaned)) cleaned.supportsThinking = true;
+  const thinking = levelValue(template, level);
+  if (thinking !== undefined) cleaned.thinkingLevel = thinking;
+  else delete cleaned.thinkingLevel;
+  if ("disabled" in cleaned) cleaned.disabled = false;
+  if ("isInternal" in cleaned) cleaned.isInternal = false;
+  cleaned.recommended = true;
+  if ("description" in cleaned) {
+    cleaned.description = "Personal Muse via muse-cli (unofficial)";
   }
-  return entry;
+  if (!(Number.isFinite(cleaned.maxTokens) && cleaned.maxTokens > 0)) {
+    cleaned.maxTokens = 200000;
+  }
+  if (!(Number.isFinite(cleaned.maxOutputTokens) && cleaned.maxOutputTokens > 0)) {
+    cleaned.maxOutputTokens = 32000;
+  }
+  return cleaned;
 }
 
 /**
@@ -245,6 +270,10 @@ function retargetVariantList(value, refs, level = "medium") {
         && /^(LOW|MEDIUM|HIGH)$/i.test(out[key])) {
         out[key] = level.toUpperCase();
       }
+      if (/thinking|effort|level/i.test(key) && typeof out[key] === "number"
+        && [1, 2, 3, 100].includes(out[key])) {
+        out[key] = LEVEL_NUMBER[level];
+      }
     }
     return out;
   }
@@ -260,29 +289,6 @@ function collectArrays(value, out = [], depth = 0) {
     for (const item of Object.values(value)) collectArrays(item, out, depth + 1);
   }
   return out;
-}
-
-/**
- * Append Muse Desktop as an extra variant inside one existing native
- * groupedModels group: recursively find arrays holding native id or
- * placeholder references (string or object form, any field name),
- * clone a native element retargeted at us, natives/order untouched,
- * ours last. Arrays already referencing us are left alone (idempotent).
- */
-function appendVariantToGroup(group, refs) {
-  const nativeRefs = new Set([...refs.ids, ...refs.placeholders]);
-  const ourRefs = new Set([refs.modelId, `${refs.modelId}-low`,
-    `${refs.modelId}-medium`, `${refs.modelId}-high`, ...refs.identities]);
-  const candidates = collectArrays(group)
-    .filter(({ list }) => list.some((v) => referencesAny(v, nativeRefs)))
-    .sort((a, b) => b.depth - a.depth);
-  for (const { list } of candidates) {
-    if (list.some((v) => referencesAny(v, ourRefs))) continue;
-    const template = list.find((v) => referencesAny(v, nativeRefs));
-    if (template === undefined) continue;
-    list.push(retargetVariantList(
-      JSON.parse(JSON.stringify(template)), refs));
-  }
 }
 
 /**
@@ -314,25 +320,22 @@ function expandEffortArrays(group, refs) {
 }
 
 function addToDisplayLists(out, modelId, refs, displayName) {
-  const nativeIds = refs.ids;
-  // Every agentModelSorts group/list, not only the first: the picker
-  // may render a different sort than the first one in the response.
+  // Sorts only, per-level id only (native pattern; the picker
+  // collapses levels via groupedModels[base]). tieredModelIds,
+  // webSearchModelIds, role lists and every other top-level list
+  // stay byte-identical: they drive routing, not the picker.
   if (Array.isArray(out.agentModelSorts)) {
     for (const sort of out.agentModelSorts) {
-      addToIdList(sort?.modelIds, modelId);
+      addToIdList(sort?.modelIds, `${modelId}-medium`);
       for (const group of Array.isArray(sort?.groups) ? sort.groups : []) {
-        addToIdList(group?.modelIds, modelId);
+        addToIdList(group?.modelIds, `${modelId}-medium`);
       }
     }
   }
-  // groupedModels: append our variant inside every existing native
-  // group, and give Muse Desktop its own group cloned from a native
-  // one, retargeted by id and placeholder, one variant per effort
-  // level with its own placeholder slot.
+  // Own groupedModels group cloned from a native thinking group.
+  // No cloned thinkingSuffix: we publish no "<id>-thinking" entry
+  // for it to match. Native groups are never touched.
   if (isObject(out.groupedModels)) {
-    for (const [key, group] of Object.entries(out.groupedModels)) {
-      if (key !== modelId) appendVariantToGroup(group, refs);
-    }
     const nativeGroups = Object.entries(out.groupedModels)
       .filter(([key]) => key !== modelId).map(([, group]) => group);
     const template = nativeGroups.find((group) =>
@@ -342,40 +345,13 @@ function addToDisplayLists(out, modelId, refs, displayName) {
       const cloned = retargetVariantList(
         JSON.parse(JSON.stringify(template)), refs);
       const group = expandEffortArrays(cloned, refs);
-      if (isObject(group)) group.displayName = displayName;
+      if (isObject(group)) {
+        group.displayName = displayName;
+        delete group.thinkingSuffix;
+      }
       out.groupedModels[modelId] = group;
     }
-  } else if (Array.isArray(out.groupedModels)) {
-    for (const group of out.groupedModels) appendVariantToGroup(group, refs);
   }
-  // tieredModelIds ({flash|pro|flashLite: [id]} or arrays of lists):
-  // append to every list so native priority order is preserved.
-  if (isObject(out.tieredModelIds)) {
-    for (const list of Object.values(out.tieredModelIds)) {
-      addToIdList(list, modelId);
-      if (isObject(list)) {
-        addToIdList(list.modelIds, modelId);
-        addToIdList(list.ids, modelId);
-      }
-    }
-  } else if (Array.isArray(out.tieredModelIds)) {
-    for (const list of out.tieredModelIds) {
-      addToIdList(list, modelId);
-      if (isObject(list)) addToIdList(list.modelIds, modelId);
-    }
-  }
-  // Any other top-level list of native ids (e.g. commandModelIds on
-  // newer catalogs) may be what a picker surface renders; append ours.
-  for (const [key, value] of Object.entries(out)) {
-    if (["models", "agentModelSorts", "groupedModels", "tieredModelIds",
-      "webSearchModelIds", "defaultAgentModelId"].includes(key)) continue;
-    if (Array.isArray(value) && value.every((v) => typeof v === "string")
-      && value.some((v) => nativeIds.has(v))) {
-      addToIdList(value, modelId);
-    }
-  }
-  // webSearchModelIds is deliberately untouched: Muse Desktop is a
-  // chat/agent model here, not a web-search model.
 }
 
 /**
@@ -401,7 +377,8 @@ export function injectExtendModel(catalog, {
   const template = pickTemplate(catalog, modelId);
   const refs = referenceSets(catalog, modelId, identities);
   const out = JSON.parse(JSON.stringify(catalog));
-  const entry = buildEntry(template, { modelId, displayName, identity });
+  const entry = buildEntry(template, {
+    modelId, displayName, identity, level: "medium", refs });
   if (isObject(out.models)) {
     out.models[modelId] = entry;
   } else if (Array.isArray(out.models)) {
@@ -413,12 +390,13 @@ export function injectExtendModel(catalog, {
     return catalog;
   }
   // Effort-variant entries, each with its own placeholder slot.
-  const variantEntries = [["low", identities[1], "LOW"],
-    ["medium", identities[3], "MEDIUM"], ["high", identities[2], "HIGH"]];
-  for (const [level, slot, label] of variantEntries) {
+  const variantEntries = [["low", identities[1]],
+    ["medium", identities[3]], ["high", identities[2]]];
+  for (const [level, slot] of variantEntries) {
     const variant = buildEntry(template, {
-      modelId: `${modelId}-${level}`, displayName, identity: slot });
-    if ("thinkingLevel" in variant) variant.thinkingLevel = label;
+      modelId: `${modelId}-${level}`,
+      displayName: `${displayName} ${level[0].toUpperCase()}${level.slice(1)}`,
+      identity: slot, level, refs });
     if (isObject(out.models)) out.models[`${modelId}-${level}`] = variant;
     else if (Array.isArray(out.models)) {
       const index = out.models.findIndex(
@@ -427,7 +405,6 @@ export function injectExtendModel(catalog, {
       else out.models.push({ id: `${modelId}-${level}`, ...variant });
     }
   }
-  if ("thinkingLevel" in entry) entry.thinkingLevel = "MEDIUM";
   addToDisplayLists(out, modelId, refs, displayName);
   return out;
 }
@@ -442,6 +419,16 @@ export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
     ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)
     : catalog?.models?.[modelId];
   const contains = (value) => variantReferencesModel(value, modelId);
+  const medium = Array.isArray(catalog?.models)
+    ? catalog.models.find((m) => m?.id === `${modelId}-medium`)
+    : catalog?.models?.[`${modelId}-medium`];
+  const nativeSortIds = sortListedIds(catalog)
+    .filter((id) => typeof id === "string" && !id.startsWith(modelId));
+  const perLevel = nativeSortIds
+    .filter((id) => /-(low|medium|high|xhigh)$/.test(id)).length;
+  const sortIdPattern = nativeSortIds.length === 0 ? "-"
+    : perLevel === nativeSortIds.length ? "per-level"
+    : perLevel === 0 ? "base" : "mixed";
   // Our grouped reference may be our placeholder slot, not only our id.
   const ourSlots = modelEntries(catalog)
     .filter(({ id }) => id === modelId || id?.startsWith(`${modelId}-`))
@@ -488,7 +475,11 @@ export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
   }
   return {
     placeholder: typeof entry?.model === "string" ? entry.model : "-",
-    inSorts: contains(catalog?.agentModelSorts),
+    inSorts: variantReferencesModel(
+      catalog?.agentModelSorts, `${modelId}-medium`),
+    thinkingLevelType: medium && "thinkingLevel" in medium
+      ? typeof medium.thinkingLevel : "-",
+    sortIdPattern,
     inGrouped,
     inTiered: contains(catalog?.tieredModelIds),
     inOtherLists,

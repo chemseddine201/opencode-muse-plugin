@@ -22,11 +22,37 @@ function partToText(part) {
     }
     case "file":
     case "image":
-      return `[attachment omitted: ${part.mediaType ?? part.mimeType ?? part.type}${part.filename ? ` ${part.filename}` : ""} — your Muse cannot receive binary attachments through muse-cli send; describe it or paste its text]`;
+      // Unreachable in normal flow: callers reject attachments before
+      // sending (findUnsupportedAttachments). Kept explicit, never silent.
+      return `[unsupported attachment: ${part.mediaType ?? part.mimeType ?? part.type}]`;
     default:
       return `[${part.type ?? "part"} omitted]`;
   }
 }
+
+const ATTACHMENT_TYPES = new Set([
+  "file", "image", "image_url", "input_image", "input_file", "audio",
+  "input_audio", "video",
+]);
+
+/** Attachment parts in a prompt snapshot (binary input we cannot send). */
+export function findUnsupportedAttachments(prompt) {
+  const found = [];
+  for (const message of Array.isArray(prompt) ? prompt : []) {
+    const parts = Array.isArray(message?.content) ? message.content : [];
+    for (const part of parts) {
+      if (part && ATTACHMENT_TYPES.has(part.type)) {
+        found.push(part.mediaType ?? part.mimeType ?? part.type);
+      }
+    }
+  }
+  return found;
+}
+
+export const UNSUPPORTED_ATTACHMENT_MESSAGE =
+  "Attachments are not supported: your personal Muse cannot receive " +
+  "binary files/images through muse-cli send, so nothing was sent. " +
+  "Describe the attachment or paste its text instead.";
 
 export function serializePrompt(prompt) {
   const messages = Array.isArray(prompt) ? prompt : [];

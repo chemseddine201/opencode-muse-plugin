@@ -17,6 +17,12 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(HELP);
     return 0;
   }
+  if (opts.command === "doctor") {
+    const { runDoctor, formatDoctorReport } = await import("./doctor.js");
+    const report = runDoctor({});
+    console.log(formatDoctorReport(report));
+    return report.ok ? 0 : 1;
+  }
   if (opts.command === "serve") {
     return serveMain(opts);
   }
@@ -45,7 +51,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, serve, serve-extend, restore-antigravity; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, restore-antigravity; try --help)`);
     return 2;
   }
   try {

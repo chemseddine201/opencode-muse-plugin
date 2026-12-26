@@ -2,12 +2,18 @@
 // Streaming is "buffered": muse-cli send returns the complete reply, which is
 // then emitted as stream parts. There is no token-by-token streaming.
 import { randomUUID } from "node:crypto";
-import { parseReply, estimateTokens, PROVIDER_ID } from "./core.js";
+import {
+  parseReply, estimateTokens, PROVIDER_ID,
+  findUnsupportedAttachments, UNSUPPORTED_ATTACHMENT_MESSAGE,
+} from "./core.js";
 import { resolveOptions } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
 import { logRawReply } from "./debug.js";
 
 async function generate(modelId, options, providerOptions) {
+  if (findUnsupportedAttachments(options.prompt).length > 0) {
+    throw new Error(UNSUPPORTED_ATTACHMENT_MESSAGE);
+  }
   const opts = resolveOptions(providerOptions);
   const { text, promptText } = await sendWithDelta({
     providerOptions,

@@ -1,7 +1,7 @@
 {
   "name": "opencode-muse-plugin",
-  "version": "0.8.6",
-  "description": "Use your personal muse.ai agent as a model in OpenCode, VS Code, Antigravity and other editors, via the community muse-cli. Unofficial.",
+  "version": "0.8.7",
+  "description": "OpenCode Muse plugin: use your personal Muse agent in OpenCode, VS Code and Antigravity via muse-cli — no Muse Code subscription or API key.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -22,7 +22,8 @@
     "./antigravity-translation": "./src/antigravity-translation.js",
     "./update": "./src/update.js",
     "./delta": "./src/delta.js",
-    "./antigravity-catalog": "./src/antigravity-catalog.js"
+    "./antigravity-catalog": "./src/antigravity-catalog.js",
+    "./doctor": "./src/doctor.js"
   },
   "files": [
     "bin",
@@ -34,16 +35,23 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
+    "opencode-provider",
     "muse",
+    "muse-ai",
+    "muse-agent",
+    "personal-agent",
     "muse-cli",
+    "ai-agent",
+    "llm",
+    "coding-agent",
     "vscode",
     "antigravity",
     "openai-compatible",
-    "provider"
+    "no-subscription"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/models.js && node --check src/core.js && node --check src/muse-cli.js && node --check src/delta.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/antigravity-extend.js && node --check src/antigravity-catalog.js && node --check src/antigravity-extend-routing.js && node --check src/antigravity-translation.js && node --check src/editors.js && node --check src/installer.js && node --check src/installer-cli.js && node --check src/installer-main.js && node --check src/jsonc-merge.js && node --check src/antigravity-install.js && node --check src/update.js && node --check bin/opencode-muse-plugin.js"
+    "check": "node --check src/models.js && node --check src/core.js && node --check src/muse-cli.js && node --check src/delta.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/antigravity-extend.js && node --check src/antigravity-catalog.js && node --check src/antigravity-extend-routing.js && node --check src/antigravity-translation.js && node --check src/editors.js && node --check src/installer.js && node --check src/installer-cli.js && node --check src/installer-main.js && node --check src/jsonc-merge.js && node --check src/antigravity-install.js && node --check src/update.js && node --check src/doctor.js && node --check bin/opencode-muse-plugin.js"
   },
   "author": "chemseddine201",
   "homepage": "https://github.com/chemseddine201/opencode-muse-plugin#readme",

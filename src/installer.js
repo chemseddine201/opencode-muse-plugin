@@ -229,7 +229,7 @@ export function install(options = {}) {
     if (editors.has("continue")) plan(`Would auto-link Continue if ${join(home, ".continue")} exists.`);
     if (antigravityExtend) {
       for (const line of EXTEND_WARNING) plan(line);
-      applyAntigravityExtend({ platform, env, home, port: options.extendPort ?? undefined, dryRun: true, log: plan, now });
+      applyAntigravityExtend({ platform, env, home, port: options.extendPort ?? undefined, dryRun: true, log: plan, now, envRunner: options.envRunner });
       cleanupAntigravity({ home, env, port, dryRun: true, log: say, now });
     } else if (antigravityAuto) {
       plan(`Would write Antigravity gateway config ${antigravityConfigPath(home)} (explicit opt-in; backup first; existing models/default preserved). WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in/models.`);
@@ -314,6 +314,7 @@ export function install(options = {}) {
       });
       summary.antigravityExtend = applyAntigravityExtend({
         platform, env, home, port: options.extendPort ?? undefined, log: say, now,
+        envRunner: options.envRunner,
       });
       summary.editors.antigravity = "extend-opt-in";
       say("Start BOTH proxies before opening Antigravity:");

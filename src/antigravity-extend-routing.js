@@ -123,8 +123,8 @@ function safeToken(value, fallback = "-") {
  * non-sensitive fields; there is no parameter for headers or bodies.
  */
 export function formatExtendLog({
-  method, path, status, upstream, nativeModels, injected, errorClass,
-  catalog, diagnostics,
+  method, path, status, upstream, upstreamUrl, nativeModels, injected,
+  errorClass, catalog, diagnostics, requestedModel, route,
 } = {}) {
   const parts = [
     "[antigravity-extend]",
@@ -133,6 +133,17 @@ export function formatExtendLog({
     `status=${Number.isInteger(status) ? status : "-"}`,
     `upstream=${safeToken(upstream)}`,
   ];
+  // Full upstream URL for catalog requests: detects a hub that
+  // bypasses this proxy via a hardcoded daily-cloudcode-pa endpoint.
+  // Only our known/configured endpoint base + safe path, never query.
+  if (typeof upstreamUrl === "string"
+    && /^https?:\/\/[A-Za-z0-9._~:\/-]+$/.test(upstreamUrl)) {
+    parts.push(`upstreamUrl=${upstreamUrl}`);
+  }
+  if (requestedModel !== undefined) {
+    parts.push(`requestedModel=${safeToken(requestedModel)}`);
+  }
+  if (route === "ours" || route === "native") parts.push(`route=${route}`);
   if (Number.isInteger(nativeModels)) parts.push(`nativeModels=${nativeModels}`);
   if (typeof injected === "boolean") parts.push(`injected=${injected ? "yes" : "no"}`);
   // Catalog-structure counts only (see catalogStructure): which display
@@ -155,6 +166,12 @@ export function formatExtendLog({
       if (typeof diagnostics[field] === "boolean") {
         parts.push(`${field}=${diagnostics[field] ? "yes" : "no"}`);
       }
+    }
+    if (["number", "string", "-"].includes(diagnostics.thinkingLevelType)) {
+      parts.push(`thinkingLevelType=${diagnostics.thinkingLevelType}`);
+    }
+    if (["per-level", "base", "mixed", "-"].includes(diagnostics.sortIdPattern)) {
+      parts.push(`sortIdPattern=${diagnostics.sortIdPattern}`);
     }
     if (/^[0-9,]+$/.test(diagnostics.groupSizes ?? "")) {
       parts.push(`groupSizes=${diagnostics.groupSizes}`);
@@ -198,6 +215,18 @@ export function nativeModelCount(catalog, modelId = MODEL_ID) {
 
 export function usedPlaceholderIdentities(catalog, ignoreModelId = null) {
   const used = new Set();
+  // Deprecated-model enums stay reserved upstream; never reuse them.
+  const scanDeprecated = (value, depth = 0) => {
+    if (depth > 6 || value == null) return;
+    if (typeof value === "string" && PLACEHOLDER_RE.test(value)) {
+      used.add(value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) scanDeprecated(item, depth + 1);
+    } else if (typeof value === "object") {
+      for (const item of Object.values(value)) scanDeprecated(item, depth + 1);
+    }
+  };
+  scanDeprecated(catalog?.deprecatedModelIds);
   for (const entry of catalogEntries(catalog)) {
     if (ignoreModelId && (entry.id === ignoreModelId
       || entry.id?.startsWith(`${ignoreModelId}-`))) continue;
@@ -250,23 +279,32 @@ export function extendStatePath(env = process.env, home) {
   return join(appConfigDir(env, home), "antigravity-extend-state.json");
 }
 
-export function readPlaceholderState(path) {
-  if (!path || !existsSync(path)) return null;
+export function readPlaceholderStates(path) {
+  if (!path || !existsSync(path)) return [];
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
-    return isPlaceholderIdentity(parsed?.placeholder) ? parsed.placeholder : null;
+    const list = Array.isArray(parsed?.placeholders)
+      ? parsed.placeholders : [parsed?.placeholder];
+    return [...new Set(list.filter(isPlaceholderIdentity))];
   } catch {
-    return null;
+    return [];
   }
 }
 
+export function readPlaceholderState(path) {
+  return readPlaceholderStates(path)[0] ?? null;
+}
+
 /**
- * Persist only the placeholder assignment (no account data), atomically:
+ * Persist all placeholder assignments (no account data), atomically:
  * write a temp file in the same directory, then rename over the target.
  * An existing file is backed up first with a timestamped suffix.
  */
 export function writePlaceholderState(path, placeholder) {
-  if (!path || !isPlaceholderIdentity(placeholder)) return false;
+  const placeholders = [...new Set(
+    (Array.isArray(placeholder) ? placeholder : [placeholder])
+      .filter(isPlaceholderIdentity))];
+  if (!path || placeholders.length === 0) return false;
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
   if (existsSync(path)) {
@@ -274,7 +312,10 @@ export function writePlaceholderState(path, placeholder) {
     copyFileSync(path, `${path}.bak-${stamp}`);
   }
   const temp = join(dir, `.antigravity-extend-state.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(temp, `${JSON.stringify({ version: 1, modelId: MODEL_ID, placeholder }, null, 2)}\n`,
+  writeFileSync(temp, `${JSON.stringify({
+    version: 2, modelId: MODEL_ID,
+    placeholder: placeholders[0], placeholders,
+  }, null, 2)}\n`,
     { mode: 0o600 });
   try { chmodSync(temp, 0o600); } catch { /* Windows: best effort */ }
   renameSync(temp, path);
