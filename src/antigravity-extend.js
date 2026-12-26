@@ -25,7 +25,9 @@
 // user setting redirects the IDE hub (account setup, model catalog and
 // generation) to a local proxy; catalog = POST /v1internal:fetchAvailableModels
 // returning { models: { <id>: {displayName, model, quotaInfo, ...} },
-// defaultAgentModelId, agentModelSorts: [{groups:[{modelIds}]}] };
+// defaultAgentModelId, agentModelSorts: [{groups:[{modelIds}]}], plus
+// groupedModels/tieredModelIds/webSearchModelIds on newer catalogs
+// (see src/antigravity-catalog.js for the injection details) };
 // generation = POST /v1internal:streamGenerateContent?alt=sse with envelope
 // {project, requestId, request:{contents, systemInstruction,
 // generationConfig, tools}, model, userAgent, requestType}, SSE frames of
@@ -40,7 +42,7 @@ import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { MODEL_ID, MODEL_NAME } from "./core.js";
+import { MODEL_ID } from "./core.js";
 import {
   DAILY_UPSTREAM, ExtendRouteState, PRODUCTION_UPSTREAM, allocatePlaceholder,
   authRouteKey, endpointLabelFromLoadCodeAssist, errorClass,
@@ -50,8 +52,10 @@ import {
 import {
   geminiToOpenAi, isOurGeneration, openAiToGemini,
 } from "./antigravity-translation.js";
+import { catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
 
 export { geminiToOpenAi, isOurGeneration, openAiToGemini };
+export { catalogStructure, injectExtendModel };
 export const DEFAULT_EXTEND_PORT = 8788;
 export const DEFAULT_UPSTREAM = PRODUCTION_UPSTREAM;
 export { DAILY_UPSTREAM, PRODUCTION_UPSTREAM };
@@ -149,63 +153,6 @@ export function removeExtendSetting(text, { url, previousValue = null } = {}) {
     new RegExp(`\\s*"${EXTEND_SETTING_KEY.replace(".", "\\.")}"\\s*:\\s*"(?:[^"\\\\]|\\\\.)*"\\s*,?`), "\n");
   out = out.replace(/,(\s*})/, "$1"); // trailing comma left behind
   return { text: out, changed: out !== src, action: "removed", currentValue: current };
-}
-
-// --- Catalog injection ----------------------------------------------------
-
-/**
- * Inject Muse Desktop into a fetchAvailableModels catalog WITHOUT touching
- * native models, their order, or any default field. Pure: input untouched.
- * Fail closed: with no native models, or no safely allocatable placeholder
- * identity, the catalog is returned unchanged rather than presenting Muse
- * Desktop alone or guessing an identity that may collide with a native one.
- */
-export function injectExtendModel(catalog, {
-  modelId = MODEL_ID, displayName = MODEL_NAME, placeholder = null,
-} = {}) {
-  if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) return catalog;
-  if (nativeModelCount(catalog, modelId) === 0) return catalog;
-  const existing = Array.isArray(catalog.models)
-    ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)?.model
-    : catalog.models?.[modelId]?.model;
-  const identity = allocatePlaceholder(catalog, placeholder ?? existing, modelId);
-  if (!identity) return catalog;
-  const out = JSON.parse(JSON.stringify(catalog));
-  const entry = {
-    displayName,
-    model: identity,
-    supportsImages: false,
-    supportsThinking: false,
-    maxTokens: 200000,
-    maxOutputTokens: 32000,
-    quotaInfo: { remainingFraction: 1 },
-  };
-  if (out.models && typeof out.models === "object" && !Array.isArray(out.models)) {
-    out.models[modelId] = entry;
-  } else if (Array.isArray(out.models)) {
-    const existing = out.models.find((m) => m?.id === modelId || m?.modelId === modelId);
-    if (existing) Object.assign(existing, { id: modelId, ...entry });
-    else out.models.push({ id: modelId, ...entry });
-  } else {
-    return catalog;
-  }
-  // Make sure the picker lists it: append to the first sort group that
-  // exists, never reordering or dropping native ids.
-  if (Array.isArray(out.agentModelSorts)) {
-    for (const sort of out.agentModelSorts) {
-      const groups = Array.isArray(sort?.groups) ? sort.groups : [];
-      const group = groups.find((g) => Array.isArray(g?.modelIds));
-      if (group) {
-        if (!group.modelIds.includes(modelId)) group.modelIds.push(modelId);
-        break;
-      }
-      if (Array.isArray(sort?.modelIds)) {
-        if (!sort.modelIds.includes(modelId)) sort.modelIds.push(modelId);
-        break;
-      }
-    }
-  }
-  return out;
 }
 
 // --- Extend proxy server ---------------------------------------------------
@@ -386,6 +333,7 @@ export function createExtendServer(options = {}) {
           if (!catalog || count === 0) {
             log({ method: req.method, path: url.pathname, status: attempt.status,
               upstream: endpoint.label, nativeModels: count, injected: false,
+              catalog: catalog ? catalogStructure(catalog) : null,
               errorClass: catalog ? "EmptyNativeCatalog" : "UnparseableCatalog" });
             continue;
           }
@@ -394,6 +342,7 @@ export function createExtendServer(options = {}) {
           if (!identity) {
             log({ method: req.method, path: url.pathname, status: attempt.status,
               upstream: endpoint.label, nativeModels: count, injected: false,
+              catalog: catalogStructure(catalog),
               errorClass: "NoSafePlaceholder" });
             return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
           }
@@ -403,7 +352,8 @@ export function createExtendServer(options = {}) {
           }
           const injectedCatalog = injectExtendModel(catalog, { modelId, placeholder: identity });
           log({ method: req.method, path: url.pathname, status: attempt.status,
-            upstream: endpoint.label, nativeModels: count, injected: true });
+            upstream: endpoint.label, nativeModels: count, injected: true,
+            catalog: catalogStructure(catalog) });
           return sendBuffer(res, attempt.status,
             { ...attempt.headers, "content-type": "application/json" },
             JSON.stringify(injectedCatalog));

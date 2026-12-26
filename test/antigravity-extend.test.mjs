@@ -326,7 +326,7 @@ test("catalog failover: daily empty -> production native; logs redacted; placeho
   assert.equal(readPlaceholderState(statePath), "MODEL_PLACEHOLDER_M334");
   const joined = logs.join("\n");
   assert.doesNotMatch(joined, /OAUTHSECRET|QUERYSECRET|PROJECTSECRET|Bearer/);
-  assert.match(joined, /upstream=daily nativeModels=0 injected=no error=EmptyNativeCatalog/);
+  assert.match(joined, /upstream=daily nativeModels=0 injected=no sorts=0 .*error=EmptyNativeCatalog/);
   assert.match(joined, /upstream=production nativeModels=1 injected=yes/);
 });
 
@@ -406,4 +406,131 @@ test("loadCodeAssist failover on production 5xx; native generation never retried
   const generationCalls = calls.filter((u) => u.includes(":streamGenerateContent"));
   assert.equal(generationCalls.length, 1);
   assert.match(generationCalls[0], /daily-cloudcode/);
+});
+
+test("injectExtendModel clones native entry shape, omits quota, fills every display list", () => {
+  const catalog = {
+    models: {
+      "gemini-x": {
+        displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16",
+        supportsImages: true, supportsThinking: true, thinkingBudget: 1024,
+        recommended: false, maxTokens: 1048576, maxOutputTokens: 65536,
+        quotaInfo: { remainingFraction: 0.5 }, disabled: false,
+        description: "native", isInternal: false, supportsVideo: true,
+      },
+      "gemini-x-high": {
+        displayName: "Gemini X High", model: "MODEL_PLACEHOLDER_M17",
+        quotaInfo: { remainingFraction: 0.4 },
+      },
+      "claude-y": { displayName: "Claude Y", model: "MODEL_PLACEHOLDER_M334" },
+    },
+    defaultAgentModelId: "gemini-x",
+    agentModelSorts: [
+      { displayName: "Recommended", groups: [
+        { modelIds: ["gemini-x"] }, { modelIds: ["claude-y", "gemini-x-high"] }] },
+      { displayName: "All", modelIds: ["claude-y"] },
+    ],
+    groupedModels: {
+      "gemini-x": { variants: [
+        { modelId: "gemini-x", thinkingLevel: "LOW" },
+        { modelId: "gemini-x-high", thinkingLevel: "HIGH" }] },
+    },
+    tieredModelIds: { flash: ["gemini-x"], pro: ["claude-y"], flashLite: [] },
+    webSearchModelIds: ["gemini-x"],
+  };
+  const out = injectExtendModel(catalog);
+  const entry = out.models["muse-desktop"];
+  // Cloned from the default native entry: same field shape, retargeted.
+  assert.equal(entry.displayName, "Muse Desktop");
+  assert.equal(entry.model, "MODEL_PLACEHOLDER_M335");
+  assert.equal(entry.maxTokens, 1048576);
+  assert.equal(entry.maxOutputTokens, 65536);
+  assert.equal(entry.supportsVideo, true);
+  assert.equal(entry.recommended, true);
+  assert.equal(entry.disabled, false);
+  assert.equal(entry.isInternal, false);
+  // Capability/quota fields that must not be cloned as-is.
+  assert.equal(entry.supportsImages, false);
+  assert.equal(entry.supportsThinking, false);
+  assert.equal("thinkingBudget" in entry, false);
+  assert.equal("quotaInfo" in entry, false);
+  // Native entries/order/default untouched.
+  assert.deepEqual(Object.keys(out.models),
+    ["gemini-x", "gemini-x-high", "claude-y", "muse-desktop"]);
+  assert.equal(out.models["gemini-x"].quotaInfo.remainingFraction, 0.5);
+  assert.equal(out.defaultAgentModelId, "gemini-x");
+  // Every sort group/list gains our id, natives keep their order.
+  assert.deepEqual(out.agentModelSorts[0].groups[0].modelIds,
+    ["gemini-x", "muse-desktop"]);
+  assert.deepEqual(out.agentModelSorts[0].groups[1].modelIds,
+    ["claude-y", "gemini-x-high", "muse-desktop"]);
+  assert.deepEqual(out.agentModelSorts[1].modelIds, ["claude-y", "muse-desktop"]);
+  // Own groupedModels group cloned from the native variant list;
+  // the native group itself is unchanged.
+  assert.deepEqual(out.groupedModels["gemini-x"], catalog.groupedModels["gemini-x"]);
+  assert.deepEqual(out.groupedModels["muse-desktop"].variants, [
+    { modelId: "muse-desktop", thinkingLevel: "LOW" },
+    { modelId: "muse-desktop", thinkingLevel: "HIGH" }]);
+  // Every tiered list appended; web-search list deliberately untouched.
+  assert.deepEqual(out.tieredModelIds, {
+    flash: ["gemini-x", "muse-desktop"],
+    pro: ["claude-y", "muse-desktop"],
+    flashLite: ["muse-desktop"],
+  });
+  assert.deepEqual(out.webSearchModelIds, ["gemini-x"]);
+  // Input untouched and injection idempotent (no duplicates anywhere).
+  assert.equal("muse-desktop" in catalog.models, false);
+  assert.deepEqual(injectExtendModel(out), out);
+});
+
+test("catalog structure log fields are counts only", async () => {
+  const { catalogStructure } = await import("../src/antigravity-catalog.js");
+  const catalog = {
+    models: { "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16" } },
+    agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }, { modelIds: [] }] }],
+    groupedModels: { "gemini-x": { variants: [{ modelId: "gemini-x" }] } },
+    tieredModelIds: { flash: ["gemini-x"], pro: [], flashLite: [] },
+    webSearchModelIds: ["gemini-x"],
+  };
+  assert.deepEqual(catalogStructure(catalog), {
+    sorts: 1, sortGroups: 2, groupedModels: 1,
+    tieredModelIds: 3, webSearchModelIds: 1,
+  });
+  assert.deepEqual(catalogStructure({ models: {} }), {
+    sorts: 0, sortGroups: 0, groupedModels: 0,
+    tieredModelIds: 0, webSearchModelIds: 0,
+  });
+  const line = formatExtendLog({
+    method: "POST", path: "/v1internal:fetchAvailableModels", status: 200,
+    upstream: "daily", nativeModels: 18, injected: true,
+    catalog: catalogStructure(catalog),
+  });
+  assert.match(line,
+    /nativeModels=18 injected=yes sorts=1 sortGroups=2 groupedModels=1 tieredModelIds=3 webSearchModelIds=1/);
+  assert.doesNotMatch(line, /gemini-x|Gemini/);
+});
+
+test("extend proxy catalog log carries structure counts, still redacted", async () => {
+  const logs = [];
+  const fetchImpl = async () => Response.json({
+    models: { "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16" } },
+    defaultAgentModelId: "gemini-x",
+    agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }] }],
+    groupedModels: { "gemini-x": { variants: ["gemini-x"] } },
+    tieredModelIds: { flash: ["gemini-x"] },
+  });
+  await withExtendServer(fetchImpl, async (base) => {
+    const res = await fetch(`${base}/v1internal:fetchAvailableModels`, {
+      method: "POST",
+      headers: { authorization: "Bearer OAUTHSECRET" },
+      body: JSON.stringify({ project: "PROJECTSECRET" }),
+    });
+    const catalog = await res.json();
+    assert.ok(catalog.models["muse-desktop"]);
+    assert.deepEqual(catalog.groupedModels["muse-desktop"].variants, ["muse-desktop"]);
+    assert.deepEqual(catalog.tieredModelIds.flash, ["gemini-x", "muse-desktop"]);
+  }, { logger: (line) => logs.push(line) });
+  const joined = logs.join("\n");
+  assert.match(joined, /injected=yes sorts=1 sortGroups=1 groupedModels=1 tieredModelIds=1 webSearchModelIds=0/);
+  assert.doesNotMatch(joined, /OAUTHSECRET|PROJECTSECRET|gemini-x/);
 });

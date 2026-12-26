@@ -124,6 +124,7 @@ function safeToken(value, fallback = "-") {
  */
 export function formatExtendLog({
   method, path, status, upstream, nativeModels, injected, errorClass,
+  catalog,
 } = {}) {
   const parts = [
     "[antigravity-extend]",
@@ -134,6 +135,14 @@ export function formatExtendLog({
   ];
   if (Number.isInteger(nativeModels)) parts.push(`nativeModels=${nativeModels}`);
   if (typeof injected === "boolean") parts.push(`injected=${injected ? "yes" : "no"}`);
+  // Catalog-structure counts only (see catalogStructure): which display
+  // lists the native catalog carries, never ids or body content.
+  if (catalog && typeof catalog === "object") {
+    for (const field of ["sorts", "sortGroups", "groupedModels",
+      "tieredModelIds", "webSearchModelIds"]) {
+      if (Number.isInteger(catalog[field])) parts.push(`${field}=${catalog[field]}`);
+    }
+  }
   if (errorClass) parts.push(`error=${safeToken(errorClass, "Error")}`);
   return parts.join(" ");
 }
