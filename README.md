@@ -18,13 +18,19 @@ usage counts against your personal Muse quota.
 > muse.ai's internal gateway via `muse-cli`, which can change or break
 > at any time.
 
-## Quick install (one command)
+## Quick install
+
+Install directly from GitHub (until the package is published to npm):
 
 ```bash
 npx opencode-muse-plugin install
 ```
 
-That single command:
+> No global install needed: every command in this README works via
+> `npx`. If you prefer the bare `opencode-muse-plugin` command, install
+> globally instead: `npm install -g github:chemseddine201/opencode-muse-plugin`.
+
+The `npx opencode-muse-plugin install` command:
 
 1. Checks for `muse-cli`. If it's missing, it prints the install command
    for your OS and **only runs it if you add `--yes`** (it is a remote
@@ -54,9 +60,7 @@ cd opencode-muse-plugin
 node bin/opencode-muse-plugin.js install
 ```
 
-No dependencies and no build step — Node ≥ 18 is enough. (`npm install`
-also works and puts the `opencode-muse-plugin` command on your PATH if
-you install globally: `npm install -g opencode-muse-plugin`.)
+No dependencies and no build step — Node ≥ 18 is enough.
 
 ### Prerequisites
 
@@ -108,7 +112,7 @@ OpenCode 1.x users: see `examples/opencode-v1.jsonc`.
 ### The local proxy (for every other editor)
 
 ```bash
-opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
+npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 ```
 
 An OpenAI-compatible server on **127.0.0.1 only**, requiring
@@ -227,7 +231,7 @@ fallback.
 Installer flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
 `--editors opencode,vscode,continue,antigravity`, `--with-antigravity`.
-Run `opencode-muse-plugin --help` for details.
+Run `npx opencode-muse-plugin --help` for details.
 
 ## Uninstall
 
@@ -272,7 +276,9 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 > على البوابة الداخلية لموقع muse.ai عبر أداة `muse-cli`، وقد تتغير هذه
 > البوابة أو تتوقف عن العمل في أي وقت.
 
-## التثبيت السريع (بأمر واحد)
+## التثبيت السريع
+
+ثبّت الحزمة مباشرة من GitHub (إلى أن تُنشر على npm)، دون تثبيت عام:
 
 <div dir="ltr">
 
@@ -282,7 +288,11 @@ npx opencode-muse-plugin install
 
 </div>
 
-يقوم هذا الأمر الواحد بما يأتي:
+> لا حاجة إلى تثبيت عام؛ فجميع الأوامر تعمل عبر `npx`. وإذا أردت استعمال
+> الأمر وحده دون `npx`، ثبّت الحزمة تثبيتًا عامًا أولًا:
+> `npm install -g github:chemseddine201/opencode-muse-plugin`.
+
+يقوم أمر `npx opencode-muse-plugin install` بما يأتي:
 
 1. يتحقق من وجود أداة `muse-cli`. فإذا لم تكن مثبتة، يعرض أمر التثبيت
    المناسب لنظام التشغيل لديك، و**لا ينفّذه إلا إذا أضفت الخيار `--yes`**
@@ -324,9 +334,6 @@ node bin/opencode-muse-plugin.js install
 </div>
 
 لا توجد تبعيات ولا خطوة بناء؛ يكفي وجود Node بالإصدار 18 أو أحدث.
-(ويمكنك أيضًا استخدام `npm install`، أو التثبيت العام عبر
-`npm install -g opencode-muse-plugin` لوضع أمر
-`opencode-muse-plugin` في مسار النظام.)
 
 ### المتطلبات الأساسية
 
@@ -397,7 +404,7 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 <div dir="ltr">
 
 ```bash
-opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
+npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 ```
 
 </div>
@@ -531,7 +538,7 @@ Antigravity / Cline┘        │
 خيارات برنامج التثبيت: `--dry-run` و`--yes` و`--config <path>` و
 `--plugin-entry <value>` و`--port <n>` و
 `--editors opencode,vscode,continue,antigravity` و`--with-antigravity`.
-نفّذ الأمر `opencode-muse-plugin --help` للاطلاع على التفاصيل.
+نفّذ الأمر `npx opencode-muse-plugin --help` للاطلاع على التفاصيل.
 
 ## إلغاء التثبيت
 

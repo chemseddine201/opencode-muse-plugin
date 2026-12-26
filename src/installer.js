@@ -481,7 +481,7 @@ export function install(options = {}) {
     summary.editors.cline = "manual-snippet";
     say("Cline/Roo: manual steps in snippets/cline-roo-manual.md (UI-only settings).");
     say(`Start the proxy for VS Code/Continue/Antigravity/Cline with:`);
-    say(`  opencode-muse-plugin serve   # http://127.0.0.1:${port}/v1`);
+    say(`  npx opencode-muse-plugin serve   # http://127.0.0.1:${port}/v1`);
   }
 
   // 4. Verify with OpenCode.
