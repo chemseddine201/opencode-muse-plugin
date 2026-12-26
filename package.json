@@ -1,6 +1,6 @@
 {
   "name": "opencode-muse-plugin",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "Use your personal muse.ai agent as a model in OpenCode, VS Code, Antigravity and other editors, via the community muse-cli. Unofficial.",
   "license": "MIT",
   "type": "module",

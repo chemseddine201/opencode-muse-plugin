@@ -3,13 +3,13 @@
 **English** | [العربية](#النسخة-العربية)
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.8.5.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.6.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.8.5, or run
+> versions. If you already hit the bug, install/update to 0.8.6, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -318,7 +318,12 @@ grouped variants are also retargeted by native placeholder identity
 (not only model id), reference-bearing arrays inside `groupedModels`
 are found recursively under any field name, and catalog log lines add
 a safe `groupedFields` summary (field names/types/counts only) —
-because on 0.8.4 a real test showed `inGrouped=no`. Account setup
+because on 0.8.4 a real test showed `inGrouped=no`. Since 0.8.6, a
+`muse-desktop-medium` entry (own placeholder slot) matches the native
+per-level id format (`base-low`/`-medium`/`-high`), and our
+`groupedModels` group is named Muse Desktop — because the 0.8.5 real
+log showed grouped values carry no model references, only displayName
+and thinking levels, keyed by base model id. Account setup
 (`loadCodeAssist`) starts on the production
 Cloud Code endpoint and can fail over to the daily endpoint; the model
 catalog is daily-first unless a route was learned from account setup, and
@@ -497,14 +502,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.5.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.6.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.8.5 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.6 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
@@ -885,7 +890,12 @@ npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
 بمعرّف النموذج فقط)، وتُوجَد المصفوفات الحاملة للإشارات داخل
 `groupedModels` تكراريًا تحت أي اسم حقل، وتضيف أسطر سجل الكتالوج ملخصًا
 آمنًا باسم `groupedFields` (أسماء الحقول وأنواعها وأعدادها فقط) — لأن
-اختبارًا حقيقيًا على الإصدار 0.8.4 أظهر `inGrouped=no`. يبدأ إعداد
+اختبارًا حقيقيًا على الإصدار 0.8.4 أظهر `inGrouped=no`. ومنذ الإصدار
+0.8.6 توجد مدخلة `muse-desktop-medium` (بخانة عنصر نائب خاصة بها)
+مطابقة لصيغة المعرّفات الأصلية لكل مستوى، وتُسمّى مجموعتنا في
+`groupedModels` باسم Muse Desktop — لأن سجل 0.8.5 الحقيقي أظهر أن
+قيم التجميع لا تحمل إشارات إلى النماذج، بل الاسم ومستويات التفكير
+فقط، بمفتاح هو معرّف النموذج الأساسي. يبدأ إعداد
 الحساب
 (`loadCodeAssist`) على نقطة Cloud Code الإنتاجية ويمكن أن ينتقل عند
 الفشل إلى النقطة اليومية؛ ويبدأ كتالوج النماذج من النقطة اليومية ما لم

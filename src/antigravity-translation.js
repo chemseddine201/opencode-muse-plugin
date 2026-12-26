@@ -8,7 +8,8 @@ export function isOurGeneration(body, modelId = MODEL_ID, placeholder = null) {
   if (!body || typeof body !== "object") return false;
   const placeholders = Array.isArray(placeholder) ? placeholder : [placeholder];
   return body.model === modelId
-    || body.model === `${modelId}-low` || body.model === `${modelId}-high`
+    || body.model === `${modelId}-low` || body.model === `${modelId}-medium`
+    || body.model === `${modelId}-high`
     || placeholders.includes(body.model);
 }
 

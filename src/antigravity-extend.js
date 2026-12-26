@@ -352,7 +352,7 @@ export function createExtendServer(options = {}) {
             placeholder = identity;
             try { writePlaceholderState(statePath, placeholder); } catch { /* identity still stable in-process */ }
           }
-          placeholders = allocatePlaceholders(catalog, 3, identity, modelId)
+          placeholders = allocatePlaceholders(catalog, 4, identity, modelId)
             ?? [identity];
           const injectedCatalog = injectExtendModel(catalog, { modelId, placeholder: identity });
           log({ method: req.method, path: url.pathname, status: attempt.status,
