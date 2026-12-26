@@ -449,6 +449,7 @@ test("injectExtendModel clones shape, explicit fields, natives byte-identical", 
         nested: { checkpoint: "gemini-x", slot: "MODEL_PLACEHOLDER_M16" },
         modelExperiments: { checkpoint: "gemini-x" },
         recommended: false, maxTokens: 1048576, maxOutputTokens: 65536,
+        supportedMimeTypes: { "text/plain": {}, "image/png": {} },
         quotaInfo: { remainingFraction: 0.5 }, disabled: false,
         description: "native", isInternal: false, supportsVideo: true,
       },
@@ -493,7 +494,10 @@ test("injectExtendModel clones shape, explicit fields, natives byte-identical", 
   assert.equal(entry.apiProvider, "API_PROVIDER_GOOGLE_GEMINI");
   assert.equal(entry.modelProvider, "MODEL_PROVIDER_GOOGLE");
   assert.equal(entry.tokenizerType, "LLAMA_WITH_SPECIAL");
-  assert.deepEqual(entry.supportedMimeTypes, ["text/plain"]);
+  // supported_mime_types is a proto map: the template object is kept
+  // as-is; an array makes the hub reject the whole catalog.
+  assert.deepEqual(entry.supportedMimeTypes,
+    { "text/plain": {}, "image/png": {} });
   // Nested native-pointing fields stripped; experiments point at self.
   assert.deepEqual(entry.nested, {});
   assert.deepEqual(entry.modelExperiments, { checkpoint: "muse-desktop" });

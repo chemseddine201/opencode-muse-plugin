@@ -173,9 +173,16 @@ function buildEntry(template, { modelId, displayName, identity, level = "medium"
   cleaned.apiProvider = "API_PROVIDER_GOOGLE_GEMINI";
   cleaned.modelProvider = "MODEL_PROVIDER_GOOGLE";
   cleaned.tokenizerType = "LLAMA_WITH_SPECIAL";
-  if (!Array.isArray(cleaned.supportedMimeTypes)
-    || cleaned.supportedMimeTypes.length === 0) {
-    cleaned.supportedMimeTypes = ["text/plain"];
+  // supported_mime_types is a proto map (object), not an array:
+  // the hub rejects the whole catalog if it is an array (verified
+  // 2026-12-26 in cloudcode.log). Keep the template's object as-is;
+  // if the template has none, omit the field instead of inventing
+  // a shape.
+  if (cleaned.supportedMimeTypes !== undefined
+    && (typeof cleaned.supportedMimeTypes !== "object"
+      || cleaned.supportedMimeTypes === null
+      || Array.isArray(cleaned.supportedMimeTypes))) {
+    delete cleaned.supportedMimeTypes;
   }
   cleaned.supportsImages = false;
   // Keep cloned thinking capability/budget: the picker renders
