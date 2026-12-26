@@ -1,6 +1,6 @@
 {
   "name": "opencode-muse-plugin",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "Use your personal muse.ai agent as a model in OpenCode, VS Code, Antigravity and other editors, via the community muse-cli. Unofficial.",
   "license": "MIT",
   "type": "module",
@@ -16,7 +16,8 @@
     "./provider": "./src/provider.js",
     "./language-model": "./src/language-model.js",
     "./installer": "./src/installer.js",
-    "./proxy": "./src/proxy.js"
+    "./proxy": "./src/proxy.js",
+    "./update": "./src/update.js"
   },
   "files": [
     "bin",
@@ -37,7 +38,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/core.js && node --check src/muse-cli.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/editors.js && node --check src/installer.js && node --check bin/opencode-muse-plugin.js"
+    "check": "node --check src/models.js && node --check src/core.js && node --check src/muse-cli.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/editors.js && node --check src/installer.js && node --check src/update.js && node --check bin/opencode-muse-plugin.js"
   },
   "author": "chemseddine201",
   "homepage": "https://github.com/chemseddine201/opencode-muse-plugin#readme",

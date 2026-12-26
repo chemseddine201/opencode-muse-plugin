@@ -13,6 +13,8 @@ async function generate(modelId, options, providerOptions) {
     tools: options.tools,
     toolChoice: options.toolChoice,
     toolCallsEnabled: opts.toolCallsEnabled,
+    modelId,
+    env: providerOptions.env,
   });
   const { text } = await sendToMuse(promptText, providerOptions, options.abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? options.tools : []);

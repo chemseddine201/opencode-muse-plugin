@@ -10,7 +10,7 @@
     "list": [
       {
         "modelId": "chemseddine201",
-        "displayName": "شمس الدين 201",
+        "displayName": "Muse Desktop",
         "provider": "openai",
         "maxTokens": 200000,
         "maxOutputTokens": 32000,

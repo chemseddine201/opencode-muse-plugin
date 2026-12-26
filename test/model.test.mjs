@@ -121,11 +121,15 @@ test("provider factory and V2 plugin registration shape", async () => {
   await plugin.setup(ctx);
   assert.equal(added.info.id, "chemseddine201");
   assert.equal(added.models[0].id, "chemseddine201");
-  assert.equal(added.models[0].name, "شمس الدين 201");
+  assert.equal(added.info.name, "Muse Desktop");
+  // No real model list is discoverable today: picker shows default only.
+  assert.deepEqual(added.models.map((m) => m.id), ["chemseddine201"]);
+  assert.equal(added.models[0].name, "Muse Desktop");
   const input = { package: "opencode-muse-plugin-sdk", options: {} };
   hooks.sdk.fn(input);
   assert.equal(typeof input.sdk.languageModel, "function");
   assert.equal(input.sdk.languageModel("chemseddine201").provider, "chemseddine201");
+  assert.equal(input.sdk.languageModel("some-manual-model").modelId, "some-manual-model");
 });
 
 test("windows arg quoting", () => {

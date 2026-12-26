@@ -15,7 +15,7 @@
 //   envelope protocol as the OpenCode plugin (see core.js).
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { buildPrompt, parseReply, estimateTokens, MODEL_ID, MODEL_NAME } from "./core.js";
+import { buildPrompt, parseReply, estimateTokens, MODEL_ID, discoverModels } from "./core.js";
 import { sendToMuse, resolveOptions } from "./muse-cli.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
@@ -101,6 +101,11 @@ export function convertToolChoice(toolChoice) {
   return undefined;
 }
 
+function requestedModel(body, env) {
+  const discovered = discoverModels(env);
+  return discovered.find((m) => m.id === body?.model) ?? discovered[0];
+}
+
 async function complete(body, providerOptions, abortSignal) {
   const opts = resolveOptions(providerOptions);
   const tools = convertTools(body.tools);
@@ -109,6 +114,8 @@ async function complete(body, providerOptions, abortSignal) {
     tools,
     toolChoice: convertToolChoice(body.tool_choice),
     toolCallsEnabled: opts.toolCallsEnabled,
+    modelId: requestedModel(body, providerOptions.env).id,
+    env: providerOptions.env,
   });
   const { text } = await sendToMuse(promptText, providerOptions, abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? tools : []);
@@ -116,7 +123,7 @@ async function complete(body, providerOptions, abortSignal) {
   return { parsed, promptText, rawText: text };
 }
 
-function completionObject(body, { parsed, promptText, rawText }) {
+function completionObject(body, { parsed, promptText, rawText }, env) {
   const message = parsed.kind === "tool_calls"
     ? {
         role: "assistant",
@@ -132,7 +139,7 @@ function completionObject(body, { parsed, promptText, rawText }) {
     id: `chatcmpl-${randomUUID().replace(/-/g, "").slice(0, 24)}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
-    model: body.model || MODEL_ID,
+    model: requestedModel(body, env).id,
     choices: [{
       index: 0,
       message,
@@ -146,8 +153,8 @@ function completionObject(body, { parsed, promptText, rawText }) {
   };
 }
 
-function streamCompletion(res, body, result) {
-  const completion = completionObject(body, result);
+function streamCompletion(res, body, result, env) {
+  const completion = completionObject(body, result, env);
   const choice = completion.choices[0];
   const base = {
     id: completion.id, object: "chat.completion.chunk",
@@ -213,7 +220,7 @@ export function createProxyServer(options = {}) {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/health") {
         res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ ok: true, model: MODEL_ID }));
+        return res.end(JSON.stringify({ ok: true, model: MODEL_ID, models: discoverModels(providerOptions.env).map((m) => m.id) }));
       }
       if (!url.pathname.startsWith("/v1/")) {
         return openAiError(res, 404, `Unknown path ${url.pathname}`, "not_found");
@@ -225,10 +232,10 @@ export function createProxyServer(options = {}) {
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({
           object: "list",
-          data: [{
-            id: MODEL_ID, object: "model", created: 0,
-            owned_by: "opencode-muse-plugin", name: MODEL_NAME,
-          }],
+          data: discoverModels(providerOptions.env).map((m) => ({
+            id: m.id, object: "model", created: 0,
+            owned_by: "opencode-muse-plugin", name: m.name,
+          })),
         }));
       }
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
@@ -244,9 +251,9 @@ export function createProxyServer(options = {}) {
         const ac = new AbortController();
         req.on("close", () => { if (!res.writableEnded) ac.abort(); });
         const result = await complete(body, providerOptions, ac.signal);
-        if (body.stream) return streamCompletion(res, body, result);
+        if (body.stream) return streamCompletion(res, body, result, providerOptions.env);
         res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify(completionObject(body, result)));
+        return res.end(JSON.stringify(completionObject(body, result, providerOptions.env)));
       }
       return openAiError(res, 404, `Unsupported ${req.method} ${url.pathname}`, "not_found");
     } catch (e) {

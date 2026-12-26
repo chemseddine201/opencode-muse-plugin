@@ -50,7 +50,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -69,6 +69,7 @@ export function parseArgs(argv) {
     else if (a === "--editors") opts.editors = (args[++i] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     else if (a.startsWith("--editors=")) opts.editors = a.slice("--editors=".length).split(",").map((x) => x.trim()).filter(Boolean);
     else if (a === "--with-antigravity") opts.withAntigravity = true;
+    else if (a === "--no-antigravity") opts.noAntigravity = true;
     else throw new Error(`Unknown argument: ${a} (try --help)`);
   }
   return opts;
@@ -77,7 +78,8 @@ export function parseArgs(argv) {
 export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as a model in OpenCode
 
 Usage:
-  npx opencode-muse-plugin [install] [options]
+  npx opencode-muse-plugin@latest [install] [options]
+  npx opencode-muse-plugin@latest update [options]
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -92,14 +94,20 @@ Options:
                        published npm package name (OpenCode fetches it).
   --port <n>           Local proxy port (default 8787, env OPENCODE_MUSE_PLUGIN_PORT).
   --editors <list>     Comma list to auto-link: opencode,vscode,continue,antigravity
-                       (default: opencode,vscode,continue — each only if detected).
-  --with-antigravity   Also write Antigravity's gateway config. WARNING: gateway
+                       (default: all — each only if detected on your machine).
+  --with-antigravity   Force writing Antigravity's gateway config even if
+                       ~/.gemini/config was not detected. WARNING: gateway
                        mode routes ALL Antigravity inference to the local proxy
-                       and disables Google sign-in. Without this flag you only
-                       get a ready-to-paste snippet.
+                       and disables Google sign-in.
+  --no-antigravity     Never write Antigravity's gateway config (snippet only),
+                       even when Antigravity is detected.
   --help, -h           Show this help.
 
 Other commands:
+  update [options]     Check npm for a newer version; if one exists, install
+                       it and re-link all editors. If already current,
+                       re-runs install to refresh editor links. Accepts the
+                       same options as install (forwarded).
   serve [--port <n>]   Start the local OpenAI-compatible proxy on 127.0.0.1
                        (GET /v1/models, POST /v1/chat/completions).
 `;
@@ -395,8 +403,13 @@ export function install(options = {}) {
   // 3b. Local proxy token + editor auto-linking / snippets.
   const port = proxyPort(env, options.port ?? undefined);
   summary.port = port;
-  const editors = new Set(options.editors ?? ["opencode", "vscode", "continue"]);
+  const editors = new Set(options.editors ?? ["opencode", "vscode", "continue", "antigravity"]);
   if (options.withAntigravity) editors.add("antigravity");
+  if (options.noAntigravity) editors.delete("antigravity");
+  const antigravityDetected = existsSync(join(home, ".gemini", "config"));
+  const antigravityAuto = editors.has("antigravity") &&
+    (options.withAntigravity || antigravityDetected ||
+     (Array.isArray(options.editors) && options.editors.includes("antigravity")));
   summary.editors.opencode = editors.has("opencode") ? "auto-linked" : "skipped";
   if (dryRun) {
     plan(`Would generate/reuse the local proxy token in ${appConfigDir(env, home)}`);
@@ -404,13 +417,15 @@ export function install(options = {}) {
     plan(`  to ${join(appConfigDir(env, home), "snippets")} (contains the token).`);
     if (editors.has("vscode")) plan(`Would auto-link VS Code if ${vscodeUserDir(platform, env, home)} exists.`);
     if (editors.has("continue")) plan(`Would auto-link Continue if ${join(home, ".continue")} exists.`);
-    plan(editors.has("antigravity")
-      ? `Would write Antigravity gateway config ${antigravityConfigPath(home)} (--with-antigravity).`
-      : "Antigravity: snippet only (gateway mode takes over all inference; pass --with-antigravity to write it).");
+    plan(antigravityAuto
+      ? `Would auto-link Antigravity: write gateway config ${antigravityConfigPath(home)} (backup first). WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in; pass --no-antigravity to skip.`
+      : options.noAntigravity
+        ? "Antigravity: snippet only (--no-antigravity)."
+        : "Antigravity: not detected (~/.gemini/config missing); snippet only. Pass --with-antigravity to force writing it.");
     plan("Cline/Roo: manual snippet only (settings live in the extension UI).");
     summary.editors.vscode = "dry-run";
     summary.editors.continue = "dry-run";
-    summary.editors.antigravity = editors.has("antigravity") ? "dry-run" : "snippet-only";
+    summary.editors.antigravity = antigravityAuto ? "dry-run" : "snippet-only";
     summary.editors.cline = "manual-snippet";
   } else {
     const ensured = ensureToken(env, home);
@@ -468,15 +483,21 @@ export function install(options = {}) {
       }
     } else summary.editors.continue = "skipped";
 
-    if (editors.has("antigravity")) {
-      say("! Antigravity gateway mode routes ALL its inference to the local proxy");
-      say("  and disables Google sign-in. Writing it because you opted in.");
+    if (antigravityAuto) {
+      say("! Antigravity detected: auto-linking its gateway config.");
+      say("! WARNING: gateway mode routes ALL Antigravity inference to the local");
+      say("  proxy and disables Google sign-in. A timestamped backup is kept;");
+      say("  re-run with --no-antigravity if you do not want this.");
       summary.editors.antigravity = mergeFile(
         "Antigravity", antigravityConfigPath(home), mergeAntigravityConfig);
     } else {
       summary.editors.antigravity = "snippet-only";
-      say("Antigravity: snippet only (gateway mode takes over all inference;");
-      say("  re-run with --with-antigravity to write ~/.gemini/config/config.json).");
+      say(options.noAntigravity
+        ? "Antigravity: snippet only (--no-antigravity)."
+        : "Antigravity: not detected (~/.gemini/config missing); snippet only.");
+      if (!options.noAntigravity) {
+        say("  Pass --with-antigravity to write ~/.gemini/config/config.json anyway.");
+      }
     }
     summary.editors.cline = "manual-snippet";
     say("Cline/Roo: manual steps in snippets/cline-roo-manual.md (UI-only settings).");
@@ -500,19 +521,25 @@ export function install(options = {}) {
       summary.verified = false;
       say(`! \`opencode models\` did not list ${MODEL_REF} yet.`);
       say("  Fully restart OpenCode, then run: opencode models");
-      say(`  In the UI, /models should offer "شمس الدين 201".`);
+      say(`  In the UI, /models should offer "Muse Desktop".`);
     }
   }
 
   say("");
   say(dryRun
     ? "Dry run complete — nothing was changed or executed."
-    : `Done. Restart OpenCode and pick "شمس الدين 201" via /models, or run:`);
+    : `Done. Restart OpenCode and pick "Muse Desktop" via /models, or run:`);
   if (!dryRun) say(`  opencode run --model ${MODEL_REF} "Explain this repo's structure"`);
+  if (options.checkUpdates && !dryRun) {
+    // Non-blocking notice only; never downloads without the update command.
+    import("./update.js")
+      .then(({ checkForUpdateNotice }) => checkForUpdateNotice({ log: say }))
+      .catch(() => {});
+  }
   return summary;
 }
 
-export function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2)) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -527,12 +554,24 @@ export function main(argv = process.argv.slice(2)) {
   if (opts.command === "serve") {
     return serveMain(opts);
   }
+  if (opts.command === "update") {
+    try {
+      const { runUpdate } = await import("./update.js");
+      const result = await runUpdate(opts, {
+        installFn: (o) => install({ ...o, checkUpdates: false }),
+      });
+      return result.error ? 1 : 0;
+    } catch (e) {
+      console.error(`Update failed: ${e.message}`);
+      return 1;
+    }
+  }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, serve; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, serve; try --help)`);
     return 2;
   }
   try {
-    install(opts);
+    install({ ...opts, checkUpdates: true });
     return 0;
   } catch (e) {
     console.error(`Install failed: ${e.message}`);
@@ -548,6 +587,9 @@ async function serveMain(opts) {
     console.log(`opencode-muse-plugin proxy listening on http://127.0.0.1:${port}/v1`);
     console.log(`Model: ${MODEL_ID}  |  Auth: Bearer token from ${tokenPath ?? "OPENCODE_MUSE_PLUGIN_TOKEN"}`);
     console.log("Localhost only. Keep the token private; Ctrl+C to stop.");
+    import("./update.js")
+      .then(({ checkForUpdateNotice }) => checkForUpdateNotice({}))
+      .catch(() => {});
     return 0; // server keeps the process alive
   } catch (e) {
     console.error(`Failed to start proxy: ${e.message}`);

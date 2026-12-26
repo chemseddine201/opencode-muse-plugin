@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPrompt, chunkText, parseReply, extractReplyText, extractSessionId, serializePrompt } from "../src/core.js";
+import { buildPrompt, chunkText, parseReply, extractReplyText, extractSessionId, serializePrompt, discoverModels, resolveModel } from "../src/core.js";
 
 const tools = [{ type: "function", name: "read", description: "Read a file", inputSchema: { type: "object", properties: { filePath: { type: "string" } } } }];
 
@@ -53,4 +53,30 @@ test("extractReplyText / extractSessionId shapes", () => {
   assert.equal(extractSessionId({ session_id: "abc-123" }), "abc-123");
   assert.equal(extractSessionId({ session: { id: "xyz-789" } }), "xyz-789");
   assert.equal(extractSessionId({ ok: true }), null);
+});
+
+test("discovery: default Muse Desktop only when no model list is available", () => {
+  assert.deepEqual(discoverModels({}).map((m) => m.id), ["chemseddine201"]);
+  assert.equal(discoverModels({})[0].name, "Muse Desktop");
+  assert.equal(discoverModels({})[0].default, true);
+});
+
+test("discovery: OPENCODE_MUSE_PLUGIN_MODELS adds manual models", () => {
+  const env = { OPENCODE_MUSE_PLUGIN_MODELS: "muse-spark-1.3|Muse Spark 1.3, other-model ,chemseddine201,muse-spark-1.3" };
+  const models = discoverModels(env);
+  assert.deepEqual(models.map((m) => m.id), ["chemseddine201", "muse-spark-1.3", "other-model"]);
+  assert.equal(models[1].name, "Muse Spark 1.3");
+  assert.equal(models[2].name, "other-model");
+  assert.equal(resolveModel("muse-spark-1.3", env).name, "Muse Spark 1.3");
+  assert.equal(resolveModel("", env).id, "chemseddine201");
+  assert.equal(resolveModel("stale-id", {}).id, "stale-id");
+});
+
+test("buildPrompt forwards selected model as explicit preference", () => {
+  const p = buildPrompt({ prompt: [{ role: "user", content: "hi" }], tools: [], modelId: "muse-spark-1.3", env: { OPENCODE_MUSE_PLUGIN_MODELS: "muse-spark-1.3|Muse Spark 1.3" } });
+  assert.match(p, /MODEL PREFERENCE/);
+  assert.match(p, /Muse Spark 1\.3/);
+  assert.match(p, /muse-spark-1\.3/);
+  const d = buildPrompt({ prompt: [{ role: "user", content: "hi" }], tools: [] });
+  assert.match(d, /Muse Desktop/);
 });

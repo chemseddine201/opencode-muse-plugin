@@ -171,5 +171,6 @@ test("editor merges preserve existing entries", () => {
     { token: "t", port: 8787 });
   const parsed = JSON.parse(ag.text);
   assert.deepEqual(parsed.plugins, { x: 1 });
-  assert.equal(parsed.models.list.length, 2);
+  assert.equal(parsed.models.list.length, 2); // existing gemini-x + default only
+  assert.equal(parsed.models.list[1].displayName, "Muse Desktop");
 });

@@ -3,7 +3,7 @@
 **English** | [العربية](#النسخة-العربية)
 
 Use **your personal [muse.ai](https://muse.ai) agent** as a coding
-model — **شمس الدين 201** — inside **OpenCode, VS Code, Antigravity,
+model — **Muse Desktop** — inside **OpenCode, VS Code, Antigravity,
 Continue, Cline**, and any editor that supports a custom OpenAI-compatible
 endpoint.
 
@@ -20,17 +20,44 @@ usage counts against your personal Muse quota.
 
 ## Quick install
 
-Install directly from GitHub (until the package is published to npm):
+One command installs and links everything (OpenCode, VS Code, Continue,
+Antigravity when detected, editor snippets, local proxy token):
 
 ```bash
-npx opencode-muse-plugin install
+npx opencode-muse-plugin@latest install
+```
+
+Update to the newest version and re-link every editor (if already
+current, it just refreshes the editor links):
+
+```bash
+npx opencode-muse-plugin@latest update
+```
+
+`install` and `serve` also print a non-blocking notice when a newer
+version exists on npm; nothing is ever downloaded without the explicit
+`update` command.
+
+| Editor | Auto-link on install/update |
+|---|---|
+| OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
+| VS Code | Yes, when the VS Code user directory is detected |
+| Continue | Yes, when `~/.continue` exists |
+| Antigravity | Yes, when `~/.gemini/config` exists (backup kept; gateway warning printed). `--no-antigravity` opts out, `--with-antigravity` forces it |
+| Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
+
+Alternative, OpenCode-native (registers the plugin with OpenCode only;
+run the installer above as well if you want the editor links and proxy):
+
+```bash
+opencode plugin add opencode-muse-plugin
 ```
 
 > No global install needed: every command in this README works via
 > `npx`. If you prefer the bare `opencode-muse-plugin` command, install
 > globally instead: `npm install -g github:chemseddine201/opencode-muse-plugin`.
 
-The `npx opencode-muse-plugin install` command:
+The `npx opencode-muse-plugin@latest install` command:
 
 1. Checks for `muse-cli`. If it's missing, it prints the install command
    for your OS and **only runs it if you add `--yes`** (it is a remote
@@ -42,8 +69,9 @@ The `npx opencode-muse-plugin install` command:
 4. Generates a local proxy token (stored in
    `~/.config/opencode-muse-plugin/token`, mode `0600`) and writes
    ready-to-paste editor snippets next to it.
-5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint") and
-   **Continue** when they are detected on your machine.
+5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint"),
+   **Continue**, and **Antigravity** when they are detected on your
+   machine (see the table above).
 6. Verifies with `opencode models` when OpenCode is on your PATH.
 
 Preview everything without changing or running anything:
@@ -88,7 +116,7 @@ No dependencies and no build step — Node ≥ 18 is enough.
 
 ### OpenCode (auto-linked)
 
-Restart OpenCode, then pick **شمس الدين 201** via `/models`, or:
+Restart OpenCode, then pick **Muse Desktop** via `/models`, or:
 
 ```bash
 opencode run --model chemseddine201/chemseddine201 "Explain this repo's structure"
@@ -109,6 +137,41 @@ array accepts npm package names and local directories
 You can also run `opencode plugin add opencode-muse-plugin`.
 OpenCode 1.x users: see `examples/opencode-v1.jsonc`.
 
+### Model picker (discovery-based)
+
+The picker shows exactly the models that can be **discovered from a real
+source** — never an invented catalog. Today `muse-cli` exposes no
+models/list command and no documented gateway metadata lists your personal
+agent's available models, so the picker shows **only the default model**:
+
+| Display name | Model id | Notes |
+|---|---|---|
+| **Muse Desktop** | `chemseddine201` | Default; id kept for backward compatibility |
+
+This applies everywhere: `/models` in OpenCode
+(`chemseddine201/chemseddine201`), the model lists written for VS Code,
+Continue and Antigravity, and the proxy's `GET /v1/models`.
+
+When a real model list becomes available (a future `muse-cli` command or
+gateway metadata), discovery in `src/models.js` (`discoverModels()`) will
+return every discovered model and all pickers will show them automatically.
+
+Until then, if you know model ids you want to pick from, add them manually:
+
+```bash
+OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin@latest install
+```
+
+Each entry is `id` or `id|Display Name`, comma-separated. The default
+**Muse Desktop** is always first.
+
+> **Honest limitation:** `muse-cli` forwards only a text prompt to your
+> personal muse.ai agent; there is no documented gateway parameter to
+> force a specific underlying model. A selected model is sent as an
+> explicit model-preference instruction inside that prompt. The gateway
+> **may not honor the selection yet**, so routing to a named model is
+> **not guaranteed**.
+
 ### The local proxy (for every other editor)
 
 ```bash
@@ -127,7 +190,7 @@ port publicly — anyone with the token can spend your Muse quota.
 VS Code's native chat supports BYOK "Custom Endpoint" models configured
 in `chatLanguageModels.json`
 ([docs](https://code.visualstudio.com/docs/agent-customization/model-providers)).
-The installer merges a **شمس الدين 201** group into that file when your
+The installer merges a **Muse Desktop** group into that file when your
 VS Code user directory exists (Windows `%APPDATA%\Code\User`, macOS
 `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User`).
 Restart VS Code, start `serve`, and pick the model in the chat model
@@ -145,23 +208,26 @@ If `~/.continue` exists, the installer appends the model to
 proxy). Otherwise use the generated snippet
 (`snippets/continue-config.yaml`).
 
-### Antigravity (snippet by default; opt-in auto-write)
+### Antigravity (auto-linked when detected)
 
 Antigravity has a documented Enterprise Gateway mode
 ([Google docs](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)):
 `~/.gemini/config/config.json` with `gateway.wireProtocol: "openai"`
 routes inference to `POST /v1/chat/completions` on your gateway URL, and
-plain `http://` is accepted for loopback addresses. **But gateway mode
+plain `http://` is accepted for loopback addresses. **Gateway mode
 takes over ALL Antigravity inference and disables Google sign-in**, so
-the installer only generates a snippet
-(`snippets/antigravity-gateway.json`) unless you explicitly opt in:
+the installer prints that warning clearly, keeps a timestamped backup,
+and auto-links Antigravity only when `~/.gemini/config` already exists.
+Opt out with `--no-antigravity` (snippet only), or force the write when
+Antigravity was not detected:
 
 ```bash
-npx opencode-muse-plugin install --with-antigravity
+npx opencode-muse-plugin@latest install --with-antigravity
+npx opencode-muse-plugin@latest install --no-antigravity
 ```
 
 Then start `serve`, fully restart Antigravity, and pick
-**شمس الدين 201**. To undo, remove the `gateway`/`models` keys the
+**Muse Desktop**. To undo, remove the `gateway`/`models` keys the
 installer added (a backup of the previous file is kept next to it).
 
 ### Cline / Roo Code / ZooCode (manual — UI-only settings)
@@ -224,13 +290,15 @@ Antigravity / Cline┘        │
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | Local proxy port |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | token file | Override the proxy bearer token |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | Append raw model replies + parse result to this file (diagnosis) |
+| `OPENCODE_MUSE_PLUGIN_MODELS` | — | Extra picker models, comma-separated `id` or `id\|Display Name` (see Model picker) |
 
 Legacy `ROMANOV_*` names from the pre-public prototype still work as a
 fallback.
 
-Installer flags: `--dry-run`, `--yes`, `--config <path>`,
+Installer/update flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
-`--editors opencode,vscode,continue,antigravity`, `--with-antigravity`.
+`--editors opencode,vscode,continue,antigravity`, `--with-antigravity`,
+`--no-antigravity`. `update` forwards these flags to the fresh install.
 Run `npx opencode-muse-plugin --help` for details.
 
 ## Uninstall
@@ -238,7 +306,7 @@ Run `npx opencode-muse-plugin --help` for details.
 Remove the plugin entry from `~/.config/opencode/opencode.jsonc`, delete
 `~/.config/opencode/opencode-muse-plugin/` and
 `~/.config/opencode-muse-plugin/` (token + snippets), remove the
-**شمس الدين 201** group from VS Code's `chatLanguageModels.json` / the
+**Muse Desktop** group from VS Code's `chatLanguageModels.json` / the
 model from `~/.continue/config.yaml` / the `gateway`+`models` keys from
 `~/.gemini/config/config.json` if you added them. Timestamped `.bak-*`
 backups of every edited file are kept next to the originals.
@@ -261,7 +329,7 @@ MIT © chemseddine201
 # النسخة العربية
 
 استخدم **وكيلك الشخصي على [muse.ai](https://muse.ai)** بوصفه نموذجًا
-للبرمجة — **شمس الدين 201** — داخل **OpenCode وVS Code وAntigravity
+للبرمجة — **Muse Desktop** — داخل **OpenCode وVS Code وAntigravity
 وContinue وCline**، وفي أي محرر يدعم نقطة نهاية مخصصة متوافقة مع واجهة
 OpenAI.
 
@@ -278,12 +346,50 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 
 ## التثبيت السريع
 
-ثبّت الحزمة مباشرة من GitHub (إلى أن تُنشر على npm)، دون تثبيت عام:
+أمر واحد يثبّت كل شيء ويربطه (OpenCode وVS Code وContinue وAntigravity
+عند اكتشافه ومقتطفات المحررات ورمز الوكيل المحلي)، دون تثبيت عام:
 
 <div dir="ltr">
 
 ```bash
-npx opencode-muse-plugin install
+npx opencode-muse-plugin@latest install
+```
+
+</div>
+
+وللتحديث إلى أحدث إصدار وإعادة ربط جميع المحررات (وإن كان الإصدار
+الحالي هو الأحدث، يكتفي بتجديد روابط المحررات):
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin@latest update
+```
+
+</div>
+
+كما يطبع أمرا `install` و`serve` إشعارًا غير مُعطِّل عند توفر إصدار
+أحدث على npm، ولا يُنزَّل أي شيء أبدًا دون أمر `update` الصريح.
+
+<div dir="ltr">
+
+| Editor | Auto-link on install/update |
+|---|---|
+| OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
+| VS Code | Yes, when the VS Code user directory is detected |
+| Continue | Yes, when `~/.continue` exists |
+| Antigravity | Yes, when `~/.gemini/config` exists (backup kept; gateway warning printed). `--no-antigravity` opts out, `--with-antigravity` forces it |
+| Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
+
+</div>
+
+وبديلًا من ذلك، بالطريقة الأصلية في OpenCode (يسجّل الإضافة في OpenCode
+فقط؛ وشغّل المثبّت أعلاه أيضًا إن أردت روابط المحررات والوكيل المحلي):
+
+<div dir="ltr">
+
+```bash
+opencode plugin add opencode-muse-plugin
 ```
 
 </div>
@@ -292,7 +398,7 @@ npx opencode-muse-plugin install
 > الأمر وحده دون `npx`، ثبّت الحزمة تثبيتًا عامًا أولًا:
 > `npm install -g github:chemseddine201/opencode-muse-plugin`.
 
-يقوم أمر `npx opencode-muse-plugin install` بما يأتي:
+يقوم أمر `npx opencode-muse-plugin@latest install` بما يأتي:
 
 1. يتحقق من وجود أداة `muse-cli`. فإذا لم تكن مثبتة، يعرض أمر التثبيت
    المناسب لنظام التشغيل لديك، و**لا ينفّذه إلا إذا أضفت الخيار `--yes`**
@@ -307,7 +413,8 @@ npx opencode-muse-plugin install
    `~/.config/opencode-muse-plugin/token` بصلاحيات `0600`، ويكتب إلى
    جواره مقتطفات إعداد جاهزة للنسخ خاصة بالمحررات.
 5. يربط تلقائيًا محرر **VS Code** (عبر ميزة «Custom Endpoint» الأصلية في
-   Copilot Chat) وأداة **Continue** عند اكتشافهما على جهازك.
+   Copilot Chat) وأداة **Continue** ومحرر **Antigravity** عند اكتشافها
+   على جهازك (انظر الجدول أعلاه).
 6. يتحقق من نجاح التثبيت عبر الأمر `opencode models` إذا كان OpenCode
    متاحًا في مسار النظام (PATH).
 
@@ -368,7 +475,7 @@ muse-cli status
 
 ### OpenCode (يُربط تلقائيًا)
 
-أعد تشغيل OpenCode، ثم اختر **شمس الدين 201** عبر الأمر `/models`، أو:
+أعد تشغيل OpenCode، ثم اختر **Muse Desktop** عبر الأمر `/models`، أو:
 
 <div dir="ltr">
 
@@ -399,6 +506,49 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 أما مستخدمو OpenCode بالإصدار 1.x، فليراجعوا ملف
 `examples/opencode-v1.jsonc`.
 
+### منتقي النماذج (قائم على الاكتشاف)
+
+يعرض المنتقي النماذج التي يمكن **اكتشافها من مصدر حقيقي** فحسب، ولا
+يخترع قائمة من عنده أبدًا. واليوم لا يوفّر `muse-cli` أي أمر لعرض
+النماذج، ولا توجد بيانات وصفية موثّقة في البوابة تسرد النماذج المتاحة
+لوكيلك الشخصي، لذلك يعرض المنتقي **النموذج الافتراضي فقط**:
+
+<div dir="ltr">
+
+| Display name | Model id | Notes |
+|---|---|---|
+| **Muse Desktop** | `chemseddine201` | Default; id kept for backward compatibility |
+
+</div>
+
+ويسري هذا في كل مكان: الأمر `/models` في OpenCode
+(`chemseddine201/chemseddine201`)، وقوائم النماذج المكتوبة لـ VS Code
+وContinue وAntigravity، ومسار `GET /v1/models` في الوكيل المحلي.
+
+ومتى توفّرت قائمة نماذج حقيقية (أمر مستقبلي في `muse-cli` أو بيانات
+وصفية من البوابة)، ستعيد دالة الاكتشاف في `src/models.js`
+(`discoverModels()`) كل نموذج مكتشف، وستعرضه جميع المنتقيات تلقائيًا.
+
+وإلى ذلك الحين، إن كنت تعرف معرّفات نماذج تريد الاختيار منها، أضفها
+يدويًا:
+
+<div dir="ltr">
+
+```bash
+OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin@latest install
+```
+
+</div>
+
+كل مدخل هو `id` أو `id|Display Name`، وتفصل بينها فواصل. ويبقى
+**Muse Desktop** الافتراضي أولًا دائمًا.
+
+> **قيد صريح:** لا يمرّر `muse-cli` سوى نصّ الموجّه إلى وكيلك الشخصي على
+> muse.ai، ولا يوجد معامل موثّق في البوابة لفرض نموذج أساسي بعينه.
+> لذلك يُرسَل النموذج المختار بوصفه تعليمة تفضيل صريحة داخل ذلك
+> الموجّه. وقد **لا تحترم البوابة هذا الاختيار بعد**، فالتوجيه إلى
+> نموذج مسمّى **غير مضمون**.
+
 ### الوكيل المحلي (لبقية المحررات)
 
 <div dir="ltr">
@@ -422,7 +572,7 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 تدعم الدردشة الأصلية في VS Code نماذج «Custom Endpoint» بنظام «أحضر
 مفتاحك الخاص» (BYOK)، وتُضبط في ملف `chatLanguageModels.json`
 ([الوثائق](https://code.visualstudio.com/docs/agent-customization/model-providers)).
-يدمج برنامج التثبيت مجموعة **شمس الدين 201** في هذا الملف عند وجود مجلد
+يدمج برنامج التثبيت مجموعة **Muse Desktop** في هذا الملف عند وجود مجلد
 مستخدم VS Code (في Windows:
 `%APPDATA%\Code\User`، وفي macOS:
 `~/Library/Application Support/Code/User`، وفي Linux:
@@ -442,28 +592,31 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 إلى الوكيل المحلي). وإلا فاستخدم المقتطف المولَّد
 (`snippets/continue-config.yaml`).
 
-### Antigravity (مقتطف افتراضيًا؛ والكتابة التلقائية اختيارية)
+### Antigravity (يُربط تلقائيًا عند اكتشافه)
 
 يوفر Antigravity وضع «Enterprise Gateway» موثقًا رسميًا
 ([وثائق Google](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)):
 إذ يؤدي ضبط ملف `~/.gemini/config/config.json` بقيمة
 `gateway.wireProtocol: "openai"` إلى توجيه الاستدلال إلى المسار
 `POST /v1/chat/completions` على عنوان البوابة لديك، ويُقبل بروتوكول
-`http://` الصريح للعناوين المحلية (loopback). **لكن وضع البوابة يسيطر على
+`http://` الصريح للعناوين المحلية (loopback). **يسيطر وضع البوابة على
 جميع عمليات الاستدلال في Antigravity ويعطّل تسجيل الدخول بحساب Google**،
-لذلك لا يولّد برنامج التثبيت إلا مقتطفًا
-(`snippets/antigravity-gateway.json`) ما لم توافق صراحةً على الكتابة:
+لذلك يطبع برنامج التثبيت هذا التحذير بوضوح، ويحتفظ بنسخة احتياطية
+مؤرخة، ولا يربط Antigravity تلقائيًا إلا عند وجود المجلد
+`~/.gemini/config` أصلًا. ويمكنك إلغاء ذلك بالخيار `--no-antigravity`
+(مقتطف فقط)، أو فرض الكتابة عند عدم اكتشاف Antigravity:
 
 <div dir="ltr">
 
 ```bash
-npx opencode-muse-plugin install --with-antigravity
+npx opencode-muse-plugin@latest install --with-antigravity
+npx opencode-muse-plugin@latest install --no-antigravity
 ```
 
 </div>
 
 بعد ذلك شغّل أمر `serve`، وأعد تشغيل Antigravity بالكامل، ثم اختر
-**شمس الدين 201**. وللتراجع، احذف مفتاحي `gateway` و`models` اللذين
+**Muse Desktop**. وللتراجع، احذف مفتاحي `gateway` و`models` اللذين
 أضافهما برنامج التثبيت (وتوجد نسخة احتياطية من الملف السابق إلى جواره).
 
 ### Cline وRoo Code وZooCode (يدويًا — إعدادات داخل الواجهة فقط)
@@ -531,13 +684,15 @@ Antigravity / Cline┘        │
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | منفذ الوكيل المحلي |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | ملف الرمز | تجاوز رمز الوكيل المحلي |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | إلحاق ردود النموذج الخام ونتيجة التحليل بهذا الملف (لأغراض التشخيص) |
+| `OPENCODE_MUSE_PLUGIN_MODELS` | — | نماذج إضافية للمنتقي، مفصولة بفواصل بصيغة `id` أو `id\|Display Name` (انظر منتقي النماذج) |
 
 لا تزال أسماء `ROMANOV_*` القديمة من النموذج الأولي قبل النشر تعمل بوصفها
 بديلًا احتياطيًا.
 
-خيارات برنامج التثبيت: `--dry-run` و`--yes` و`--config <path>` و
+خيارات برنامجي التثبيت والتحديث: `--dry-run` و`--yes` و`--config <path>` و
 `--plugin-entry <value>` و`--port <n>` و
-`--editors opencode,vscode,continue,antigravity` و`--with-antigravity`.
+`--editors opencode,vscode,continue,antigravity` و`--with-antigravity` و
+`--no-antigravity`. ويمرّر أمر `update` هذه الخيارات إلى التثبيت الجديد.
 نفّذ الأمر `npx opencode-muse-plugin --help` للاطلاع على التفاصيل.
 
 ## إلغاء التثبيت
@@ -545,7 +700,7 @@ Antigravity / Cline┘        │
 احذف إدخال الإضافة من ملف `~/.config/opencode/opencode.jsonc`، واحذف
 المجلدين `~/.config/opencode/opencode-muse-plugin/` و
 `~/.config/opencode-muse-plugin/` (الرمز والمقتطفات)، واحذف مجموعة
-**شمس الدين 201** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
+**Muse Desktop** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
 والنموذج من ملف `~/.continue/config.yaml`، ومفتاحي `gateway` و`models`
 من ملف `~/.gemini/config/config.json` إذا كنت قد أضفتهما. وتُحفظ نسخ
 احتياطية مؤرخة بصيغة `.bak-*` من كل ملف عُدِّل إلى جوار الملف الأصلي.

@@ -38,11 +38,44 @@ test("health is open, /v1 requires the bearer token", async () => {
   })).status, 401);
 });
 
-test("GET /v1/models lists chemseddine201", async () => {
+test("GET /v1/models lists only the default when nothing is discovered", async () => {
   const res = await fetch(`${base}/v1/models`, { headers: auth });
   assert.equal(res.status, 200);
   const json = await res.json();
-  assert.equal(json.data[0].id, "chemseddine201");
+  assert.deepEqual(json.data.map((m) => m.id), ["chemseddine201"]);
+  assert.equal(json.data[0].name, "Muse Desktop");
+});
+
+test("proxy lists and echoes manually configured models (env override)", async () => {
+  _resetThreadCache();
+  const envServer = createProxyServer({
+    token: TOKEN,
+    providerOptions: {
+      command: fake, threadId: "fake-thread-123", timeoutSeconds: 30,
+      env: { FAKE_MUSE_MODE: "text", OPENCODE_MUSE_PLUGIN_MODELS: "muse-spark-1.3|Muse Spark 1.3" },
+    },
+  });
+  await new Promise((resolve) => envServer.listen(0, "127.0.0.1", resolve));
+  const envBase = `http://127.0.0.1:${envServer.address().port}`;
+  try {
+    const list = await (await fetch(`${envBase}/v1/models`, { headers: auth })).json();
+    assert.deepEqual(list.data.map((m) => m.id), ["chemseddine201", "muse-spark-1.3"]);
+    assert.equal(list.data[1].name, "Muse Spark 1.3");
+    const res = await fetch(`${envBase}/v1/chat/completions`, {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ model: "muse-spark-1.3", messages: [{ role: "user", content: "hello" }] }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).model, "muse-spark-1.3");
+    // Unknown model falls back to the default instead of inventing one.
+    const unknown = await fetch(`${envBase}/v1/chat/completions`, {
+      method: "POST", headers: auth,
+      body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hello" }] }),
+    });
+    assert.equal((await unknown.json()).model, "chemseddine201");
+  } finally {
+    envServer.close();
+  }
 });
 
 test("POST /v1/chat/completions returns OpenAI shape", async () => {

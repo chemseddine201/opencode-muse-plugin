@@ -4,10 +4,10 @@
   // Replace the path with where you unzipped this project on Windows.
   "provider": {
     "chemseddine201": {
-      "name": "شمس الدين 201",
+      "name": "Muse Desktop",
       "npm": "file:///C:/Users/YOU/opencode-muse-plugin/src/provider.js",
       "models": {
-        "chemseddine201": { "name": "شمس الدين 201" }
+        "chemseddine201": { "name": "Muse Desktop" }
       }
     }
   }

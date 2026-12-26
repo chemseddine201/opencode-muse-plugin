@@ -162,7 +162,7 @@ async function ensureThread(opts, abortSignal) {
     threadPromise = (async () => {
       const res = await runOnce({
         command: opts.command,
-        args: ["session-start", "--title", `OpenCode شمس الدين 201 ${new Date().toISOString().slice(0, 16).replace("T", " ")}`],
+        args: ["session-start", "--title", `OpenCode Muse Desktop ${new Date().toISOString().slice(0, 16).replace("T", " ")}`],
         timeoutMs: 60_000,
         abortSignal,
         env: opts.env,

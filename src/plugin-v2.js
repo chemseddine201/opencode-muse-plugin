@@ -1,18 +1,20 @@
 // OpenCode V2 plugin (target: OpenCode 2.6.7, latest as of 2026-12-26).
-// Registers provider `chemseddine201` with model `chemseddine201` and supplies the
+// Registers provider `chemseddine201` with the model-picker catalog from
+// models.js discovery (default "Muse Desktop" only, unless a real
+// model list / OPENCODE_MUSE_PLUGIN_MODELS provides more) and supplies the
 // LanguageModelV3 implementation through the aisdk hook.
 // Plain object export (no @opencode/plugin import) so the folder loads
 // as-is with zero dependencies; Plugin.define is an identity helper.
 import { createLanguageModel } from "./language-model.js";
-import { PROVIDER_ID, MODEL_ID, MODEL_NAME } from "./core.js";
+import { PROVIDER_ID, MODEL_ID, MODEL_NAME, discoverModels } from "./core.js";
 
 const SDK_PACKAGE = "opencode-muse-plugin-sdk";
 
-const modelInfo = {
-  id: MODEL_ID,
-  modelID: MODEL_ID,
+const modelInfo = (model) => ({
+  id: model.id,
+  modelID: model.id,
   providerID: PROVIDER_ID,
-  name: MODEL_NAME,
+  name: model.name,
   capabilities: { tools: true, input: ["text"], output: ["text"] },
   variants: [],
   time: { released: 0 },
@@ -20,7 +22,7 @@ const modelInfo = {
   status: "active",
   enabled: true,
   limit: { context: 200000, output: 32000 },
-};
+});
 
 export default {
   id: "opencode-muse-plugin",
@@ -29,14 +31,14 @@ export default {
       editor.add({
         info: {
           id: PROVIDER_ID,
-          name: "شمس الدين 201",
+          name: MODEL_NAME,
           // "enabled": selectable without an OpenCode-side connection.
           // Auth lives in muse-cli (browser-cookie login); errors surface
           // with instructions on first use instead of hiding the model.
           activation: "enabled",
           package: `aisdk:${SDK_PACKAGE}`,
         },
-        models: [modelInfo],
+        models: discoverModels().map(modelInfo),
       });
     });
 

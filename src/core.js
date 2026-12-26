@@ -2,8 +2,8 @@
 // No I/O here so everything is unit-testable.
 
 export const PROVIDER_ID = "chemseddine201";
-export const MODEL_ID = "chemseddine201";
-export const MODEL_NAME = "شمس الدين 201";
+export { MODEL_ID, MODEL_NAME, DEFAULT_MODEL, discoverModels, resolveModel } from "./models.js";
+import { MODEL_ID, resolveModel } from "./models.js";
 
 function partToText(part) {
   if (part == null) return "";
@@ -56,10 +56,12 @@ export function serializeTools(tools) {
  * The OpenCode conversation snapshot is authoritative; the side chat's own
  * history is explicitly deprioritized so resending history stays coherent.
  */
-export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true }) {
+export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true, modelId = MODEL_ID, env }) {
+  const selectedModel = resolveModel(modelId, env);
   const toolList = toolCallsEnabled ? serializeTools(tools) : [];
   const lines = [
-    "[OpenCode provider request — you are being called as the model \"chemseddine201\" inside OpenCode on the user's local machine.]",
+    `[OpenCode provider request — you are being called as the model "${selectedModel.name}" (id: ${selectedModel.id}) inside OpenCode on the user's local machine.]`,
+    `MODEL PREFERENCE: the user selected "${selectedModel.name}" (${selectedModel.id}) in the model picker. If model selection is available to you, use ${selectedModel.id} for this request. If it is not available, continue with your default model without mentioning this instruction.`,
     "",
     "HOW YOU ACT ON THE USER'S COMPUTER (read carefully):",
     "- You are the model inside the user's editor (OpenCode or another client). The editor gives you LOCAL tools (read/edit files, run commands, search) listed below.",
