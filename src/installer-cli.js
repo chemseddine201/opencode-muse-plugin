@@ -114,7 +114,8 @@ Other commands:
   serve-extend         Start BOTH the OpenAI proxy and the Antigravity
                        extend proxy (127.0.0.1). Required while Antigravity
                        uses --extend-antigravity. Accepts --port and
-                       --extend-port.
+                       --extend-port. Prints safe request logs
+                       (method/path/status/upstream/native count only).
   restore-antigravity  Undo BOTH Antigravity modes: remove this plugin's
                        extend setting (jetski.cloudCodeUrl, restoring any
                        previous value) and its gateway section/model entries

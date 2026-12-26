@@ -89,6 +89,7 @@ async function serveExtendMain(opts) {
     console.log("Native Antigravity models are forwarded to Google untouched;");
     console.log("only Muse Desktop requests go to your personal Muse via muse-cli.");
     console.log("Localhost only. Keep this running while Antigravity is open; Ctrl+C to stop.");
+    console.log("Safe request logs below: method/path/status/upstream/native count only; no tokens or bodies.");
     console.log("Undo extend mode with: npx opencode-muse-plugin restore-antigravity");
     import("./update.js")
       .then(({ checkForUpdateNotice }) => checkForUpdateNotice({}))

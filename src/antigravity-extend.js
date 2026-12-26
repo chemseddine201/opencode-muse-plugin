@@ -7,8 +7,9 @@
 //   Antigravity IDE hub --(jetski.cloudCodeUrl / CLOUD_CODE_URL)-->
 //     this local proxy (127.0.0.1, extend port)
 //       |-- fetchAvailableModels: forwarded to Google with the user's
-//       |   OAuth headers untouched, then Muse Desktop is injected into
-//       |   the returned catalog (native models/order/default untouched)
+//       |   OAuth headers untouched; Muse Desktop is injected ONLY when
+//       |   a native catalog is present and a safe placeholder identity
+//       |   can be established (native models/order/default untouched)
 //       |-- generation for muse-desktop: routed to our OpenAI proxy
 //       |   (src/proxy.js, muse-cli) and translated back to Gemini shape
 //       `-- everything else: forwarded byte-for-byte to Google's real
@@ -35,18 +36,25 @@
 // the setting will simply not show our model (native models unaffected
 // once the setting is removed with restore-antigravity).
 //
-// Fail-safe: the extend proxy must be running while Antigravity uses the
-// redirected setting (`npx opencode-muse-plugin serve-extend`). If it is
-// not running, Antigravity cannot reach Cloud Code at all — start
-// serve-extend, or undo with `npx opencode-muse-plugin restore-antigravity`.
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MODEL_ID, MODEL_NAME } from "./core.js";
+import {
+  DAILY_UPSTREAM, ExtendRouteState, PRODUCTION_UPSTREAM, allocatePlaceholder,
+  authRouteKey, endpointLabelFromLoadCodeAssist, errorClass,
+  extendStatePath, formatExtendLog, nativeModelCount, orderedEndpoints,
+  readPlaceholderState, upstreamEndpoints, writePlaceholderState,
+} from "./antigravity-extend-routing.js";
+import {
+  geminiToOpenAi, isOurGeneration, openAiToGemini,
+} from "./antigravity-translation.js";
 
+export { geminiToOpenAi, isOurGeneration, openAiToGemini };
 export const DEFAULT_EXTEND_PORT = 8788;
-export const DEFAULT_UPSTREAM = "https://cloudcode-pa.googleapis.com";
+export const DEFAULT_UPSTREAM = PRODUCTION_UPSTREAM;
+export { DAILY_UPSTREAM, PRODUCTION_UPSTREAM };
 export const EXTEND_SETTING_KEY = "jetski.cloudCodeUrl";
 
 export function extendPort(env = process.env, override) {
@@ -148,13 +156,24 @@ export function removeExtendSetting(text, { url, previousValue = null } = {}) {
 /**
  * Inject Muse Desktop into a fetchAvailableModels catalog WITHOUT touching
  * native models, their order, or any default field. Pure: input untouched.
+ * Fail closed: with no native models, or no safely allocatable placeholder
+ * identity, the catalog is returned unchanged rather than presenting Muse
+ * Desktop alone or guessing an identity that may collide with a native one.
  */
-export function injectExtendModel(catalog, { modelId = MODEL_ID, displayName = MODEL_NAME } = {}) {
+export function injectExtendModel(catalog, {
+  modelId = MODEL_ID, displayName = MODEL_NAME, placeholder = null,
+} = {}) {
   if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) return catalog;
+  if (nativeModelCount(catalog, modelId) === 0) return catalog;
+  const existing = Array.isArray(catalog.models)
+    ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)?.model
+    : catalog.models?.[modelId]?.model;
+  const identity = allocatePlaceholder(catalog, placeholder ?? existing, modelId);
+  if (!identity) return catalog;
   const out = JSON.parse(JSON.stringify(catalog));
   const entry = {
     displayName,
-    model: modelId,
+    model: identity,
     supportsImages: false,
     supportsThinking: false,
     maxTokens: 200000,
@@ -162,13 +181,13 @@ export function injectExtendModel(catalog, { modelId = MODEL_ID, displayName = M
     quotaInfo: { remainingFraction: 1 },
   };
   if (out.models && typeof out.models === "object" && !Array.isArray(out.models)) {
-    if (!(modelId in out.models)) out.models[modelId] = entry;
+    out.models[modelId] = entry;
   } else if (Array.isArray(out.models)) {
-    if (!out.models.some((m) => m?.id === modelId || m?.modelId === modelId)) {
-      out.models.push({ id: modelId, ...entry });
-    }
+    const existing = out.models.find((m) => m?.id === modelId || m?.modelId === modelId);
+    if (existing) Object.assign(existing, { id: modelId, ...entry });
+    else out.models.push({ id: modelId, ...entry });
   } else {
-    out.models = { [modelId]: entry };
+    return catalog;
   }
   // Make sure the picker lists it: append to the first sort group that
   // exists, never reordering or dropping native ids.
@@ -187,107 +206,6 @@ export function injectExtendModel(catalog, { modelId = MODEL_ID, displayName = M
     }
   }
   return out;
-}
-
-// --- Generation translation (Gemini envelope <-> our OpenAI proxy) --------
-
-export function isOurGeneration(body, modelId = MODEL_ID) {
-  return Boolean(body) && typeof body === "object" && body.model === modelId;
-}
-
-function partsToText(parts) {
-  return (Array.isArray(parts) ? parts : [])
-    .map((p) => (typeof p?.text === "string" ? p.text : ""))
-    .filter(Boolean)
-    .join("\n");
-}
-
-/** Cloud Code generation envelope -> OpenAI chat-completions body. */
-export function geminiToOpenAi(body, modelId = MODEL_ID) {
-  const req = body?.request ?? {};
-  const messages = [];
-  const system = partsToText(req.systemInstruction?.parts);
-  if (system) messages.push({ role: "system", content: system });
-  for (const content of Array.isArray(req.contents) ? req.contents : []) {
-    const role = content?.role === "model" ? "assistant" : "user";
-    const texts = [];
-    const toolCalls = [];
-    for (const part of Array.isArray(content?.parts) ? content.parts : []) {
-      if (typeof part?.text === "string" && part.text) texts.push(part.text);
-      else if (part?.functionCall?.name) {
-        toolCalls.push({
-          id: `call_${toolCalls.length}`,
-          type: "function",
-          function: {
-            name: part.functionCall.name,
-            arguments: JSON.stringify(part.functionCall.args ?? {}),
-          },
-        });
-      } else if (part?.functionResponse?.name) {
-        messages.push({
-          role: "tool",
-          name: part.functionResponse.name,
-          tool_call_id: "",
-          content: JSON.stringify(part.functionResponse.response ?? {}),
-        });
-      }
-    }
-    if (texts.length || toolCalls.length) {
-      const msg = { role, content: texts.join("\n") || null };
-      if (toolCalls.length) msg.tool_calls = toolCalls;
-      messages.push(msg);
-    }
-  }
-  if (!messages.some((m) => m.role !== "system")) {
-    messages.push({ role: "user", content: "" });
-  }
-  const tools = [];
-  for (const tool of Array.isArray(req.tools) ? req.tools : []) {
-    for (const fn of Array.isArray(tool?.functionDeclarations) ? tool.functionDeclarations : []) {
-      if (fn?.name) {
-        tools.push({
-          type: "function",
-          function: {
-            name: fn.name,
-            description: fn.description ?? "",
-            parameters: fn.parameters ?? { type: "object", properties: {} },
-          },
-        });
-      }
-    }
-  }
-  return { model: modelId, messages, ...(tools.length ? { tools } : {}), stream: false };
-}
-
-/** OpenAI chat-completion -> Cloud Code/Gemini generation response. */
-export function openAiToGemini(completion) {
-  const message = completion?.choices?.[0]?.message ?? {};
-  const parts = [];
-  if (typeof message.content === "string" && message.content) {
-    parts.push({ text: message.content });
-  }
-  for (const call of message.tool_calls ?? []) {
-    let args = call.function?.arguments ?? {};
-    if (typeof args === "string") {
-      try { args = JSON.parse(args); } catch { args = { raw: args }; }
-    }
-    parts.push({ functionCall: { name: call.function?.name ?? "", args } });
-  }
-  if (!parts.length) parts.push({ text: "" });
-  return {
-    response: {
-      candidates: [{
-        content: { role: "model", parts },
-        finishReason: message.tool_calls?.length ? "STOP" : "STOP",
-        index: 0,
-      }],
-      usageMetadata: {
-        promptTokenCount: completion?.usage?.prompt_tokens ?? 0,
-        candidatesTokenCount: completion?.usage?.completion_tokens ?? 0,
-        totalTokenCount: completion?.usage?.total_tokens ?? 0,
-      },
-    },
-  };
 }
 
 // --- Extend proxy server ---------------------------------------------------
@@ -322,32 +240,78 @@ function forwardHeaders(req) {
   return headers;
 }
 
+function responseHeaders(upstreamRes) {
+  const headers = {};
+  upstreamRes.headers.forEach((value, name) => {
+    if (["content-length", "content-encoding", "transfer-encoding", "connection"]
+      .includes(name.toLowerCase())) return;
+    headers[name] = value;
+  });
+  return headers;
+}
+
+function sendBuffer(res, status, headers, body) {
+  res.writeHead(status, headers);
+  return res.end(body);
+}
+
+function sendJson(res, status, value) {
+  return sendBuffer(res, status, { "content-type": "application/json" },
+    JSON.stringify(value));
+}
+
 /**
  * Create (but do not listen) the extend proxy.
- * options: { token, proxyPort, upstream, fetchImpl, modelId }
- * - fetchAvailableModels: forwarded to Google (OAuth intact), catalog
- *   returned with Muse Desktop injected; unparseable/error responses are
- *   passed through unchanged.
- * - generation for our model: routed to the local OpenAI proxy.
- * - everything else: forwarded to Google untouched (method, path, query,
- *   headers incl. Authorization, body).
+ * options: { token, proxyPort, upstream, upstreams, fetchImpl, modelId,
+ *            logger, statePath, env, home, placeholder }
+ * - loadCodeAssist starts on production and may fail over to daily;
+ *   an explicit known endpoint in its response is remembered per
+ *   Authorization-hash. Catalog is daily-first unless a route was learned,
+ *   with failover only for that read-only request.
+ * - fetchAvailableModels injects Muse Desktop only over a non-empty
+ *   native catalog with a safe placeholder identity; otherwise upstream
+ *   bytes/errors pass through and ours is never shown alone.
+ * - generation is sent exactly once: ours to the local proxy, native to
+ *   the learned/daily upstream. Generation is never retried elsewhere.
+ * - logging is safe by construction (see formatExtendLog).
  */
 export function createExtendServer(options = {}) {
   const {
     token = null,
     proxyPort: localProxyPort = 8787,
-    upstream = DEFAULT_UPSTREAM,
     fetchImpl = globalThis.fetch,
     modelId = MODEL_ID,
+    logger = null,
   } = options;
   if (typeof fetchImpl !== "function") throw new Error("createExtendServer requires fetch (Node >= 18)");
+  const endpoints = upstreamEndpoints(options);
+  const routes = options.routeState ?? new ExtendRouteState();
+  const statePath = options.statePath === null
+    ? null
+    : (options.statePath ?? extendStatePath(options.env ?? process.env, options.home));
+  let placeholder = options.placeholder ?? readPlaceholderState(statePath);
+  const log = typeof logger === "function"
+    ? (fields) => { try { logger(formatExtendLog(fields)); } catch { /* logging never breaks proxying */ } }
+    : () => {};
+
+  async function fetchUpstream(endpoint, req, url, bodyBuffer) {
+    const upstreamRes = await fetchImpl(`${endpoint.baseUrl}${url.pathname}${url.search}`, {
+      method: req.method,
+      headers: forwardHeaders(req),
+      ...(bodyBuffer?.length ? { body: bodyBuffer } : {}),
+    });
+    const body = Buffer.from(await upstreamRes.arrayBuffer());
+    return { endpoint, status: upstreamRes.status, ok: upstreamRes.ok,
+      headers: responseHeaders(upstreamRes), body };
+  }
 
   return createServer(async (req, res) => {
+    let url;
     try {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/health") {
-        res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ ok: true, mode: "antigravity-extend", model: modelId }));
+        log({ method: req.method, path: url.pathname, status: 200, upstream: "local" });
+        return sendJson(res, 200, { ok: true, mode: "antigravity-extend", model: modelId });
       }
       const bodyBuffer = ["GET", "HEAD"].includes(req.method) ? null : await readBody(req);
       let bodyJson = null;
@@ -355,74 +319,165 @@ export function createExtendServer(options = {}) {
         try { bodyJson = JSON.parse(bodyBuffer.toString("utf8")); } catch { /* passthrough */ }
       }
       const isCatalog = url.pathname.endsWith(":fetchAvailableModels");
+      const isLoad = url.pathname.endsWith(":loadCodeAssist");
       const isGeneration = /:(streamGenerateContent|generateContent)$/.test(url.pathname);
+      const routeKey = authRouteKey(req);
+      const route = routes.get(routeKey);
 
-      if (isGeneration && isOurGeneration(bodyJson, modelId)) {
-        const local = await fetchImpl(`http://127.0.0.1:${localProxyPort}/v1/chat/completions`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(token ? { authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(geminiToOpenAi(bodyJson, modelId)),
-        });
+      if (isGeneration && isOurGeneration(bodyJson, modelId, placeholder)) {
+        let local;
+        try {
+          local = await fetchImpl(`http://127.0.0.1:${localProxyPort}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...(token ? { authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify(geminiToOpenAi(bodyJson, modelId)),
+          });
+        } catch (e) {
+          log({ method: req.method, path: url.pathname, status: 502,
+            upstream: "local", errorClass: errorClass(e) });
+          return sendJson(res, 502, { error: { message:
+            "Muse Desktop local proxy unavailable. Is " +
+            "`npx opencode-muse-plugin serve-extend` running and muse-cli logged in?" } });
+        }
         const completion = await local.json().catch(() => null);
         if (!local.ok || !completion) {
-          res.writeHead(502, { "content-type": "application/json" });
-          return res.end(JSON.stringify({
-            error: {
-              message: `Muse Desktop local proxy error (HTTP ${local.status}). ` +
-                "Is `npx opencode-muse-plugin serve-extend` running and muse-cli logged in?",
-            },
-          }));
+          log({ method: req.method, path: url.pathname, status: 502, upstream: "local" });
+          return sendJson(res, 502, { error: { message:
+            `Muse Desktop local proxy error (HTTP ${local.status}). ` +
+            "Is `npx opencode-muse-plugin serve-extend` running and muse-cli logged in?" } });
         }
+        log({ method: req.method, path: url.pathname, status: 200, upstream: "local" });
         const gemini = openAiToGemini(completion);
         if (url.pathname.endsWith(":streamGenerateContent")) {
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
           res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
           return res.end();
         }
-        res.writeHead(200, { "content-type": "application/json" });
-        return res.end(JSON.stringify(gemini));
+        return sendJson(res, 200, gemini);
       }
 
-      // Passthrough to Google's real Cloud Code endpoint, OAuth intact.
-      const upstreamUrl = `${upstream.replace(/\/$/, "")}${url.pathname}${url.search}`;
-      const upstreamRes = await fetchImpl(upstreamUrl, {
-        method: req.method,
-        headers: forwardHeaders(req),
-        ...(bodyBuffer?.length ? { body: bodyBuffer } : {}),
-      });
-      const upstreamBody = Buffer.from(await upstreamRes.arrayBuffer());
-      const headers = {};
-      upstreamRes.headers.forEach((value, name) => {
-        if (["content-length", "content-encoding", "transfer-encoding", "connection"].includes(name.toLowerCase())) return;
-        headers[name] = value;
-      });
-
-      if (isCatalog && upstreamRes.ok) {
-        try {
-          const catalog = JSON.parse(upstreamBody.toString("utf8"));
-          const injected = injectExtendModel(catalog, { modelId });
-          res.writeHead(upstreamRes.status, { ...headers, "content-type": "application/json" });
-          return res.end(JSON.stringify(injected));
-        } catch { /* fall through: return Google's bytes unchanged */ }
+      if (isCatalog) {
+        const ordered = orderedEndpoints(endpoints, route?.preferred, ["daily", "production"]);
+        let last = null;
+        let lastError = null;
+        for (const endpoint of ordered) {
+          let attempt;
+          try {
+            attempt = await fetchUpstream(endpoint, req, url, bodyBuffer);
+          } catch (e) {
+            lastError = e;
+            log({ method: req.method, path: url.pathname, status: 502,
+              upstream: endpoint.label, nativeModels: 0, injected: false,
+              errorClass: errorClass(e) });
+            continue;
+          }
+          last = attempt;
+          if (!attempt.ok) {
+            log({ method: req.method, path: url.pathname, status: attempt.status,
+              upstream: endpoint.label, nativeModels: 0, injected: false });
+            continue;
+          }
+          let catalog = null;
+          try { catalog = JSON.parse(attempt.body.toString("utf8")); } catch { /* handled below */ }
+          const count = catalog ? nativeModelCount(catalog, modelId) : 0;
+          if (!catalog || count === 0) {
+            log({ method: req.method, path: url.pathname, status: attempt.status,
+              upstream: endpoint.label, nativeModels: count, injected: false,
+              errorClass: catalog ? "EmptyNativeCatalog" : "UnparseableCatalog" });
+            continue;
+          }
+          routes.set(routeKey, { preferred: endpoint.label });
+          const identity = allocatePlaceholder(catalog, placeholder, modelId);
+          if (!identity) {
+            log({ method: req.method, path: url.pathname, status: attempt.status,
+              upstream: endpoint.label, nativeModels: count, injected: false,
+              errorClass: "NoSafePlaceholder" });
+            return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
+          }
+          if (identity !== placeholder) {
+            placeholder = identity;
+            try { writePlaceholderState(statePath, placeholder); } catch { /* identity still stable in-process */ }
+          }
+          const injectedCatalog = injectExtendModel(catalog, { modelId, placeholder: identity });
+          log({ method: req.method, path: url.pathname, status: attempt.status,
+            upstream: endpoint.label, nativeModels: count, injected: true });
+          return sendBuffer(res, attempt.status,
+            { ...attempt.headers, "content-type": "application/json" },
+            JSON.stringify(injectedCatalog));
+        }
+        if (last) return sendBuffer(res, last.status, last.headers, last.body);
+        return sendJson(res, 502, { error: { message:
+          "Antigravity native model catalog unavailable from Cloud Code; " +
+          "Muse Desktop was not injected alone. Check serve-extend logs, " +
+          "or undo with `npx opencode-muse-plugin restore-antigravity`." } });
       }
-      res.writeHead(upstreamRes.status, headers);
-      return res.end(upstreamBody);
+
+      if (isLoad) {
+        const ordered = orderedEndpoints(endpoints, null, ["production", "daily"]);
+        let last = null;
+        for (const endpoint of ordered) {
+          let attempt;
+          try {
+            attempt = await fetchUpstream(endpoint, req, url, bodyBuffer);
+          } catch (e) {
+            log({ method: req.method, path: url.pathname, status: 502,
+              upstream: endpoint.label, errorClass: errorClass(e) });
+            continue;
+          }
+          last = attempt;
+          const retryable = attempt.status === 404 || attempt.status >= 500;
+          if (attempt.ok) {
+            let learned = null;
+            try {
+              learned = endpointLabelFromLoadCodeAssist(
+                JSON.parse(attempt.body.toString("utf8")));
+            } catch { /* response still passes through unchanged */ }
+            if (learned) routes.set(routeKey, { preferred: learned });
+            log({ method: req.method, path: url.pathname, status: attempt.status,
+              upstream: endpoint.label });
+            return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
+          }
+          log({ method: req.method, path: url.pathname, status: attempt.status,
+            upstream: endpoint.label });
+          if (!retryable) return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
+        }
+        if (last) return sendBuffer(res, last.status, last.headers, last.body);
+        return sendJson(res, 502, { error: { message:
+          "Antigravity account setup unavailable from Cloud Code. " +
+          "Check serve-extend logs, or undo with " +
+          "`npx opencode-muse-plugin restore-antigravity`." } });
+      }
+
+      // Native generation/everything else: exactly one upstream send.
+      const fallback = isGeneration ? ["daily", "production"] : ["production", "daily"];
+      const [endpoint] = orderedEndpoints(endpoints, route?.preferred, fallback);
+      try {
+        const attempt = await fetchUpstream(endpoint, req, url, bodyBuffer);
+        log({ method: req.method, path: url.pathname, status: attempt.status,
+          upstream: endpoint.label });
+        return sendBuffer(res, attempt.status, attempt.headers, attempt.body);
+      } catch (e) {
+        log({ method: req.method, path: url.pathname, status: 502,
+          upstream: endpoint.label, errorClass: errorClass(e) });
+        return sendJson(res, 502, { error: { message:
+          "Antigravity extend proxy could not reach Cloud Code. Native " +
+          "models need this proxy running " +
+          "(`npx opencode-muse-plugin serve-extend`) or the setting removed " +
+          "(`npx opencode-muse-plugin restore-antigravity`)." } });
+      }
     } catch (e) {
+      log({ method: req.method, path: url?.pathname ?? "/redacted",
+        status: e.status ?? 502, upstream: "local", errorClass: errorClass(e) });
       if (!res.headersSent) {
-        res.writeHead(e.status ?? 502, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          error: {
-            message: `Antigravity extend proxy error: ${e.message}. Native models need ` +
-              "this proxy running (npx opencode-muse-plugin serve-extend) or the " +
-              "setting removed (npx opencode-muse-plugin restore-antigravity).",
-          },
-        }));
-      } else {
-        res.end();
+        return sendJson(res, e.status ?? 502, { error: { message:
+          "Antigravity extend proxy error. Native models need this proxy " +
+          "running (`npx opencode-muse-plugin serve-extend`) or the setting " +
+          "removed (`npx opencode-muse-plugin restore-antigravity`)." } });
       }
+      return res.end();
     }
   });
 }
@@ -430,7 +485,10 @@ export function createExtendServer(options = {}) {
 /** Start listening on 127.0.0.1. Returns { server, port }. */
 export async function startExtendProxy(options = {}) {
   const port = extendPort(options.env ?? process.env, options.port);
-  const server = createExtendServer(options);
+  const server = createExtendServer({
+    logger: (line) => console.log(line),
+    ...options,
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);

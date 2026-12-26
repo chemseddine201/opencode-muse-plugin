@@ -1,12 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createExtendServer, geminiToOpenAi, injectExtendModel, isOurGeneration,
   mergeExtendSetting, openAiToGemini, removeExtendSetting,
 } from "../src/antigravity-extend.js";
+import {
+  allocatePlaceholder, formatExtendLog, readPlaceholderState,
+  writePlaceholderState,
+} from "../src/antigravity-extend-routing.js";
 import { EDITOR_CAPABILITIES } from "../src/editors.js";
 import { install, parseArgs, restoreAntigravity } from "../src/installer.js";
 import { forwardedInstallArgs } from "../src/update.js";
@@ -61,8 +67,8 @@ test("mergeExtendSetting preserves other settings/comments; remove restores", ()
 test("injectExtendModel preserves native models, order and default", () => {
   const catalog = {
     models: {
-      "gemini-x": { displayName: "Gemini X", model: "gemini-x", quotaInfo: { remainingFraction: 0.5 } },
-      "claude-y": { displayName: "Claude Y", model: "claude-y" },
+      "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16", quotaInfo: { remainingFraction: 0.5 } },
+      "claude-y": { displayName: "Claude Y", model: "MODEL_PLACEHOLDER_M334" },
     },
     defaultAgentModelId: "gemini-x",
     agentModelSorts: [{ groups: [{ modelIds: ["gemini-x", "claude-y"] }] }],
@@ -74,6 +80,8 @@ test("injectExtendModel preserves native models, order and default", () => {
   assert.deepEqual(out.agentModelSorts[0].groups[0].modelIds,
     ["gemini-x", "claude-y", "muse-desktop"]);
   assert.equal(out.models["muse-desktop"].displayName, "Muse Desktop");
+  // M334 is taken by a native model, so allocation skips to M335.
+  assert.equal(out.models["muse-desktop"].model, "MODEL_PLACEHOLDER_M335");
   // Input untouched, idempotent.
   assert.deepEqual(Object.keys(catalog.models), ["gemini-x", "claude-y"]);
   assert.deepEqual(injectExtendModel(out), out);
@@ -82,6 +90,8 @@ test("injectExtendModel preserves native models, order and default", () => {
 test("routing decision + Gemini/OpenAI translation", () => {
   assert.equal(isOurGeneration({ model: "muse-desktop" }), true);
   assert.equal(isOurGeneration({ model: "gemini-x" }), false);
+  assert.equal(isOurGeneration(
+    { model: "MODEL_PLACEHOLDER_M335" }, "muse-desktop", "MODEL_PLACEHOLDER_M335"), true);
   const openai = geminiToOpenAi({
     model: "muse-desktop",
     request: {
@@ -100,8 +110,10 @@ test("routing decision + Gemini/OpenAI translation", () => {
   assert.equal(gemini.response.candidates[0].content.parts[0].text, "hello");
 });
 
-async function withExtendServer(fetchImpl, fn) {
-  const server = createExtendServer({ token: "tok", proxyPort: 8787, fetchImpl });
+async function withExtendServer(fetchImpl, fn, options = {}) {
+  const server = createExtendServer({
+    token: "tok", proxyPort: 8787, fetchImpl, statePath: null, ...options,
+  });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
     await fn(`http://127.0.0.1:${server.address().port}`);
@@ -119,7 +131,7 @@ test("extend proxy: catalog forwarded with OAuth, injected; native passthrough; 
     }
     if (String(url).endsWith(":fetchAvailableModels")) {
       return Response.json({
-        models: { "gemini-x": { displayName: "Gemini X", model: "gemini-x" } },
+        models: { "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16" } },
         defaultAgentModelId: "gemini-x",
         agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }] }],
       });
@@ -134,10 +146,12 @@ test("extend proxy: catalog forwarded with OAuth, injected; native passthrough; 
     });
     const catalog = await catalogRes.json();
     assert.deepEqual(Object.keys(catalog.models), ["gemini-x", "muse-desktop"]);
+    assert.equal(catalog.models["muse-desktop"].model, "MODEL_PLACEHOLDER_M334");
     assert.equal(catalog.defaultAgentModelId, "gemini-x");
     // OAuth forwarded untouched to Google.
     assert.equal(calls[0].init.headers.authorization, "Bearer google-oauth");
-    assert.match(calls[0].url, /cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels/);
+    // Catalog is daily-first when no route has been learned yet.
+    assert.match(calls[0].url, /daily-cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels/);
 
     const native = await fetch(`${base}/v1internal:streamGenerateContent?alt=sse`, {
       method: "POST",
@@ -150,7 +164,7 @@ test("extend proxy: catalog forwarded with OAuth, injected; native passthrough; 
       method: "POST",
       headers: { authorization: "Bearer google-oauth", "content-type": "application/json" },
       body: JSON.stringify({
-        model: "muse-desktop",
+        model: "MODEL_PLACEHOLDER_M334",
         request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
       }),
     });
@@ -234,4 +248,162 @@ test("extend + with-antigravity together is refused; dry-run writes nothing", ()
   });
   assert.equal(summary.editors.antigravity, "extend-dry-run");
   assert.equal(readFileSync(settingsPath, "utf8"), before);
+});
+
+
+test("safe log format never carries query, token, body, or project data", () => {
+  const line = formatExtendLog({
+    method: "POST",
+    path: "/v1internal:fetchAvailableModels?access_token=QUERYSECRET",
+    status: 200, upstream: "daily", nativeModels: 18, injected: true,
+  });
+  assert.doesNotMatch(line, /QUERYSECRET|access_token|Bearer|project/);
+  assert.match(line, /path=\/redacted/);
+  assert.match(line, /nativeModels=18 injected=yes/);
+});
+
+test("placeholder allocation: stable preference, collision skip, fail closed", () => {
+  const catalog = { models: {
+    a: { model: "MODEL_PLACEHOLDER_M16" },
+    b: { model: "MODEL_PLACEHOLDER_M334" },
+  } };
+  assert.equal(allocatePlaceholder(catalog, "MODEL_PLACEHOLDER_M340"),
+    "MODEL_PLACEHOLDER_M340");
+  assert.equal(allocatePlaceholder(catalog, "MODEL_PLACEHOLDER_M334"),
+    "MODEL_PLACEHOLDER_M335");
+  // No placeholder identities exposed: cannot establish a safe slot.
+  assert.equal(allocatePlaceholder({ models: { a: { model: "gemini-x" } } }), null);
+  const full = { models: Object.fromEntries(
+    Array.from({ length: 32 }, (_, i) => [`m${i}`, { model: `MODEL_PLACEHOLDER_M${334 + i}` }])) };
+  assert.equal(allocatePlaceholder(full), null);
+  // Empty native catalog: inject is a no-op, ours never appears alone.
+  const empty = { models: {}, agentModelSorts: [{ groups: [{ modelIds: [] }] }] };
+  assert.deepEqual(injectExtendModel(empty), empty);
+});
+
+test("placeholder state persists atomically with backup and no account data", () => {
+  const dir = mkdtempSync(join(tmpdir(), "extend-state-"));
+  const path = join(dir, "antigravity-extend-state.json");
+  assert.equal(writePlaceholderState(path, "MODEL_PLACEHOLDER_M334"), true);
+  assert.equal(readPlaceholderState(path), "MODEL_PLACEHOLDER_M334");
+  assert.equal(writePlaceholderState(path, "MODEL_PLACEHOLDER_M335"), true);
+  assert.equal(readPlaceholderState(path), "MODEL_PLACEHOLDER_M335");
+  const backups = readdirSync(dir).filter((f) => f.includes(".bak-"));
+  assert.equal(backups.length, 1);
+  assert.match(readFileSync(join(dir, backups[0]), "utf8"), /MODEL_PLACEHOLDER_M334/);
+  assert.doesNotMatch(readFileSync(path, "utf8"), /authorization|token|project/i);
+});
+
+test("catalog failover: daily empty -> production native; logs redacted; placeholder persisted", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "extend-catalog-"));
+  const statePath = join(dir, "state.json");
+  const logs = [];
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("daily-cloudcode")) {
+      return Response.json({ models: {}, agentModelSorts: [] });
+    }
+    return Response.json({
+      models: { "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16" } },
+      defaultAgentModelId: "gemini-x",
+      agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }] }],
+    });
+  };
+  await withExtendServer(fetchImpl, async (base) => {
+    const res = await fetch(`${base}/v1internal:fetchAvailableModels?access_token=QUERYSECRET`, {
+      method: "POST",
+      headers: { authorization: "Bearer OAUTHSECRET", "content-type": "application/json" },
+      body: JSON.stringify({ project: "PROJECTSECRET" }),
+    });
+    const catalog = await res.json();
+    assert.deepEqual(Object.keys(catalog.models), ["gemini-x", "muse-desktop"]);
+    assert.equal(catalog.defaultAgentModelId, "gemini-x");
+  }, { statePath, logger: (line) => logs.push(line) });
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /daily-cloudcode/);
+  assert.match(calls[1], /^https:\/\/cloudcode-pa/);
+  assert.equal(readPlaceholderState(statePath), "MODEL_PLACEHOLDER_M334");
+  const joined = logs.join("\n");
+  assert.doesNotMatch(joined, /OAUTHSECRET|QUERYSECRET|PROJECTSECRET|Bearer/);
+  assert.match(joined, /upstream=daily nativeModels=0 injected=no error=EmptyNativeCatalog/);
+  assert.match(joined, /upstream=production nativeModels=1 injected=yes/);
+});
+
+test("catalog error/empty on both upstreams: no injection, upstream passed through", async () => {
+  const logs = [];
+  const fetchImpl = async (url) => String(url).includes("daily-cloudcode")
+    ? Response.json({ error: "daily down" }, { status: 500 })
+    : Response.json({ models: {}, agentModelSorts: [{ groups: [{ modelIds: [] }] }] });
+  await withExtendServer(fetchImpl, async (base) => {
+    const res = await fetch(`${base}/v1internal:fetchAvailableModels`, {
+      method: "POST", headers: { authorization: "Bearer x" }, body: "{}",
+    });
+    const catalog = await res.json();
+    assert.deepEqual(catalog.models, {});
+    assert.doesNotMatch(JSON.stringify(catalog), /muse-desktop/);
+  }, { logger: (line) => logs.push(line) });
+  assert.match(logs.join("\n"), /injected=no/);
+  assert.doesNotMatch(logs.join("\n"), /injected=yes/);
+});
+
+test("loadCodeAssist: production first, explicit daily endpoint learned for catalog", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).endsWith(":loadCodeAssist")) {
+      return Response.json({
+        currentTier: { id: "standard-tier" },
+        apiEndpoint: "https://daily-cloudcode-pa.googleapis.com",
+      });
+    }
+    return Response.json({
+      models: { "gemini-x": { model: "MODEL_PLACEHOLDER_M16" } },
+      agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }] }],
+    });
+  };
+  await withExtendServer(fetchImpl, async (base) => {
+    const load = await fetch(`${base}/v1internal:loadCodeAssist`, {
+      method: "POST", headers: { authorization: "Bearer same-account" }, body: "{}",
+    });
+    assert.equal(load.status, 200);
+    await load.text();
+    const catalog = await fetch(`${base}/v1internal:fetchAvailableModels`, {
+      method: "POST", headers: { authorization: "Bearer same-account" }, body: "{}",
+    });
+    assert.equal(catalog.status, 200);
+    await catalog.text();
+  });
+  assert.match(calls[0], /^https:\/\/cloudcode-pa\.googleapis\.com\/v1internal:loadCodeAssist/);
+  assert.match(calls[1], /daily-cloudcode-pa\.googleapis\.com\/v1internal:fetchAvailableModels/);
+});
+
+test("loadCodeAssist failover on production 5xx; native generation never retried", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).endsWith(":loadCodeAssist")) {
+      return String(url).includes("daily-cloudcode")
+        ? Response.json({ currentTier: { id: "free-tier" } })
+        : Response.json({ error: "down" }, { status: 503 });
+    }
+    throw Object.assign(new Error("socket reset"), { code: "ECONNRESET" });
+  };
+  await withExtendServer(fetchImpl, async (base) => {
+    const load = await fetch(`${base}/v1internal:loadCodeAssist`, {
+      method: "POST", headers: { authorization: "Bearer acct" }, body: "{}",
+    });
+    assert.equal(load.status, 200);
+    await load.text();
+    const gen = await fetch(`${base}/v1internal:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { authorization: "Bearer acct", "content-type": "application/json" },
+      body: JSON.stringify({ model: "gemini-x", request: { contents: [] } }),
+    });
+    assert.equal(gen.status, 502);
+    await gen.text();
+  });
+  const generationCalls = calls.filter((u) => u.includes(":streamGenerateContent"));
+  assert.equal(generationCalls.length, 1);
+  assert.match(generationCalls[0], /daily-cloudcode/);
 });

@@ -3,13 +3,13 @@
 **English** | [العربية](#النسخة-العربية)
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.8.1.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.2.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.8.1, or run
+> versions. If you already hit the bug, install/update to 0.8.2, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -294,6 +294,27 @@ Antigravity cannot reach Cloud Code at all: start `serve-extend`, or
 undo with `restore-antigravity` (below), which also removes/restores
 the `jetski.cloudCodeUrl` setting.
 
+
+Since 0.8.2, `serve-extend` prints safe request logs only
+(method/path/status/upstream label/native model count/injected yes-or-no/
+error class; never tokens, query strings, bodies, project IDs, or account
+identifiers). Account setup (`loadCodeAssist`) starts on the production
+Cloud Code endpoint and can fail over to the daily endpoint; the model
+catalog is daily-first unless a route was learned from account setup, and
+only that read-only catalog request fails over. Generation is sent exactly
+once and is never retried on another upstream. Muse Desktop is injected
+only when the native catalog is non-empty and a stable placeholder identity
+can be allocated without colliding with a native model; if the native
+catalog fails, is empty/unparseable, or no safe placeholder exists, the
+upstream response passes through and Muse Desktop is **not** shown alone.
+Troubleshooting: keep the `serve-extend` window open, fully restart
+Antigravity, and read the `[antigravity-extend]` lines — for example
+`upstream=daily nativeModels=0 injected=no` followed by
+`upstream=production nativeModels=18 injected=yes` means the daily catalog
+was empty and production supplied the native list. If every catalog line
+says `injected=no`, native models stay as Google returned them; run
+`npx opencode-muse-plugin restore-antigravity` to undo extend mode.
+
 > **Warning — unofficial, account risk.** Extend mode intercepts
 > Antigravity's internal Cloud Code API (`v1internal`) locally. It is
 > not documented or supported by Google, Google's terms may not allow
@@ -451,14 +472,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.1.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.2.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.8.1 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.2 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
@@ -814,6 +835,29 @@ npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
 الوصول إلى Cloud Code أصلًا: شغّل أمر `serve-extend`، أو تراجع بالأمر
 `restore-antigravity` (أدناه)، الذي يزيل أيضًا إعداد
 `jetski.cloudCodeUrl` أو يستعيد قيمته السابقة.
+
+
+منذ الإصدار 0.8.2 يطبع أمر `serve-extend` سجلات طلبات آمنة فقط
+(الطريقة والمسار والحالة واسم المسار العلوي وعدد النماذج الأصلية وهل
+تم الإدخال أم لا ونوع الخطأ؛ ولا يطبع أبدًا الرموز أو سلاسل الاستعلام
+أو الأجسام أو معرّفات المشاريع أو معرّفات الحسابات). يبدأ إعداد الحساب
+(`loadCodeAssist`) على نقطة Cloud Code الإنتاجية ويمكن أن ينتقل عند
+الفشل إلى النقطة اليومية؛ ويبدأ كتالوج النماذج من النقطة اليومية ما لم
+يُتعلَّم مسار من إعداد الحساب، ولا ينتقل عند الفشل إلا طلب الكتالوج
+هذا لأنه للقراءة فقط. أما التوليد فيُرسَل مرة واحدة بالضبط ولا يُعاد
+أبدًا على مسار علوي آخر. ولا يُدخَل نموذج Muse Desktop إلا إذا كان
+الكتالوج الأصلي غير فارغ وأمكن تخصيص هوية عنصر نائب ثابتة دون تعارض
+مع نموذج أصلي؛ فإذا فشل الكتالوج الأصلي أو كان فارغًا أو غير قابل
+للتفسير أو لم توجد هوية آمنة، مرّت استجابة المسار العلوي كما هي ولم
+يُعرَض Muse Desktop وحده. ولاستكشاف الأخطاء: أبقِ نافذة
+`serve-extend` مفتوحة، وأعد تشغيل Antigravity بالكامل، واقرأ الأسطر
+التي تبدأ بـ `[antigravity-extend]`؛ فمثلًا يعني ظهور
+`upstream=daily nativeModels=0 injected=no` ثم
+`upstream=production nativeModels=18 injected=yes` أن الكتالوج اليومي
+كان فارغًا وأن الإنتاجي قدّم القائمة الأصلية. وإذا قالت كل أسطر
+الكتالوج `injected=no` بقيت النماذج الأصلية كما أعادتها Google؛ ونفّذ
+الأمر `npx opencode-muse-plugin restore-antigravity` للتراجع عن وضع
+التمديد.
 
 > **تحذير — وضع غير رسمي، وفيه خطر على الحساب.** يعترض وضع التمديد
 > محليًا واجهة Cloud Code الداخلية الخاصة بـ Antigravity

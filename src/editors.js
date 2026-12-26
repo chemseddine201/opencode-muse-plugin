@@ -258,7 +258,8 @@ Muse Desktop ALONGSIDE Antigravity's native models (no replace):
 
 WARNING: unofficial interception of Antigravity's internal Cloud Code
 API; Google's terms may not allow it and your account could be
-suspended. Undo: npx opencode-muse-plugin restore-antigravity
+suspended. serve-extend prints safe request logs only (no tokens/bodies).
+Undo: npx opencode-muse-plugin restore-antigravity
 `,
     "cline-roo-manual.md": `# Cline / Roo Code / ZooCode (manual — settings live in the extension UI)
 
