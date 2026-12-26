@@ -1,4 +1,4 @@
-# opencode-chemseddine201
+# opencode-muse-plugin
 
 **English** | [العربية](#النسخة-العربية)
 
@@ -21,7 +21,7 @@ usage counts against your personal Muse quota.
 ## Quick install (one command)
 
 ```bash
-npx opencode-chemseddine201 install
+npx opencode-muse-plugin install
 ```
 
 That single command:
@@ -34,7 +34,7 @@ That single command:
    into `~/.config/opencode/opencode.jsonc` (existing config and comments
    are preserved; a timestamped backup is written first).
 4. Generates a local proxy token (stored in
-   `~/.config/opencode-chemseddine201/token`, mode `0600`) and writes
+   `~/.config/opencode-muse-plugin/token`, mode `0600`) and writes
    ready-to-paste editor snippets next to it.
 5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint") and
    **Continue** when they are detected on your machine.
@@ -43,20 +43,20 @@ That single command:
 Preview everything without changing or running anything:
 
 ```bash
-npx opencode-chemseddine201 install --dry-run
+npx opencode-muse-plugin install --dry-run
 ```
 
 ### From git instead of npm
 
 ```bash
-git clone https://github.com/chemseddine201/opencode-chemseddine201.git
-cd opencode-chemseddine201
-node bin/opencode-chemseddine201.js install
+git clone https://github.com/chemseddine201/opencode-muse-plugin.git
+cd opencode-muse-plugin
+node bin/opencode-muse-plugin.js install
 ```
 
 No dependencies and no build step — Node ≥ 18 is enough. (`npm install`
-also works and puts the `opencode-chemseddine201` command on your PATH if
-you install globally: `npm install -g opencode-chemseddine201`.)
+also works and puts the `opencode-muse-plugin` command on your PATH if
+you install globally: `npm install -g opencode-muse-plugin`.)
 
 ### Prerequisites
 
@@ -97,18 +97,18 @@ array accepts npm package names and local directories
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-chemseddine201"]        // npm package (once published)
-  // or: "plugins": ["C:/Users/YOU/opencode-chemseddine201"]   // local folder
+  "plugins": ["opencode-muse-plugin"]        // npm package (once published)
+  // or: "plugins": ["C:/Users/YOU/opencode-muse-plugin"]   // local folder
 }
 ```
 
-You can also run `opencode plugin add opencode-chemseddine201`.
+You can also run `opencode plugin add opencode-muse-plugin`.
 OpenCode 1.x users: see `examples/opencode-v1.jsonc`.
 
 ### The local proxy (for every other editor)
 
 ```bash
-opencode-chemseddine201 serve          # http://127.0.0.1:8787/v1
+opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 ```
 
 An OpenAI-compatible server on **127.0.0.1 only**, requiring
@@ -128,7 +128,7 @@ VS Code user directory exists (Windows `%APPDATA%\Code\User`, macOS
 `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User`).
 Restart VS Code, start `serve`, and pick the model in the chat model
 picker. Manual route: snippet in
-`~/.config/opencode-chemseddine201/snippets/vscode-chatLanguageModels.json`
+`~/.config/opencode-muse-plugin/snippets/vscode-chatLanguageModels.json`
 or `examples/vscode-chatLanguageModels.json`, or use
 **Chat: Manage Language Models → Add Models → Custom Endpoint**
 (Chat Completions) in the UI. Note: BYOK covers chat/agent, not inline
@@ -153,7 +153,7 @@ the installer only generates a snippet
 (`snippets/antigravity-gateway.json`) unless you explicitly opt in:
 
 ```bash
-npx opencode-chemseddine201 install --with-antigravity
+npx opencode-muse-plugin install --with-antigravity
 ```
 
 Then start `serve`, fully restart Antigravity, and pick
@@ -207,17 +207,19 @@ Antigravity / Cline┘        │
 
 ## Configuration (environment variables)
 
+(Legacy `CHEMSEDDINE201_*` names from the previous package name still work as fallbacks.)
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `CHEMSEDDINE201_MUSE_CLI` | `muse-cli` | Path/name of the muse-cli binary |
-| `CHEMSEDDINE201_TIMEOUT_SECONDS` | `600` | Per-turn timeout |
-| `CHEMSEDDINE201_CHUNK_CHARS` | `10000` | Max chars per `muse-cli send` chunk |
-| `CHEMSEDDINE201_THREAD_ID` | — | Reuse a specific muse.ai side-chat id |
-| `CHEMSEDDINE201_USE_MAIN_CHAT` | — | `1` = use main chat (pollutes it) |
-| `CHEMSEDDINE201_TOOL_CALLS` | on | `off` = text/unified-diff patch-only mode |
-| `CHEMSEDDINE201_PORT` | `8787` | Local proxy port |
-| `CHEMSEDDINE201_TOKEN` | token file | Override the proxy bearer token |
-| `CHEMSEDDINE201_DEBUG_LOG` | — | Append raw model replies + parse result to this file (diagnosis) |
+| `OPENCODE_MUSE_PLUGIN_MUSE_CLI` | `muse-cli` | Path/name of the muse-cli binary |
+| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `600` | Per-turn timeout |
+| `OPENCODE_MUSE_PLUGIN_CHUNK_CHARS` | `10000` | Max chars per `muse-cli send` chunk |
+| `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | Reuse a specific muse.ai side-chat id |
+| `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | `1` = use main chat (pollutes it) |
+| `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | on | `off` = text/unified-diff patch-only mode |
+| `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | Local proxy port |
+| `OPENCODE_MUSE_PLUGIN_TOKEN` | token file | Override the proxy bearer token |
+| `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | Append raw model replies + parse result to this file (diagnosis) |
 
 Legacy `ROMANOV_*` names from the pre-public prototype still work as a
 fallback.
@@ -225,13 +227,13 @@ fallback.
 Installer flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
 `--editors opencode,vscode,continue,antigravity`, `--with-antigravity`.
-Run `opencode-chemseddine201 --help` for details.
+Run `opencode-muse-plugin --help` for details.
 
 ## Uninstall
 
 Remove the plugin entry from `~/.config/opencode/opencode.jsonc`, delete
-`~/.config/opencode/opencode-chemseddine201/` and
-`~/.config/opencode-chemseddine201/` (token + snippets), remove the
+`~/.config/opencode/opencode-muse-plugin/` and
+`~/.config/opencode-muse-plugin/` (token + snippets), remove the
 **شمس الدين 201** group from VS Code's `chatLanguageModels.json` / the
 model from `~/.continue/config.yaml` / the `gateway`+`models` keys from
 `~/.gemini/config/config.json` if you added them. Timestamped `.bak-*`
@@ -275,7 +277,7 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 <div dir="ltr">
 
 ```bash
-npx opencode-chemseddine201 install
+npx opencode-muse-plugin install
 ```
 
 </div>
@@ -292,7 +294,7 @@ npx opencode-chemseddine201 install
    `~/.config/opencode/opencode.jsonc` (مع الحفاظ على الإعدادات والتعليقات
    الموجودة، وإنشاء نسخة احتياطية مؤرخة قبل التعديل).
 4. يولّد رمزًا (token) للوكيل المحلي ويحفظه في
-   `~/.config/opencode-chemseddine201/token` بصلاحيات `0600`، ويكتب إلى
+   `~/.config/opencode-muse-plugin/token` بصلاحيات `0600`، ويكتب إلى
    جواره مقتطفات إعداد جاهزة للنسخ خاصة بالمحررات.
 5. يربط تلقائيًا محرر **VS Code** (عبر ميزة «Custom Endpoint» الأصلية في
    Copilot Chat) وأداة **Continue** عند اكتشافهما على جهازك.
@@ -304,7 +306,7 @@ npx opencode-chemseddine201 install
 <div dir="ltr">
 
 ```bash
-npx opencode-chemseddine201 install --dry-run
+npx opencode-muse-plugin install --dry-run
 ```
 
 </div>
@@ -314,17 +316,17 @@ npx opencode-chemseddine201 install --dry-run
 <div dir="ltr">
 
 ```bash
-git clone https://github.com/chemseddine201/opencode-chemseddine201.git
-cd opencode-chemseddine201
-node bin/opencode-chemseddine201.js install
+git clone https://github.com/chemseddine201/opencode-muse-plugin.git
+cd opencode-muse-plugin
+node bin/opencode-muse-plugin.js install
 ```
 
 </div>
 
 لا توجد تبعيات ولا خطوة بناء؛ يكفي وجود Node بالإصدار 18 أو أحدث.
 (ويمكنك أيضًا استخدام `npm install`، أو التثبيت العام عبر
-`npm install -g opencode-chemseddine201` لوضع أمر
-`opencode-chemseddine201` في مسار النظام.)
+`npm install -g opencode-muse-plugin` لوضع أمر
+`opencode-muse-plugin` في مسار النظام.)
 
 ### المتطلبات الأساسية
 
@@ -378,15 +380,15 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-chemseddine201"]        // npm package (once published)
-  // or: "plugins": ["C:/Users/YOU/opencode-chemseddine201"]   // local folder
+  "plugins": ["opencode-muse-plugin"]        // npm package (once published)
+  // or: "plugins": ["C:/Users/YOU/opencode-muse-plugin"]   // local folder
 }
 ```
 
 </div>
 
 يمكنك أيضًا تنفيذ الأمر
-`opencode plugin add opencode-chemseddine201`.
+`opencode plugin add opencode-muse-plugin`.
 أما مستخدمو OpenCode بالإصدار 1.x، فليراجعوا ملف
 `examples/opencode-v1.jsonc`.
 
@@ -395,7 +397,7 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 <div dir="ltr">
 
 ```bash
-opencode-chemseddine201 serve          # http://127.0.0.1:8787/v1
+opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 ```
 
 </div>
@@ -420,7 +422,7 @@ opencode-chemseddine201 serve          # http://127.0.0.1:8787/v1
 `~/.config/Code/User`).
 أعد تشغيل VS Code، وشغّل أمر `serve`، ثم اختر النموذج من قائمة اختيار
 نماذج الدردشة. أما الطريقة اليدوية فتتم عبر المقتطف الموجود في
-`~/.config/opencode-chemseddine201/snippets/vscode-chatLanguageModels.json`
+`~/.config/opencode-muse-plugin/snippets/vscode-chatLanguageModels.json`
 أو في `examples/vscode-chatLanguageModels.json`، أو عبر واجهة المستخدم:
 **Chat: Manage Language Models → Add Models → Custom Endpoint**
 (Chat Completions). ملاحظة: يغطي نظام BYOK الدردشة والوكيل، ولا يغطي
@@ -448,7 +450,7 @@ opencode-chemseddine201 serve          # http://127.0.0.1:8787/v1
 <div dir="ltr">
 
 ```bash
-npx opencode-chemseddine201 install --with-antigravity
+npx opencode-muse-plugin install --with-antigravity
 ```
 
 </div>
@@ -509,17 +511,19 @@ Antigravity / Cline┘        │
 
 ## الإعداد (متغيرات البيئة)
 
+(ما تزال الأسماء القديمة `CHEMSEDDINE201_*` من اسم الحزمة السابق تعمل بوصفها بدائل احتياطية.)
+
 | المتغير | القيمة الافتراضية | المعنى |
 |---|---|---|
-| `CHEMSEDDINE201_MUSE_CLI` | `muse-cli` | مسار ملف muse-cli التنفيذي أو اسمه |
-| `CHEMSEDDINE201_TIMEOUT_SECONDS` | `600` | مهلة كل جولة بالثواني |
-| `CHEMSEDDINE201_CHUNK_CHARS` | `10000` | الحد الأقصى للأحرف في كل جزء من `muse-cli send` |
-| `CHEMSEDDINE201_THREAD_ID` | — | إعادة استخدام معرّف محادثة جانبية محددة على muse.ai |
-| `CHEMSEDDINE201_USE_MAIN_CHAT` | — | القيمة `1` تعني استخدام المحادثة الرئيسة (وتلويثها) |
-| `CHEMSEDDINE201_TOOL_CALLS` | مفعَّلة | القيمة `off` تعني وضع النص والتصحيحات بصيغة unified diff فقط |
-| `CHEMSEDDINE201_PORT` | `8787` | منفذ الوكيل المحلي |
-| `CHEMSEDDINE201_TOKEN` | ملف الرمز | تجاوز رمز الوكيل المحلي |
-| `CHEMSEDDINE201_DEBUG_LOG` | — | إلحاق ردود النموذج الخام ونتيجة التحليل بهذا الملف (لأغراض التشخيص) |
+| `OPENCODE_MUSE_PLUGIN_MUSE_CLI` | `muse-cli` | مسار ملف muse-cli التنفيذي أو اسمه |
+| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `600` | مهلة كل جولة بالثواني |
+| `OPENCODE_MUSE_PLUGIN_CHUNK_CHARS` | `10000` | الحد الأقصى للأحرف في كل جزء من `muse-cli send` |
+| `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | إعادة استخدام معرّف محادثة جانبية محددة على muse.ai |
+| `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | القيمة `1` تعني استخدام المحادثة الرئيسة (وتلويثها) |
+| `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | مفعَّلة | القيمة `off` تعني وضع النص والتصحيحات بصيغة unified diff فقط |
+| `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | منفذ الوكيل المحلي |
+| `OPENCODE_MUSE_PLUGIN_TOKEN` | ملف الرمز | تجاوز رمز الوكيل المحلي |
+| `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | إلحاق ردود النموذج الخام ونتيجة التحليل بهذا الملف (لأغراض التشخيص) |
 
 لا تزال أسماء `ROMANOV_*` القديمة من النموذج الأولي قبل النشر تعمل بوصفها
 بديلًا احتياطيًا.
@@ -527,13 +531,13 @@ Antigravity / Cline┘        │
 خيارات برنامج التثبيت: `--dry-run` و`--yes` و`--config <path>` و
 `--plugin-entry <value>` و`--port <n>` و
 `--editors opencode,vscode,continue,antigravity` و`--with-antigravity`.
-نفّذ الأمر `opencode-chemseddine201 --help` للاطلاع على التفاصيل.
+نفّذ الأمر `opencode-muse-plugin --help` للاطلاع على التفاصيل.
 
 ## إلغاء التثبيت
 
 احذف إدخال الإضافة من ملف `~/.config/opencode/opencode.jsonc`، واحذف
-المجلدين `~/.config/opencode/opencode-chemseddine201/` و
-`~/.config/opencode-chemseddine201/` (الرمز والمقتطفات)، واحذف مجموعة
+المجلدين `~/.config/opencode/opencode-muse-plugin/` و
+`~/.config/opencode-muse-plugin/` (الرمز والمقتطفات)، واحذف مجموعة
 **شمس الدين 201** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
 والنموذج من ملف `~/.continue/config.yaml`، ومفتاحي `gateway` و`models`
 من ملف `~/.gemini/config/config.json` إذا كنت قد أضفتهما. وتُحفظ نسخ

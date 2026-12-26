@@ -1,4 +1,4 @@
-// Installer for opencode-chemseddine201.
+// Installer for opencode-muse-plugin.
 //
 // What it does, in order:
 //   1. Checks for the community `muse-cli` binary. If missing, it prints the
@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PACKAGE_NAME = "opencode-chemseddine201";
+export const PACKAGE_NAME = "opencode-muse-plugin";
 export const MODEL_REF = "chemseddine201/chemseddine201";
 
 const MUSE_CLI_INSTALL = {
@@ -74,11 +74,11 @@ export function parseArgs(argv) {
   return opts;
 }
 
-export const HELP = `opencode-chemseddine201 — use your personal muse.ai agent as a model in OpenCode
+export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as a model in OpenCode
 
 Usage:
-  npx opencode-chemseddine201 [install] [options]
-  opencode-chemseddine201 [install] [options]
+  npx opencode-muse-plugin [install] [options]
+  opencode-muse-plugin [install] [options]
 
 Options:
   --dry-run            Print what would happen; change and run nothing.
@@ -88,9 +88,9 @@ Options:
   --config <path>      OpenCode config file to edit
                        (default: ~/.config/opencode/opencode.jsonc).
   --plugin-entry <v>   Plugin entry to write instead of a copied local folder,
-                       e.g. --plugin-entry opencode-chemseddine201 to use the
+                       e.g. --plugin-entry opencode-muse-plugin to use the
                        published npm package name (OpenCode fetches it).
-  --port <n>           Local proxy port (default 8787, env CHEMSEDDINE201_PORT).
+  --port <n>           Local proxy port (default 8787, env OPENCODE_MUSE_PLUGIN_PORT).
   --editors <list>     Comma list to auto-link: opencode,vscode,continue,antigravity
                        (default: opencode,vscode,continue — each only if detected).
   --with-antigravity   Also write Antigravity's gateway config. WARNING: gateway
@@ -286,7 +286,7 @@ export function install(options = {}) {
   const say = (line = "") => log(line);
   const plan = (line) => say(`${dryRun ? "[dry-run] " : ""}${line}`);
 
-  say(`opencode-chemseddine201 installer (${platform})`);
+  say(`opencode-muse-plugin installer (${platform})`);
   say("Unofficial community tool: routes OpenCode to YOUR personal muse.ai");
   say("agent through the community muse-cli. Not affiliated with Meta/OpenCode.");
   say("");
@@ -481,7 +481,7 @@ export function install(options = {}) {
     summary.editors.cline = "manual-snippet";
     say("Cline/Roo: manual steps in snippets/cline-roo-manual.md (UI-only settings).");
     say(`Start the proxy for VS Code/Continue/Antigravity/Cline with:`);
-    say(`  opencode-chemseddine201 serve   # http://127.0.0.1:${port}/v1`);
+    say(`  opencode-muse-plugin serve   # http://127.0.0.1:${port}/v1`);
   }
 
   // 4. Verify with OpenCode.
@@ -545,8 +545,8 @@ async function serveMain(opts) {
   const { MODEL_ID } = await import("./core.js");
   try {
     const { port, tokenPath } = await startProxy({ port: opts.port ?? undefined });
-    console.log(`opencode-chemseddine201 proxy listening on http://127.0.0.1:${port}/v1`);
-    console.log(`Model: ${MODEL_ID}  |  Auth: Bearer token from ${tokenPath ?? "CHEMSEDDINE201_TOKEN"}`);
+    console.log(`opencode-muse-plugin proxy listening on http://127.0.0.1:${port}/v1`);
+    console.log(`Model: ${MODEL_ID}  |  Auth: Bearer token from ${tokenPath ?? "OPENCODE_MUSE_PLUGIN_TOKEN"}`);
     console.log("Localhost only. Keep the token private; Ctrl+C to stop.");
     return 0; // server keeps the process alive
   } catch (e) {

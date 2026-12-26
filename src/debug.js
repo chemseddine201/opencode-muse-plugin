@@ -1,10 +1,10 @@
-// Optional diagnosis log: set CHEMSEDDINE201_DEBUG_LOG=/path/to/file.log
-// (legacy ROMANOV_DEBUG_LOG also works) and every raw model reply plus its
+// Optional diagnosis log: set OPENCODE_MUSE_PLUGIN_DEBUG_LOG=/path/to/file.log
+// (legacy CHEMSEDDINE201_DEBUG_LOG / ROMANOV_DEBUG_LOG also work) and every raw model reply plus its
 // parsed kind is appended there. Off by default; never throws.
 import { appendFileSync } from "node:fs";
 
 export function debugLogPath(env = process.env) {
-  return env.CHEMSEDDINE201_DEBUG_LOG || env.ROMANOV_DEBUG_LOG || null;
+  return env.OPENCODE_MUSE_PLUGIN_DEBUG_LOG || env.CHEMSEDDINE201_DEBUG_LOG || env.ROMANOV_DEBUG_LOG || null;
 }
 
 export function logRawReply({ source, rawText, parsed, promptText }, env = process.env) {

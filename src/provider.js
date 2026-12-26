@@ -5,7 +5,7 @@
 import { createLanguageModel } from "./language-model.js";
 import { PROVIDER_ID } from "./core.js";
 
-export function createChemseddine201(options = {}) {
+export function createMusePluginProvider(options = {}) {
   return {
     specificationVersion: "v3",
     provider: PROVIDER_ID,
@@ -21,4 +21,4 @@ export function createChemseddine201(options = {}) {
   };
 }
 
-export default createChemseddine201;
+export default createMusePluginProvider;

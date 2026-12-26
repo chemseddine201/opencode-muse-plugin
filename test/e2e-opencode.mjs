@@ -18,7 +18,7 @@ if (!opencode) {
   process.exit(2);
 }
 const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const root = mkdtempSync(join(tmpdir(), "chemseddine201-e2e-"));
+const root = mkdtempSync(join(tmpdir(), "opencode-muse-plugin-e2e-"));
 const proj = join(root, "proj");
 const home = join(root, "home");
 mkdirSync(join(proj, "src"), { recursive: true });

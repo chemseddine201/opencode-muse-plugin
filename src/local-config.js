@@ -1,4 +1,4 @@
-// Local per-user state for opencode-chemseddine201: the proxy bearer token.
+// Local per-user state for opencode-muse-plugin: the proxy bearer token.
 // Stored in the user's config directory (never in the repo/package), mode
 // 0600 where the OS supports it. The token only guards the localhost proxy
 // so other local apps cannot spend your Muse quota; muse.ai auth itself
@@ -12,7 +12,7 @@ export const DEFAULT_PORT = 8787;
 
 export function appConfigDir(env = process.env, home = homedir()) {
   const base = env.XDG_CONFIG_HOME || join(home, ".config");
-  return join(base, "opencode-chemseddine201");
+  return join(base, "opencode-muse-plugin");
 }
 
 export function tokenPath(env = process.env, home = homedir()) {
@@ -20,6 +20,7 @@ export function tokenPath(env = process.env, home = homedir()) {
 }
 
 export function readToken(env = process.env, home = homedir()) {
+  if (env.OPENCODE_MUSE_PLUGIN_TOKEN) return env.OPENCODE_MUSE_PLUGIN_TOKEN;
   if (env.CHEMSEDDINE201_TOKEN) return env.CHEMSEDDINE201_TOKEN;
   const path = tokenPath(env, home);
   if (!existsSync(path)) return null;
@@ -41,7 +42,7 @@ export function ensureToken(env = process.env, home = homedir()) {
 }
 
 export function proxyPort(env = process.env, override) {
-  const n = Number(override ?? env.CHEMSEDDINE201_PORT ?? DEFAULT_PORT);
+  const n = Number(override ?? env.OPENCODE_MUSE_PLUGIN_PORT ?? env.CHEMSEDDINE201_PORT ?? DEFAULT_PORT);
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : DEFAULT_PORT;
 }
 

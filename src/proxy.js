@@ -16,7 +16,7 @@
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { buildPrompt, parseReply, estimateTokens, MODEL_ID, MODEL_NAME } from "./core.js";
-import { sendToChemseddine201, resolveOptions } from "./muse-cli.js";
+import { sendToMuse, resolveOptions } from "./muse-cli.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
 
@@ -110,7 +110,7 @@ async function complete(body, providerOptions, abortSignal) {
     toolChoice: convertToolChoice(body.tool_choice),
     toolCallsEnabled: opts.toolCallsEnabled,
   });
-  const { text } = await sendToChemseddine201(promptText, providerOptions, abortSignal);
+  const { text } = await sendToMuse(promptText, providerOptions, abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? tools : []);
   logRawReply({ source: "proxy", rawText: text, parsed, promptText });
   return { parsed, promptText, rawText: text };
@@ -227,7 +227,7 @@ export function createProxyServer(options = {}) {
           object: "list",
           data: [{
             id: MODEL_ID, object: "model", created: 0,
-            owned_by: "opencode-chemseddine201", name: MODEL_NAME,
+            owned_by: "opencode-muse-plugin", name: MODEL_NAME,
           }],
         }));
       }

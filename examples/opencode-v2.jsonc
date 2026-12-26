@@ -3,5 +3,5 @@
   // OpenCode 2.x (tested registration on 2.6.7): local plugin DIRECTORY.
   // Replace the path with where you unzipped this project on Windows.
   // Use forward slashes in JSON paths.
-  "plugins": ["C:/Users/YOU/opencode-chemseddine201"]
+  "plugins": ["C:/Users/YOU/opencode-muse-plugin"]
 }

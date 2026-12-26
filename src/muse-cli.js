@@ -67,7 +67,7 @@ function runOnce({ command, args, timeoutMs, abortSignal, env, spawnImpl = spawn
       settled = true;
       kill();
       reject(new MuseCliError(
-        `muse-cli did not finish within ${Math.round(timeoutMs / 1000)}s. The message may still have landed in the side chat; check muse.ai before retrying (retrying can duplicate the request). Raise CHEMSEDDINE201_TIMEOUT_SECONDS if your Muse needs longer.`,
+        `muse-cli did not finish within ${Math.round(timeoutMs / 1000)}s. The message may still have landed in the side chat; check muse.ai before retrying (retrying can duplicate the request). Raise OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS if your Muse needs longer.`,
         "timeout",
       ));
     }, timeoutMs);
@@ -101,7 +101,7 @@ function runOnce({ command, args, timeoutMs, abortSignal, env, spawnImpl = spawn
 function mapSpawnError(e, command) {
   if (e?.code === "ENOENT") {
     return new MuseCliError(
-      `muse-cli was not found ("${command}"). Install it first (Windows PowerShell: irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex), make sure it is on PATH, or set CHEMSEDDINE201_MUSE_CLI to its full path (e.g. C:\\Users\\you\\.local\\bin\\muse-cli.exe).`,
+      `muse-cli was not found ("${command}"). Install it first (Windows PowerShell: irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex), make sure it is on PATH, or set OPENCODE_MUSE_PLUGIN_MUSE_CLI to its full path (e.g. C:\\Users\\you\\.local\\bin\\muse-cli.exe).`,
       "not_found",
     );
   }
@@ -136,9 +136,9 @@ export function resolveOptions(options = {}, env = process.env) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : d;
   };
-  // CHEMSEDDINE201_* is current; ROMANOV_* is a legacy fallback from the
-  // pre-public prototype name, kept so existing setups keep working.
-  const pick = (name) => env[`CHEMSEDDINE201_${name}`] ?? env[`ROMANOV_${name}`];
+  // OPENCODE_MUSE_PLUGIN_* is current; CHEMSEDDINE201_* and ROMANOV_* are
+  // legacy fallbacks from earlier names, kept so existing setups keep working.
+  const pick = (name) => env[`OPENCODE_MUSE_PLUGIN_${name}`] ?? env[`CHEMSEDDINE201_${name}`] ?? env[`ROMANOV_${name}`];
   return {
     command: options.command ?? options.museCliPath ?? pick("MUSE_CLI") ?? "muse-cli",
     timeoutSeconds: num(options.timeoutSeconds ?? pick("TIMEOUT_SECONDS"), 600),
@@ -172,7 +172,7 @@ async function ensureThread(opts, abortSignal) {
       const id = extractSessionId(json);
       if (!id) {
         throw new MuseCliError(
-          "muse-cli session-start succeeded but no session id was found in its JSON output, so a dedicated side chat cannot be addressed. Set CHEMSEDDINE201_THREAD_ID to a side-chat id from `muse-cli threads`, or CHEMSEDDINE201_USE_MAIN_CHAT=1 to use the main chat (it will be polluted with OpenCode prompts).",
+          "muse-cli session-start succeeded but no session id was found in its JSON output, so a dedicated side chat cannot be addressed. Set OPENCODE_MUSE_PLUGIN_THREAD_ID to a side-chat id from `muse-cli threads`, or OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT=1 to use the main chat (it will be polluted with OpenCode prompts).",
           "no_thread_id",
         );
       }
@@ -188,7 +188,7 @@ async function ensureThread(opts, abortSignal) {
  * because `muse-cli send` takes the text as a command-line argument
  * (Windows command lines are limited to ~32k characters; there is no stdin).
  */
-export async function sendToChemseddine201(promptText, options = {}, abortSignal) {
+export async function sendToMuse(promptText, options = {}, abortSignal) {
   const opts = resolveOptions(options);
   const deadline = Date.now() + opts.timeoutSeconds * 1000;
   const remaining = () => Math.max(1000, deadline - Date.now());

@@ -7,7 +7,7 @@ import { install, mergePluginEntry, parseArgs } from "../src/installer.js";
 import { mergeAntigravityConfig, mergeContinueConfig, mergeVsCodeConfig } from "../src/editors.js";
 import { resolveOptions } from "../src/muse-cli.js";
 
-const ENTRY = "/home/you/.config/opencode/opencode-chemseddine201";
+const ENTRY = "/home/you/.config/opencode/opencode-muse-plugin";
 
 test("mergePluginEntry creates config from empty", () => {
   const { text, changed } = mergePluginEntry("", ENTRY);
@@ -49,14 +49,17 @@ test("parseArgs defaults and flags", () => {
   assert.throws(() => parseArgs(["--nope"]), /Unknown argument/);
 });
 
-test("env vars: CHEMSEDDINE201_* primary, ROMANOV_* fallback", () => {
+test("env vars: OPENCODE_MUSE_PLUGIN_* primary, CHEMSEDDINE201_*/ROMANOV_* fallback", () => {
   const legacy = resolveOptions({}, { ROMANOV_TIMEOUT_SECONDS: "42", ROMANOV_THREAD_ID: "t-old" });
   assert.equal(legacy.timeoutSeconds, 42);
   assert.equal(legacy.threadId, "t-old");
   const current = resolveOptions({}, {
+    OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS: "9",
     CHEMSEDDINE201_TIMEOUT_SECONDS: "7", ROMANOV_TIMEOUT_SECONDS: "42",
   });
-  assert.equal(current.timeoutSeconds, 7);
+  assert.equal(current.timeoutSeconds, 9);
+  const previous = resolveOptions({}, { CHEMSEDDINE201_TIMEOUT_SECONDS: "7" });
+  assert.equal(previous.timeoutSeconds, 7);
 });
 
 function fakeRunner({ museCli = true, opencodeModels = "" } = {}) {
@@ -102,7 +105,7 @@ test("install writes config with backup, token, snippets; auto-links VS Code + C
 
   const config = readFileSync(configPath, "utf8");
   assert.match(config, /\/\/ keep/);
-  assert.match(config, /opencode-chemseddine201/);
+  assert.match(config, /opencode-muse-plugin/);
   assert.ok(summary.backupPath && existsSync(summary.backupPath));
   assert.equal(summary.verified, true);
   assert.equal(summary.editors.vscode, "auto-linked");
@@ -120,7 +123,7 @@ test("install writes config with backup, token, snippets; auto-links VS Code + C
   assert.match(cont, /apiBase: http:\/\/127\.0\.0\.1:8787\/v1/);
   assert.ok(readdirSync(summary.snippetsDir).includes("antigravity-gateway.json"));
   // Plugin files copied next to the config.
-  assert.ok(existsSync(join(configDir, "opencode-chemseddine201", "src", "plugin-v2.js")));
+  assert.ok(existsSync(join(configDir, "opencode-muse-plugin", "src", "plugin-v2.js")));
   // Idempotent second run reuses token.
   const again = install({ home, env: {}, configPath, runner, log: () => {}, platform: "linux" });
   assert.equal(again.configChanged, false);

@@ -87,7 +87,7 @@ test("tool results are fed back in the snapshot for the next turn", () => {
 });
 
 test("debug log writes raw reply when env var set, silent otherwise", () => {
-  const dir = mkdtempSync(join(tmpdir(), "chemseddine201-debug-"));
+  const dir = mkdtempSync(join(tmpdir(), "opencode-muse-plugin-debug-"));
   const path = join(dir, "debug.log");
   logRawReply(
     { source: "test", rawText: '{"type":"text","text":"hi"}', parsed: { kind: "text" }, promptText: "p" },

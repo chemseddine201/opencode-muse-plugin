@@ -163,7 +163,7 @@ export function snippetFiles({ token, port }) {
     "antigravity-gateway.json": JSON.stringify(antigravityGateway({ token, port }), null, 2) + "\n",
     "cline-roo-manual.md": `# Cline / Roo Code / ZooCode (manual — settings live in the extension UI)
 
-1. Start the proxy: \`opencode-chemseddine201 serve\`
+1. Start the proxy: \`opencode-muse-plugin serve\`
 2. Open the Cline (or Roo/Zoo) sidebar → Settings (gear).
 3. API Provider: **OpenAI Compatible**
 4. Base URL: \`${base}\`
@@ -177,7 +177,7 @@ export function snippetFiles({ token, port }) {
 - Base URL: \`${base}\`
 - API key: \`${token}\`  (local proxy token — keep it private)
 - Model: \`${MODEL_ID}\`
-- Start the proxy first: \`opencode-chemseddine201 serve\`
+- Start the proxy first: \`opencode-muse-plugin serve\`
 
 curl test:
   curl ${base}/models -H "Authorization: Bearer ${token}"

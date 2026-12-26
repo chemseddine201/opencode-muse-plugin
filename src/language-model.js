@@ -3,7 +3,7 @@
 // then emitted as stream parts. There is no token-by-token streaming.
 import { randomUUID } from "node:crypto";
 import { buildPrompt, parseReply, estimateTokens, PROVIDER_ID } from "./core.js";
-import { sendToChemseddine201, resolveOptions } from "./muse-cli.js";
+import { sendToMuse, resolveOptions } from "./muse-cli.js";
 import { logRawReply } from "./debug.js";
 
 async function generate(modelId, options, providerOptions) {
@@ -14,7 +14,7 @@ async function generate(modelId, options, providerOptions) {
     toolChoice: options.toolChoice,
     toolCallsEnabled: opts.toolCallsEnabled,
   });
-  const { text } = await sendToChemseddine201(promptText, providerOptions, options.abortSignal);
+  const { text } = await sendToMuse(promptText, providerOptions, options.abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? options.tools : []);
   logRawReply({ source: "opencode", rawText: text, parsed, promptText });
   const usage = {
@@ -25,7 +25,7 @@ async function generate(modelId, options, providerOptions) {
     return {
       content: parsed.calls.map((c) => ({
         type: "tool-call",
-        toolCallId: `chemseddine201-${randomUUID()}`,
+        toolCallId: `opencode-muse-plugin-${randomUUID()}`,
         toolName: c.name,
         input: JSON.stringify(c.input),
       })),
@@ -64,7 +64,7 @@ export function createLanguageModel(modelId = "chemseddine201", providerOptions 
             const result = await generate(modelId, options, providerOptions);
             for (const part of result.content) {
               if (part.type === "text") {
-                const id = "chemseddine201-text";
+                const id = "opencode-muse-plugin-text";
                 controller.enqueue({ type: "text-start", id });
                 // Emit in slices so UIs render progressively once the reply lands.
                 for (let i = 0; i < part.text.length; i += 2000) {

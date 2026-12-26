@@ -5,7 +5,7 @@
   "provider": {
     "chemseddine201": {
       "name": "شمس الدين 201",
-      "npm": "file:///C:/Users/YOU/opencode-chemseddine201/src/provider.js",
+      "npm": "file:///C:/Users/YOU/opencode-muse-plugin/src/provider.js",
       "models": {
         "chemseddine201": { "name": "شمس الدين 201" }
       }

@@ -4,14 +4,14 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLanguageModel } from "../src/language-model.js";
-import { createChemseddine201 } from "../src/provider.js";
+import { createMusePluginProvider } from "../src/provider.js";
 import plugin from "../src/plugin-v2.js";
 import { _resetThreadCache, quoteWindowsArg } from "../src/muse-cli.js";
 
 const fake = join(dirname(fileURLToPath(import.meta.url)), "fake-muse-cli.mjs");
 function model(mode, extra = {}) {
   _resetThreadCache();
-  const log = join(mkdtempSync(join(process.cwd(), ".tmp-chemseddine201-")), "log.jsonl");
+  const log = join(mkdtempSync(join(process.cwd(), ".tmp-opencode-muse-plugin-")), "log.jsonl");
   const m = createLanguageModel("chemseddine201", {
     command: fake,
     env: { FAKE_MUSE_MODE: mode, FAKE_MUSE_LOG: log },
@@ -109,7 +109,7 @@ test("long prompts are chunked into multiple sends", async () => {
 });
 
 test("provider factory and V2 plugin registration shape", async () => {
-  const provider = createChemseddine201({ command: fake, env: { FAKE_MUSE_MODE: "text" } });
+  const provider = createMusePluginProvider({ command: fake, env: { FAKE_MUSE_MODE: "text" } });
   assert.equal(provider.languageModel("chemseddine201").specificationVersion, "v3");
 
   let added = null;
@@ -122,7 +122,7 @@ test("provider factory and V2 plugin registration shape", async () => {
   assert.equal(added.info.id, "chemseddine201");
   assert.equal(added.models[0].id, "chemseddine201");
   assert.equal(added.models[0].name, "شمس الدين 201");
-  const input = { package: "chemseddine201-sdk", options: {} };
+  const input = { package: "opencode-muse-plugin-sdk", options: {} };
   hooks.sdk.fn(input);
   assert.equal(typeof input.sdk.languageModel, "function");
   assert.equal(input.sdk.languageModel("chemseddine201").provider, "chemseddine201");

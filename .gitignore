@@ -1,5 +1,5 @@
 node_modules/
-.tmp-chemseddine201-*/
+.tmp-opencode-muse-plugin-*/
 *.zip
 *.tgz
 # Secrets — never commit

@@ -6,7 +6,7 @@
 import { createLanguageModel } from "./language-model.js";
 import { PROVIDER_ID, MODEL_ID, MODEL_NAME } from "./core.js";
 
-const SDK_PACKAGE = "chemseddine201-sdk";
+const SDK_PACKAGE = "opencode-muse-plugin-sdk";
 
 const modelInfo = {
   id: MODEL_ID,
@@ -23,7 +23,7 @@ const modelInfo = {
 };
 
 export default {
-  id: "opencode-chemseddine201",
+  id: "opencode-muse-plugin",
   async setup(ctx) {
     await ctx.provider.transform((editor) => {
       editor.add({

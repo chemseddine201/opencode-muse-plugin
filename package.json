@@ -1,5 +1,5 @@
 {
-  "name": "opencode-chemseddine201",
+  "name": "opencode-muse-plugin",
   "version": "0.1.0",
   "description": "Use your personal muse.ai agent as a model in OpenCode, VS Code, Antigravity and other editors, via the community muse-cli. Unofficial.",
   "license": "MIT",
@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "bin": {
-    "opencode-chemseddine201": "bin/opencode-chemseddine201.js"
+    "opencode-muse-plugin": "bin/opencode-muse-plugin.js"
   },
   "exports": {
     ".": "./src/plugin-v2.js",
@@ -37,15 +37,15 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/core.js && node --check src/muse-cli.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/editors.js && node --check src/installer.js && node --check bin/opencode-chemseddine201.js"
+    "check": "node --check src/core.js && node --check src/muse-cli.js && node --check src/language-model.js && node --check src/provider.js && node --check src/plugin-v2.js && node --check src/local-config.js && node --check src/debug.js && node --check src/proxy.js && node --check src/editors.js && node --check src/installer.js && node --check bin/opencode-muse-plugin.js"
   },
   "author": "chemseddine201",
-  "homepage": "https://github.com/chemseddine201/opencode-chemseddine201#readme",
+  "homepage": "https://github.com/chemseddine201/opencode-muse-plugin#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/chemseddine201/opencode-chemseddine201.git"
+    "url": "git+https://github.com/chemseddine201/opencode-muse-plugin.git"
   },
   "bugs": {
-    "url": "https://github.com/chemseddine201/opencode-chemseddine201/issues"
+    "url": "https://github.com/chemseddine201/opencode-muse-plugin/issues"
   }
 }
