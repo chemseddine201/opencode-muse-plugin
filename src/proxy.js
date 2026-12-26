@@ -15,8 +15,9 @@
 //   envelope protocol as the OpenCode plugin (see core.js).
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { buildPrompt, parseReply, estimateTokens, MODEL_ID, discoverModels } from "./core.js";
-import { sendToMuse, resolveOptions } from "./muse-cli.js";
+import { parseReply, estimateTokens, MODEL_ID, discoverModels } from "./core.js";
+import { resolveOptions } from "./muse-cli.js";
+import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
 
@@ -109,15 +110,14 @@ function requestedModel(body, env) {
 async function complete(body, providerOptions, abortSignal) {
   const opts = resolveOptions(providerOptions);
   const tools = convertTools(body.tools);
-  const promptText = buildPrompt({
+  const { text, promptText } = await sendWithDelta({
+    providerOptions,
     prompt: convertMessages(body.messages),
     tools,
     toolChoice: convertToolChoice(body.tool_choice),
-    toolCallsEnabled: opts.toolCallsEnabled,
     modelId: requestedModel(body, providerOptions.env).id,
-    env: providerOptions.env,
+    abortSignal,
   });
-  const { text } = await sendToMuse(promptText, providerOptions, abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? tools : []);
   logRawReply({ source: "proxy", rawText: text, parsed, promptText });
   return { parsed, promptText, rawText: text };

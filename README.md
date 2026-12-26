@@ -271,9 +271,25 @@ Antigravity / Cline┘        │
   Your Muse runs remotely and cannot touch your local files directly.
 - Long prompts are chunked (Windows command-line limits; `muse-cli send`
   is argument-only).
-- **No token streaming**: latency equals one full remote agent turn, and
-  the full conversation history is resent each turn, so long sessions
-  consume quota quickly. Attachments/images are not forwarded.
+- **No token streaming**: replies are buffered — latency equals one full
+  remote agent turn. Attachments/images are not forwarded.
+
+### Performance (delta context)
+
+The dedicated side-chat thread already retains every earlier turn, so
+since v0.6.0 the plugin does **not** resend the full conversation each
+turn. It fingerprints the previous prompt's messages (SHA-256 per
+message); when they are an exact prefix of the new prompt, only the new
+messages/tool results are sent, and tool schemas are resent only when
+they change (otherwise just the tool names). Nothing is trimmed or
+dropped — the old context stays in the thread. On any doubt (changed,
+compacted, reordered, identical or shorter history, new session) it
+falls back to the full snapshot exactly as before, and delta state is
+committed only after a successful reply. This keeps prompt size — and
+therefore latency and quota use — roughly flat as a session grows,
+instead of growing with the whole history every turn. Replies are still
+buffered (no token streaming). Disable with
+`OPENCODE_MUSE_PLUGIN_DELTA=off` to restore full-history resend.
 
 ## Configuration (environment variables)
 
@@ -287,6 +303,7 @@ Antigravity / Cline┘        │
 | `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | Reuse a specific muse.ai side-chat id |
 | `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | `1` = use main chat (pollutes it) |
 | `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | on | `off` = text/unified-diff patch-only mode |
+| `OPENCODE_MUSE_PLUGIN_DELTA` | on | `off` = resend full history + tool schemas every turn (see Performance) |
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | Local proxy port |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | token file | Override the proxy bearer token |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | Append raw model replies + parse result to this file (diagnosis) |
@@ -665,9 +682,24 @@ Antigravity / Cline┘        │
   يستطيع الوصول إلى ملفاتك المحلية مباشرة.
 - تُقسَّم المطالبات الطويلة إلى أجزاء (بسبب حدود سطر الأوامر في Windows؛
   إذ يقبل أمر `muse-cli send` الوسائط فقط).
-- **لا يوجد بث للرموز**: يساوي زمن الانتظار جولة وكيل بعيدة كاملة،
-  ويُعاد إرسال سجل المحادثة بالكامل في كل جولة، ولذلك تستهلك الجلسات
-  الطويلة الحصة بسرعة. ولا تُمرَّر المرفقات أو الصور.
+- **لا يوجد بث للرموز**: الردود مُجمَّعة، ويساوي زمن الانتظار جولة
+  وكيل بعيدة كاملة. ولا تُمرَّر المرفقات أو الصور.
+
+### الأداء (سياق الفرق)
+
+تحتفظ المحادثة الجانبية المخصصة بجميع الجولات السابقة، ولذلك لا تعيد
+الإضافة منذ الإصدار 0.6.0 إرسال المحادثة بالكامل في كل جولة. فهي تحسب
+بصمة لرسائل المطالبة السابقة (SHA-256 لكل رسالة)؛ فإذا كانت بادئة
+مطابقة تمامًا للمطالبة الجديدة، تُرسَل الرسائل ونتائج الأدوات الجديدة
+فقط، ولا تُعاد مخططات الأدوات إلا عند تغيّرها (وإلا تُرسَل أسماؤها
+فقط). ولا يُحذف أي سياق أو يُقتطع؛ إذ يبقى السياق القديم في المحادثة
+نفسها. وعند أي شك (تغيّر السجل أو ضغطه أو إعادة ترتيبه، أو تطابقه أو
+قصره، أو بدء جلسة جديدة) تعود الإضافة إلى إرسال اللقطة الكاملة كما
+في السابق، ولا تُحفَظ حالة الفرق إلا بعد رد ناجح. وبذلك يبقى حجم
+المطالبة — ومن ثم زمن الانتظار واستهلاك الحصة — ثابتًا تقريبًا مع نمو
+الجلسة، بدل أن ينمو مع السجل بأكمله في كل جولة. وتبقى الردود
+مُجمَّعة (لا يوجد بث للرموز). ويمكن التعطيل بتعيين
+`OPENCODE_MUSE_PLUGIN_DELTA=off` لاستعادة إعادة إرسال السجل الكامل.
 
 ## الإعداد (متغيرات البيئة)
 
@@ -681,6 +713,7 @@ Antigravity / Cline┘        │
 | `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | إعادة استخدام معرّف محادثة جانبية محددة على muse.ai |
 | `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | القيمة `1` تعني استخدام المحادثة الرئيسة (وتلويثها) |
 | `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | مفعَّلة | القيمة `off` تعني وضع النص والتصحيحات بصيغة unified diff فقط |
+| `OPENCODE_MUSE_PLUGIN_DELTA` | مفعَّلة | القيمة `off` تعني إعادة إرسال السجل الكامل ومخططات الأدوات في كل جولة (انظر الأداء) |
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | منفذ الوكيل المحلي |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | ملف الرمز | تجاوز رمز الوكيل المحلي |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | إلحاق ردود النموذج الخام ونتيجة التحليل بهذا الملف (لأغراض التشخيص) |

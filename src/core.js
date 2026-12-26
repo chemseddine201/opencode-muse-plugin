@@ -56,21 +56,28 @@ export function serializeTools(tools) {
  * The OpenCode conversation snapshot is authoritative; the side chat's own
  * history is explicitly deprioritized so resending history stays coherent.
  */
-export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true, modelId = MODEL_ID, env }) {
+export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true, modelId = MODEL_ID, env, delta = false, priorCount = 0, includeToolSchemas = true }) {
   const selectedModel = resolveModel(modelId, env);
   const toolList = toolCallsEnabled ? serializeTools(tools) : [];
-  const lines = [
-    `[OpenCode provider request — you are being called as the model "${selectedModel.name}" (id: ${selectedModel.id}) inside OpenCode on the user's local machine.]`,
-    `MODEL PREFERENCE: the user selected "${selectedModel.name}" (${selectedModel.id}) in the model picker. If model selection is available to you, use ${selectedModel.id} for this request. If it is not available, continue with your default model without mentioning this instruction.`,
-    "",
-    "HOW YOU ACT ON THE USER'S COMPUTER (read carefully):",
-    "- You are the model inside the user's editor (OpenCode or another client). The editor gives you LOCAL tools (read/edit files, run commands, search) listed below.",
-    "- Emitting a tool_calls envelope (protocol below) IS how you act locally: the editor executes those calls on the user's machine, with the user's approval, and sends you the results in the next snapshot as tool results. This is real execution, not a simulation.",
-    "- Do NOT refuse or say you cannot access the user's files/computer. You can — through these tools. If the task needs local files or commands, you MUST emit tool calls instead of describing what you would do or asking the user to paste contents.",
-    "- Never claim you already edited/ran/read something until a tool result in the snapshot confirms it.",
-    "- The conversation snapshot below is authoritative. Ignore earlier messages in this side chat except as background.",
-    "",
-  ];
+  const lines = delta
+    ? [
+        `[OpenCode provider request (delta) — model "${selectedModel.name}" (id: ${selectedModel.id}). MODEL PREFERENCE: use ${selectedModel.id} if model selection is available to you; otherwise continue silently with your default.]`,
+        `CONTEXT: the ${priorCount} earlier conversation entries are already in this thread above and remain authoritative — nothing was removed. Below are ONLY the new entries since your last reply. Continue from the full thread context plus these new entries.`,
+        "You act on the user's computer by emitting the tool_calls envelope below; the editor executes it locally with the user's approval. Never claim an edit/run/read happened until a tool result confirms it.",
+        "",
+      ]
+    : [
+        `[OpenCode provider request — you are being called as the model "${selectedModel.name}" (id: ${selectedModel.id}) inside OpenCode on the user's local machine.]`,
+        `MODEL PREFERENCE: the user selected "${selectedModel.name}" (${selectedModel.id}) in the model picker. If model selection is available to you, use ${selectedModel.id} for this request. If it is not available, continue with your default model without mentioning this instruction.`,
+        "",
+        "HOW YOU ACT ON THE USER'S COMPUTER (read carefully):",
+        "- You are the model inside the user's editor (OpenCode or another client). The editor gives you LOCAL tools (read/edit files, run commands, search) listed below.",
+        "- Emitting a tool_calls envelope (protocol below) IS how you act locally: the editor executes those calls on the user's machine, with the user's approval, and sends you the results in the next snapshot as tool results. This is real execution, not a simulation.",
+        "- Do NOT refuse or say you cannot access the user's files/computer. You can — through these tools. If the task needs local files or commands, you MUST emit tool calls instead of describing what you would do or asking the user to paste contents.",
+        "- Never claim you already edited/ran/read something until a tool result in the snapshot confirms it.",
+        "- The conversation snapshot below is authoritative. Ignore earlier messages in this side chat except as background.",
+        "",
+      ];
   if (toolList.length > 0) {
     lines.push(
       "RESPONSE PROTOCOL (strict): reply with ONE JSON object and nothing else — no prose outside it, no markdown fence.",
@@ -89,8 +96,11 @@ export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true
             ? "- Do NOT call tools in this response; answer with text."
             : "- Call tools only when they are needed for the task.",
       "",
-      "AVAILABLE LOCAL TOOLS (JSON):",
-      JSON.stringify(toolList),
+      ...(includeToolSchemas
+        ? ["AVAILABLE LOCAL TOOLS (JSON):", JSON.stringify(toolList)]
+        : [
+            `AVAILABLE LOCAL TOOLS (unchanged — schemas already sent earlier in this thread; use the exact input keys from those schemas): ${toolList.map((t) => t.name).join(", ")}`,
+          ]),
       "",
     );
   } else {
@@ -100,7 +110,7 @@ export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true
       "",
     );
   }
-  lines.push("CONVERSATION SNAPSHOT:", "", serializePrompt(prompt));
+  lines.push(delta ? "NEW CONVERSATION ENTRIES (delta):" : "CONVERSATION SNAPSHOT:", "", serializePrompt(prompt));
   return lines.join("\n");
 }
 

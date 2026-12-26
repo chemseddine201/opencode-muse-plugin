@@ -2,21 +2,21 @@
 // Streaming is "buffered": muse-cli send returns the complete reply, which is
 // then emitted as stream parts. There is no token-by-token streaming.
 import { randomUUID } from "node:crypto";
-import { buildPrompt, parseReply, estimateTokens, PROVIDER_ID } from "./core.js";
-import { sendToMuse, resolveOptions } from "./muse-cli.js";
+import { parseReply, estimateTokens, PROVIDER_ID } from "./core.js";
+import { resolveOptions } from "./muse-cli.js";
+import { sendWithDelta } from "./delta.js";
 import { logRawReply } from "./debug.js";
 
 async function generate(modelId, options, providerOptions) {
   const opts = resolveOptions(providerOptions);
-  const promptText = buildPrompt({
+  const { text, promptText } = await sendWithDelta({
+    providerOptions,
     prompt: options.prompt,
     tools: options.tools,
     toolChoice: options.toolChoice,
-    toolCallsEnabled: opts.toolCallsEnabled,
     modelId,
-    env: providerOptions.env,
+    abortSignal: options.abortSignal,
   });
-  const { text } = await sendToMuse(promptText, providerOptions, options.abortSignal);
   const parsed = parseReply(text, opts.toolCallsEnabled ? options.tools : []);
   logRawReply({ source: "opencode", rawText: text, parsed, promptText });
   const usage = {

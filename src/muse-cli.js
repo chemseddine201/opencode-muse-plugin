@@ -146,6 +146,9 @@ export function resolveOptions(options = {}, env = process.env) {
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
     toolCallsEnabled: options.toolCallsEnabled ?? (pick("TOOL_CALLS") !== "off"),
+    // Delta context sending (see delta.js); OPENCODE_MUSE_PLUGIN_DELTA=off
+    // restores full-history resend every turn.
+    deltaEnabled: options.deltaEnabled ?? options.delta ?? (pick("DELTA") !== "off"),
     env: options.env,
     _spawn: options._spawn, // test seam
   };
