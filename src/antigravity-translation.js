@@ -6,7 +6,10 @@ import { MODEL_ID } from "./core.js";
 
 export function isOurGeneration(body, modelId = MODEL_ID, placeholder = null) {
   if (!body || typeof body !== "object") return false;
-  return body.model === modelId || (placeholder != null && body.model === placeholder);
+  const placeholders = Array.isArray(placeholder) ? placeholder : [placeholder];
+  return body.model === modelId
+    || body.model === `${modelId}-low` || body.model === `${modelId}-high`
+    || placeholders.includes(body.model);
 }
 
 function partsToText(parts) {

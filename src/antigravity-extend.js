@@ -45,6 +45,7 @@ import { join } from "node:path";
 import { MODEL_ID } from "./core.js";
 import {
   DAILY_UPSTREAM, ExtendRouteState, PRODUCTION_UPSTREAM, allocatePlaceholder,
+  allocatePlaceholders,
   authRouteKey, endpointLabelFromLoadCodeAssist, errorClass,
   extendStatePath, formatExtendLog, nativeModelCount, orderedEndpoints,
   readPlaceholderState, upstreamEndpoints, writePlaceholderState,
@@ -52,10 +53,10 @@ import {
 import {
   geminiToOpenAi, isOurGeneration, openAiToGemini,
 } from "./antigravity-translation.js";
-import { catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
+import { catalogDiagnostics, catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
 
 export { geminiToOpenAi, isOurGeneration, openAiToGemini };
-export { catalogStructure, injectExtendModel };
+export { catalogDiagnostics, catalogStructure, injectExtendModel };
 export const DEFAULT_EXTEND_PORT = 8788;
 export const DEFAULT_UPSTREAM = PRODUCTION_UPSTREAM;
 export { DAILY_UPSTREAM, PRODUCTION_UPSTREAM };
@@ -237,6 +238,7 @@ export function createExtendServer(options = {}) {
     ? null
     : (options.statePath ?? extendStatePath(options.env ?? process.env, options.home));
   let placeholder = options.placeholder ?? readPlaceholderState(statePath);
+  let placeholders = placeholder ? [placeholder] : [];
   const log = typeof logger === "function"
     ? (fields) => { try { logger(formatExtendLog(fields)); } catch { /* logging never breaks proxying */ } }
     : () => {};
@@ -271,7 +273,7 @@ export function createExtendServer(options = {}) {
       const routeKey = authRouteKey(req);
       const route = routes.get(routeKey);
 
-      if (isGeneration && isOurGeneration(bodyJson, modelId, placeholder)) {
+      if (isGeneration && isOurGeneration(bodyJson, modelId, placeholders)) {
         let local;
         try {
           local = await fetchImpl(`http://127.0.0.1:${localProxyPort}/v1/chat/completions`, {
@@ -350,10 +352,13 @@ export function createExtendServer(options = {}) {
             placeholder = identity;
             try { writePlaceholderState(statePath, placeholder); } catch { /* identity still stable in-process */ }
           }
+          placeholders = allocatePlaceholders(catalog, 3, identity, modelId)
+            ?? [identity];
           const injectedCatalog = injectExtendModel(catalog, { modelId, placeholder: identity });
           log({ method: req.method, path: url.pathname, status: attempt.status,
             upstream: endpoint.label, nativeModels: count, injected: true,
-            catalog: catalogStructure(catalog) });
+            catalog: catalogStructure(catalog),
+            diagnostics: catalogDiagnostics(injectedCatalog, modelId) });
           return sendBuffer(res, attempt.status,
             { ...attempt.headers, "content-type": "application/json" },
             JSON.stringify(injectedCatalog));

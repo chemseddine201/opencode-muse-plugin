@@ -17,7 +17,7 @@ test("compareVersions and currentVersion", () => {
   assert.equal(compareVersions("0.5.0", "0.3.9"), 1);
   assert.equal(compareVersions("0.5.0", "0.5.0"), 0);
   assert.equal(compareVersions("0.3.0", "0.5.0"), -1);
-  assert.equal(currentVersion(), "0.8.3");
+  assert.equal(currentVersion(), "0.8.4");
 });
 
 test("fetchLatestVersion handles failure", async () => {

@@ -124,7 +124,7 @@ function safeToken(value, fallback = "-") {
  */
 export function formatExtendLog({
   method, path, status, upstream, nativeModels, injected, errorClass,
-  catalog,
+  catalog, diagnostics,
 } = {}) {
   const parts = [
     "[antigravity-extend]",
@@ -141,6 +141,26 @@ export function formatExtendLog({
     for (const field of ["sorts", "sortGroups", "groupedModels",
       "tieredModelIds", "webSearchModelIds"]) {
       if (Number.isInteger(catalog[field])) parts.push(`${field}=${catalog[field]}`);
+    }
+  }
+  // Post-injection diagnostics: our placeholder id, presence flags,
+  // per-group sizes, and our entry's field names only (see
+  // catalogDiagnostics). Field names are identifier-shaped; anything
+  // else is dropped rather than logged.
+  if (diagnostics && typeof diagnostics === "object") {
+    if (typeof diagnostics.placeholder === "string") {
+      parts.push(`placeholder=${safeToken(diagnostics.placeholder)}`);
+    }
+    for (const field of ["inSorts", "inGrouped", "inTiered", "inOtherLists"]) {
+      if (typeof diagnostics[field] === "boolean") {
+        parts.push(`${field}=${diagnostics[field] ? "yes" : "no"}`);
+      }
+    }
+    if (/^[0-9,]+$/.test(diagnostics.groupSizes ?? "")) {
+      parts.push(`groupSizes=${diagnostics.groupSizes}`);
+    }
+    if (/^[A-Za-z][A-Za-z0-9_,]*$/.test(diagnostics.entryFields ?? "")) {
+      parts.push(`entryFields=${diagnostics.entryFields}`);
     }
   }
   if (errorClass) parts.push(`error=${safeToken(errorClass, "Error")}`);
@@ -176,7 +196,8 @@ export function nativeModelCount(catalog, modelId = MODEL_ID) {
 export function usedPlaceholderIdentities(catalog, ignoreModelId = null) {
   const used = new Set();
   for (const entry of catalogEntries(catalog)) {
-    if (ignoreModelId && entry.id === ignoreModelId) continue;
+    if (ignoreModelId && (entry.id === ignoreModelId
+      || entry.id?.startsWith(`${ignoreModelId}-`))) continue;
     if (typeof entry.model === "string" && PLACEHOLDER_RE.test(entry.model)) {
       used.add(entry.model);
     }
@@ -202,14 +223,24 @@ export function isPlaceholderIdentity(value) {
  * closed) when the catalog exposes none or the range is exhausted.
  */
 export function allocatePlaceholder(catalog, preferred = null, modelId = MODEL_ID) {
+  return allocatePlaceholders(catalog, 1, preferred, modelId)?.[0] ?? null;
+}
+
+/**
+ * Allocate `count` distinct placeholder slots. Working community
+ * gateways allocate one slot per thinking-effort variant (primary slot
+ * reused for the default level), all inside M334..M365.
+ */
+export function allocatePlaceholders(catalog, count, preferred = null, modelId = MODEL_ID) {
   const used = usedPlaceholderIdentities(catalog, modelId);
   if (used.size === 0) return null;
-  if (isPlaceholderIdentity(preferred) && !used.has(preferred)) return preferred;
-  for (let n = PLACEHOLDER_MIN; n <= PLACEHOLDER_MAX; n += 1) {
+  const out = [];
+  if (isPlaceholderIdentity(preferred) && !used.has(preferred)) out.push(preferred);
+  for (let n = PLACEHOLDER_MIN; n <= PLACEHOLDER_MAX && out.length < count; n += 1) {
     const candidate = `MODEL_PLACEHOLDER_M${n}`;
-    if (!used.has(candidate)) return candidate;
+    if (!used.has(candidate) && !out.includes(candidate)) out.push(candidate);
   }
-  return null;
+  return out.length === count ? out : null;
 }
 
 export function extendStatePath(env = process.env, home) {

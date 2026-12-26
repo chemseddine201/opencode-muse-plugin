@@ -17,9 +17,23 @@
 // display list (all sort groups, a groupedModels group of our own, and
 // every tiered list), and logs only catalog-structure counts so the next
 // real test shows which lists the account's catalog actually carries.
+//
+// v0.8.4 real test: groupedModels=2 for 18 natives and the picker shows
+// 7 grouped family entries (Medium/High effort variants), Muse Desktop
+// still hidden. Public notes: the picker is built from catalog sort/group
+// entries, groupedModels groups per-thinking-level ids into one family
+// entry, and custom models use unused placeholder slots M334..M365.
+// Likely filters: a brand-new groupedModels group is not rendered as a
+// family, and/or a non-thinking entry is dropped from an effort-variant
+// picker. So v0.8.4 also appends our id as a variant inside every
+// existing native group (the structure the picker demonstrably renders),
+// keeps the cloned thinking capability/fields, adds our id to any other
+// top-level native-id list (e.g. commandModelIds), and logs safe
+// diagnostics (allocated placeholder, per-group sizes, presence in each
+// list, entry field names) to pinpoint any remaining filter.
 import { MODEL_ID, MODEL_NAME } from "./core.js";
 import {
-  allocatePlaceholder, nativeModelCount,
+  allocatePlaceholders, nativeModelCount,
 } from "./antigravity-extend-routing.js";
 
 function isObject(value) {
@@ -96,7 +110,8 @@ function usableTemplate(entry) {
  * any usable native. Our own previous entry is never the template.
  */
 function pickTemplate(catalog, modelId) {
-  const entries = modelEntries(catalog).filter(({ id }) => id !== modelId);
+  const entries = modelEntries(catalog)
+    .filter(({ id }) => id !== modelId && !id?.startsWith(`${modelId}-`));
   const byId = new Map(entries.map(({ id, entry }) => [id, entry]));
   const preferred = [catalog?.defaultAgentModelId, ...sortListedIds(catalog)];
   for (const id of preferred) {
@@ -119,14 +134,14 @@ function buildEntry(template, { modelId, displayName, identity }) {
   delete entry.modelId;
   delete entry.name;
   delete entry.quotaInfo;
-  delete entry.thinkingBudget;
-  delete entry.minThinkingBudget;
-  delete entry.thinkingLevel;
-  delete entry.supportsAdaptiveThinking;
   entry.displayName = displayName;
   entry.model = identity;
   entry.supportsImages = false;
-  entry.supportsThinking = false;
+  // Keep the cloned thinking capability and budget/level fields: the
+  // current picker renders effort variants (Medium/High), and a
+  // non-thinking entry may be filtered out of it. Our proxy ignores
+  // thinking settings, so retaining them is harmless.
+  if (!("supportsThinking" in entry)) entry.supportsThinking = true;
   if ("disabled" in entry) entry.disabled = false;
   if ("isInternal" in entry) entry.isInternal = false;
   if ("recommended" in entry) entry.recommended = true;
@@ -169,6 +184,44 @@ function retargetVariantList(value, nativeIds, modelId) {
   return value;
 }
 
+
+function variantReferencesModel(value, modelId) {
+  if (value === modelId) return true;
+  if (Array.isArray(value)) return value.some((v) => variantReferencesModel(v, modelId));
+  if (isObject(value)) {
+    return Object.values(value).some((v) => variantReferencesModel(v, modelId));
+  }
+  return false;
+}
+
+/**
+ * Append Muse Desktop as an extra variant inside one existing native
+ * groupedModels group, cloning a native variant's shape retargeted at
+ * our id. Native variants keep their order; ours goes last. This puts
+ * our id inside the family structure the picker actually renders, not
+ * only in a new group of our own that it may never render.
+ */
+function appendVariantToGroup(group, nativeIds, modelId) {
+  const lists = [];
+  if (Array.isArray(group)) lists.push(group);
+  else if (isObject(group)) {
+    for (const key of ["variants", "modelIds", "variantIds", "models", "ids"]) {
+      if (Array.isArray(group[key])) lists.push(group[key]);
+    }
+  }
+  for (const list of lists) {
+    if (list.some((v) => variantReferencesModel(v, modelId))) continue;
+    const template = list.find((v) => variantReferencesModel(v, [...nativeIds][0])
+      || [...nativeIds].some((id) => variantReferencesModel(v, id)));
+    if (template === undefined) {
+      if (list.every((v) => typeof v === "string")) list.push(modelId);
+      continue;
+    }
+    list.push(retargetVariantList(
+      JSON.parse(JSON.stringify(template)), nativeIds, modelId));
+  }
+}
+
 function addToDisplayLists(out, modelId, nativeIds) {
   // Every agentModelSorts group/list, not only the first: the picker
   // may render a different sort than the first one in the response.
@@ -183,11 +236,37 @@ function addToDisplayLists(out, modelId, nativeIds) {
   // groupedModels: give Muse Desktop its own group cloned from a
   // native variant list. Existing native groups are left untouched.
   if (isObject(out.groupedModels)) {
+    for (const [key, group] of Object.entries(out.groupedModels)) {
+      if (key !== modelId) appendVariantToGroup(group, nativeIds, modelId);
+    }
     const template = Object.entries(out.groupedModels)
       .find(([key]) => key !== modelId)?.[1];
     if (template !== undefined) {
-      out.groupedModels[modelId] = retargetVariantList(
+      const group = retargetVariantList(
         JSON.parse(JSON.stringify(template)), nativeIds, modelId);
+      // One variant entry per effort level, each its own model id with
+      // its own placeholder slot — the proven community pattern.
+      const levels = [["low", "LOW"], ["medium", "MEDIUM"], ["high", "HIGH"]];
+      const variantId = (level) => (level === "medium" ? modelId : `${modelId}-${level}`);
+      if (Array.isArray(group?.variants)
+        && group.variants.every((v) => typeof v === "string")) {
+        group.variants = levels.map(([level]) => variantId(level));
+      } else if (Array.isArray(group?.variants)) {
+        const shape = group.variants[0] ?? { modelId };
+        group.variants = levels.map(([level, label]) => {
+          const variant = JSON.parse(JSON.stringify(shape));
+          for (const key of Object.keys(variant)) {
+            if (variant[key] === modelId) variant[key] = variantId(level);
+            else if (/thinking|effort|level/i.test(key)
+              && typeof variant[key] === "string") variant[key] = label;
+          }
+          if (!Object.values(variant).includes(variantId(level))) {
+            variant.modelId = variantId(level);
+          }
+          return variant;
+        });
+      }
+      out.groupedModels[modelId] = group;
     }
   } else if (Array.isArray(out.groupedModels)) {
     for (const group of out.groupedModels) {
@@ -215,6 +294,16 @@ function addToDisplayLists(out, modelId, nativeIds) {
       if (isObject(list)) addToIdList(list.modelIds, modelId);
     }
   }
+  // Any other top-level list of native ids (e.g. commandModelIds on
+  // newer catalogs) may be what a picker surface renders; append ours.
+  for (const [key, value] of Object.entries(out)) {
+    if (["models", "agentModelSorts", "groupedModels", "tieredModelIds",
+      "webSearchModelIds", "defaultAgentModelId"].includes(key)) continue;
+    if (Array.isArray(value) && value.every((v) => typeof v === "string")
+      && value.some((v) => nativeIds.has(v))) {
+      addToIdList(value, modelId);
+    }
+  }
   // webSearchModelIds is deliberately untouched: Muse Desktop is a
   // chat/agent model here, not a web-search model.
 }
@@ -235,11 +324,14 @@ export function injectExtendModel(catalog, {
   const existing = Array.isArray(catalog.models)
     ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)?.model
     : catalog.models?.[modelId]?.model;
-  const identity = allocatePlaceholder(catalog, placeholder ?? existing, modelId);
-  if (!identity) return catalog;
+  const identities = allocatePlaceholders(
+    catalog, 3, placeholder ?? existing, modelId);
+  if (!identities) return catalog;
+  const identity = identities[0];
   const template = pickTemplate(catalog, modelId);
   const nativeIds = new Set(
-    modelEntries(catalog).map(({ id }) => id).filter((id) => id && id !== modelId));
+    modelEntries(catalog).map(({ id }) => id)
+      .filter((id) => id && id !== modelId && !id.startsWith(`${modelId}-`)));
   const out = JSON.parse(JSON.stringify(catalog));
   const entry = buildEntry(template, { modelId, displayName, identity });
   if (isObject(out.models)) {
@@ -252,6 +344,61 @@ export function injectExtendModel(catalog, {
   } else {
     return catalog;
   }
+  // Effort-variant entries, each with its own placeholder slot.
+  const variantEntries = [["low", identities[1], "LOW"],
+    ["high", identities[2], "HIGH"]];
+  for (const [level, slot, label] of variantEntries) {
+    const variant = buildEntry(template, {
+      modelId: `${modelId}-${level}`, displayName, identity: slot });
+    if ("thinkingLevel" in variant) variant.thinkingLevel = label;
+    if (isObject(out.models)) out.models[`${modelId}-${level}`] = variant;
+    else if (Array.isArray(out.models)) {
+      const index = out.models.findIndex(
+        (m) => m?.id === `${modelId}-${level}`);
+      if (index >= 0) out.models[index] = { id: `${modelId}-${level}`, ...variant };
+      else out.models.push({ id: `${modelId}-${level}`, ...variant });
+    }
+  }
+  if ("thinkingLevel" in entry) entry.thinkingLevel = "MEDIUM";
   addToDisplayLists(out, modelId, nativeIds);
   return out;
+}
+
+/**
+ * Safe post-injection diagnostics for logging: our allocated placeholder,
+ * per-group variant counts, whether our id is present in each list type,
+ * and our entry's field names only. No native ids, names, or bodies.
+ */
+export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
+  const entry = Array.isArray(catalog?.models)
+    ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)
+    : catalog?.models?.[modelId];
+  const contains = (value) => variantReferencesModel(value, modelId);
+  const groupSizes = [];
+  let inGrouped = false;
+  const groups = isObject(catalog?.groupedModels)
+    ? Object.values(catalog.groupedModels)
+    : Array.isArray(catalog?.groupedModels) ? catalog.groupedModels : [];
+  for (const group of groups) {
+    const list = Array.isArray(group) ? group
+      : Array.isArray(group?.variants) ? group.variants
+        : Array.isArray(group?.modelIds) ? group.modelIds : [];
+    groupSizes.push(list.length);
+    if (contains(group)) inGrouped = true;
+  }
+  let inOtherLists = false;
+  for (const [key, value] of Object.entries(catalog ?? {})) {
+    if (["models", "agentModelSorts", "groupedModels", "tieredModelIds",
+      "webSearchModelIds", "defaultAgentModelId"].includes(key)) continue;
+    if (Array.isArray(value) && value.includes(modelId)) inOtherLists = true;
+  }
+  return {
+    placeholder: typeof entry?.model === "string" ? entry.model : "-",
+    inSorts: contains(catalog?.agentModelSorts),
+    inGrouped,
+    inTiered: contains(catalog?.tieredModelIds),
+    inOtherLists,
+    groupSizes: groupSizes.join(",") || "-",
+    entryFields: entry ? Object.keys(entry).sort().join(",") : "-",
+  };
 }
