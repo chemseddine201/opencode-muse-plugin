@@ -6,7 +6,6 @@
     "wireProtocol": "openai"
   },
   "models": {
-    "defaultModelId": "muse-desktop",
     "list": [
       {
         "modelId": "muse-desktop",

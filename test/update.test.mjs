@@ -17,7 +17,7 @@ test("compareVersions and currentVersion", () => {
   assert.equal(compareVersions("0.5.0", "0.3.9"), 1);
   assert.equal(compareVersions("0.5.0", "0.5.0"), 0);
   assert.equal(compareVersions("0.3.0", "0.5.0"), -1);
-  assert.equal(currentVersion(), "0.6.0");
+  assert.equal(currentVersion(), "0.7.0");
 });
 
 test("fetchLatestVersion handles failure", async () => {
@@ -84,22 +84,26 @@ function fakeRunner() {
   };
 }
 
-test("antigravity auto-links when ~/.gemini/config exists, with backup", () => {
+test("default install never writes Antigravity config, even when detected", () => {
   const home = mkdtempSync(join(tmpdir(), "omp-test-"));
   const gemini = join(home, ".gemini", "config");
   mkdirSync(gemini, { recursive: true });
-  writeFileSync(join(gemini, "config.json"), JSON.stringify({ keep: 1 }));
+  const original = JSON.stringify({
+    keep: 1,
+    models: { defaultModelId: "gemini-x", list: [{ modelId: "gemini-x" }] },
+  });
+  writeFileSync(join(gemini, "config.json"), original);
   const lines = [];
   const summary = install({
     home, env: {}, platform: "linux", runner: fakeRunner(),
     configPath: join(home, ".config", "opencode", "opencode.jsonc"),
     log: (l) => lines.push(l),
   });
-  assert.equal(summary.editors.antigravity, "auto-linked");
-  const ag = JSON.parse(readFileSync(join(gemini, "config.json"), "utf8"));
-  assert.equal(ag.keep, 1);
-  assert.equal(ag.gateway.wireProtocol, "openai");
-  assert.match(lines.join("\n"), /WARNING: gateway mode routes ALL/);
+  assert.equal(summary.editors.antigravity, "snippet-only");
+  // Byte-for-byte untouched: no gateway, no added models, default intact.
+  assert.equal(readFileSync(join(gemini, "config.json"), "utf8"), original);
+  assert.match(lines.join("\n"), /WARNING: Antigravity gateway mode routes ALL/);
+  assert.match(lines.join("\n"), /install --with-antigravity/);
 });
 
 test("--no-antigravity opts out even when detected", () => {

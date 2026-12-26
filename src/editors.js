@@ -16,9 +16,12 @@
 //   ~/.gemini/config/config.json with gateway.wireProtocol "openai"
 //   (docs.cloud.google.com Gemini Enterprise gateway docs). Gateway mode
 //   routes ALL Antigravity inference to the gateway and disables Google
-//   sign-in. Auto-linked (with backup + printed warning) when
-//   ~/.gemini/config exists; --no-antigravity opts out, --with-antigravity
-//   forces it when not detected; otherwise a snippet is generated.
+//   sign-in/models, so it is EXPLICIT OPT-IN ONLY (--with-antigravity or
+//   --editors ...,antigravity); a default install never writes there, even
+//   when Antigravity is detected, and instead cleans up gateway damage
+//   left by older versions that auto-linked it (see
+//   removeAntigravityOurs). Adding our models must never affect the
+//   user's other models or their defaultModelId.
 // - Cline / Roo Code / ZooCode: documented "OpenAI Compatible" provider,
 //   but settings (incl. API key) live in the extension UI / VS Code secret
 //   storage, not a config file we can merge. Snippet/manual steps only.
@@ -112,6 +115,8 @@ export function mergeContinueConfig(text, { token, port, models }) {
 }
 
 export function antigravityGateway({ token, port, models = discoverModels() }) {
+  // Deliberately NO defaultModelId: adding our models must never change
+  // which model Antigravity defaults to.
   return {
     gateway: {
       enabled: true,
@@ -120,7 +125,6 @@ export function antigravityGateway({ token, port, models = discoverModels() }) {
       wireProtocol: "openai",
     },
     models: {
-      defaultModelId: MODEL_ID,
       list: models.map((m) => ({
         modelId: m.id,
         displayName: m.name,
@@ -133,26 +137,105 @@ export function antigravityGateway({ token, port, models = discoverModels() }) {
   };
 }
 
-/**
- * Merge gateway+models into Antigravity ~/.gemini/config/config.json.
- * WARNING: gateway mode takes over all Antigravity inference. Call only
- * when Antigravity was detected or forced, and never with --no-antigravity.
- */
-export function mergeAntigravityConfig(text, { token, port, models }) {
+function parseAntigravityConfig(text) {
   const config = text && text.trim() ? JSON.parse(text) : {};
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     throw new Error("Antigravity config.json is not a JSON object");
   }
+  return config;
+}
+
+/**
+ * Merge gateway+models into Antigravity ~/.gemini/config/config.json.
+ * EXPLICIT OPT-IN ONLY: gateway mode takes over all Antigravity inference
+ * and disables Google sign-in/models. Call only when the user passed
+ * --with-antigravity (or --editors ...,antigravity).
+ *
+ * The user's existing models are preserved exactly (same entries, same
+ * order); our models are only appended when missing. An existing
+ * models.defaultModelId is never changed, and if none exists it is left
+ * unset so Antigravity keeps its own default.
+ */
+export function mergeAntigravityConfig(text, { token, port, models }) {
+  const config = parseAntigravityConfig(text);
   const ours = antigravityGateway({ token, port, models });
   const before = JSON.stringify(config);
   config.gateway = { ...(config.gateway ?? {}), ...ours.gateway };
   const existingList = Array.isArray(config.models?.list) ? config.models.list : [];
-  const ourIds = new Set(ours.models.list.map((m) => m.modelId));
-  const list = existingList.filter((m) => !ourIds.has(m?.modelId));
-  list.push(...ours.models.list);
-  config.models = { ...(config.models ?? {}), defaultModelId: MODEL_ID, list };
+  const existingIds = new Set(existingList.map((m) => m?.modelId));
+  const list = [...existingList];
+  for (const m of ours.models.list) {
+    if (!existingIds.has(m.modelId)) list.push(m);
+  }
+  config.models = { ...(config.models ?? {}), list };
   const out = JSON.stringify(config, null, 2) + "\n";
   return { text: out, changed: JSON.stringify(config) !== before };
+}
+
+/** True when a gateway section is the one this plugin wrote. */
+export function isOurAntigravityGateway(gateway, { token = null, port = null } = {}) {
+  if (!gateway || typeof gateway !== "object") return false;
+  if (token && gateway.apiKey === token) return true;
+  if (port == null) return false;
+  return gateway.url === `http://127.0.0.1:${port}` && gateway.wireProtocol === "openai";
+}
+
+/**
+ * Surgically remove only what this plugin added to Antigravity's
+ * config.json: our gateway keys (only when the gateway points at our
+ * proxy / carries our token) and our model entries. Unrelated config and
+ * other models are left exactly as they are. If models.defaultModelId
+ * points at one of our models it is restored from `restoreDefaultModelId`
+ * when given (e.g. from a pre-damage backup), otherwise removed so
+ * Antigravity falls back to its own default.
+ */
+export function removeAntigravityOurs(text, { token = null, port = null, models = discoverModels(), restoreDefaultModelId = null } = {}) {
+  const config = parseAntigravityConfig(text);
+  const before = JSON.stringify(config);
+  const ourIds = new Set([MODEL_ID, ...models.map((m) => m.id)]);
+  let removedGateway = false;
+  const removedModelIds = [];
+  let defaultAction = null; // "restored" | "removed" | null
+
+  if (isOurAntigravityGateway(config.gateway, { token, port })) {
+    for (const key of ["enabled", "url", "apiKey", "wireProtocol"]) {
+      delete config.gateway[key];
+    }
+    if (Object.keys(config.gateway).length === 0) delete config.gateway;
+    removedGateway = true;
+  }
+
+  if (config.models && typeof config.models === "object") {
+    if (Array.isArray(config.models.list)) {
+      config.models.list = config.models.list.filter((m) => {
+        if (m && ourIds.has(m.modelId)) {
+          removedModelIds.push(m.modelId);
+          return false;
+        }
+        return true;
+      });
+      if (config.models.list.length === 0) delete config.models.list;
+    }
+    if (ourIds.has(config.models.defaultModelId)) {
+      if (restoreDefaultModelId && !ourIds.has(restoreDefaultModelId)) {
+        config.models.defaultModelId = restoreDefaultModelId;
+        defaultAction = "restored";
+      } else {
+        delete config.models.defaultModelId;
+        defaultAction = "removed";
+      }
+    }
+    if (Object.keys(config.models).length === 0) delete config.models;
+  }
+
+  const changed = JSON.stringify(config) !== before;
+  return {
+    text: JSON.stringify(config, null, 2) + "\n",
+    changed,
+    removedGateway,
+    removedModelIds,
+    defaultAction,
+  };
 }
 
 /** Ready-to-paste snippet files (filled with the local token + port). */

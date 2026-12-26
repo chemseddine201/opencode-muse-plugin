@@ -2,6 +2,21 @@
 
 **English** | [العربية](#النسخة-العربية)
 
+> [!CAUTION]
+> **Do not use versions up to 0.6.0 — use 0.7.0.** Previous versions
+> contain a serious Antigravity bug: installing could enable Antigravity
+> gateway mode and replace its default model, making your existing
+> Antigravity models disappear. Version 0.7.0 fixes this (a default
+> install never writes to Antigravity's config; gateway mode is explicit
+> opt-in only) and automatically cleans up damage left by older
+> versions. If you already hit the bug, install/update to 0.7.0, or run
+> `npx opencode-muse-plugin restore-antigravity`, or recover manually:
+> open `~/.gemini/config/config.json` (Windows:
+> `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
+> section and this plugin's model from `models.list`, restore
+> `defaultModelId`, or restore the timestamped `.bak-*` backup next to
+> that file.
+
 Use **your personal [muse.ai](https://muse.ai) agent** as a coding
 model — **Muse Desktop** — inside **OpenCode, VS Code, Antigravity,
 Continue, Cline**, and any editor that supports a custom OpenAI-compatible
@@ -21,7 +36,8 @@ usage counts against your personal Muse quota.
 ## Quick install
 
 One command installs and links everything (OpenCode, VS Code, Continue,
-Antigravity when detected, editor snippets, local proxy token):
+editor snippets, local proxy token). Antigravity is **not** touched by
+default (see the warning above):
 
 ```bash
 npx opencode-muse-plugin install
@@ -43,7 +59,7 @@ version exists on npm; nothing is ever downloaded without the explicit
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
 | VS Code | Yes, when the VS Code user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
-| Antigravity | Yes, when `~/.gemini/config` exists (backup kept; gateway warning printed). `--no-antigravity` opts out, `--with-antigravity` forces it |
+| Antigravity | **No — explicit opt-in only** (`--with-antigravity` or `--editors ...,antigravity`). Gateway mode takes over ALL Antigravity inference and disables Google models. A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
 
 Alternative, OpenCode-native (registers the plugin with OpenCode only;
@@ -69,9 +85,13 @@ The `npx opencode-muse-plugin install` command:
 4. Generates a local proxy token (stored in
    `~/.config/opencode-muse-plugin/token`, mode `0600`) and writes
    ready-to-paste editor snippets next to it.
-5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint"),
-   **Continue**, and **Antigravity** when they are detected on your
-   machine (see the table above).
+5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint") and
+   **Continue** when they are detected on your machine (see the table
+   above). **Antigravity is never written to by default** — only with
+   the explicit `--with-antigravity` opt-in — and any gateway damage
+   left by versions ≤ 0.6.0 is cleaned up automatically. Before
+   modifying any existing config file, the installer writes a
+   timestamped `.bak-*` backup next to it and prints the backup path.
 6. Verifies with `opencode models` when OpenCode is on your PATH.
 
 Preview everything without changing or running anything:
@@ -208,27 +228,45 @@ If `~/.continue` exists, the installer appends the model to
 proxy). Otherwise use the generated snippet
 (`snippets/continue-config.yaml`).
 
-### Antigravity (auto-linked when detected)
+### Antigravity (explicit opt-in only — never auto-linked)
 
 Antigravity has a documented Enterprise Gateway mode
 ([Google docs](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)):
 `~/.gemini/config/config.json` with `gateway.wireProtocol: "openai"`
 routes inference to `POST /v1/chat/completions` on your gateway URL, and
 plain `http://` is accepted for loopback addresses. **Gateway mode
-takes over ALL Antigravity inference and disables Google sign-in**, so
-the installer prints that warning clearly, keeps a timestamped backup,
-and auto-links Antigravity only when `~/.gemini/config` already exists.
-Opt out with `--no-antigravity` (snippet only), or force the write when
-Antigravity was not detected:
+takes over ALL Antigravity inference and disables Google
+sign-in/models.** Because of that, a default install **never writes to
+Antigravity's config, even when Antigravity is detected** — it only
+generates a snippet and prints this warning. Writing there requires
+your explicit opt-in:
 
 ```bash
 npx opencode-muse-plugin install --with-antigravity
-npx opencode-muse-plugin install --no-antigravity
 ```
 
-Then start `serve`, fully restart Antigravity, and pick
-**Muse Desktop**. To undo, remove the `gateway`/`models` keys the
-installer added (a backup of the previous file is kept next to it).
+Even with the opt-in, your existing models are preserved exactly (same
+entries, same order; this plugin's model is only appended), your
+`models.defaultModelId` is never changed (and left unset if you had
+none, so Antigravity keeps its own default), and a timestamped backup
+is written next to `config.json` first, with its path printed. Then
+start `serve`, fully restart Antigravity, and pick **Muse Desktop**.
+
+To undo a gateway write — including damage left by versions ≤ 0.6.0,
+which auto-linked Antigravity on detection (fixed in 0.7.0; a normal
+install/update also cleans it up automatically):
+
+```bash
+npx opencode-muse-plugin restore-antigravity
+```
+
+This removes only this plugin's gateway section and model entries from
+`~/.gemini/config/config.json` (Windows:
+`C:\Users\<you>\.gemini\config\config.json`), restores
+`defaultModelId` from the timestamped backup next to it when available
+(otherwise removes the forced default so Antigravity falls back to its
+own), and leaves your other models and settings untouched. Manual
+recovery is the same edits by hand, or restoring that `.bak-*` backup.
 
 ### Cline / Roo Code / ZooCode (manual — UI-only settings)
 
@@ -314,19 +352,24 @@ fallback.
 
 Installer/update flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
-`--editors opencode,vscode,continue,antigravity`, `--with-antigravity`,
-`--no-antigravity`. `update` forwards these flags to the fresh install.
-Run `npx opencode-muse-plugin --help` for details.
+`--editors opencode,vscode,continue` (adding `antigravity` there is an
+explicit opt-in to writing its gateway config), `--with-antigravity`
+(explicit Antigravity opt-in), `--no-antigravity` (the default; only
+overrides an explicit editors list). `update` forwards these flags to
+the fresh install. Run `npx opencode-muse-plugin --help` for details.
 
 ## Uninstall
 
 Remove the plugin entry from `~/.config/opencode/opencode.jsonc`, delete
 `~/.config/opencode/opencode-muse-plugin/` and
 `~/.config/opencode-muse-plugin/` (token + snippets), remove the
-**Muse Desktop** group from VS Code's `chatLanguageModels.json` / the
-model from `~/.continue/config.yaml` / the `gateway`+`models` keys from
-`~/.gemini/config/config.json` if you added them. Timestamped `.bak-*`
-backups of every edited file are kept next to the originals.
+**Muse Desktop** group from VS Code's `chatLanguageModels.json` and the
+model from `~/.continue/config.yaml`. If you ever opted in to
+Antigravity gateway mode, run
+`npx opencode-muse-plugin restore-antigravity` to remove this plugin's
+gateway/model entries from `~/.gemini/config/config.json`. Timestamped
+`.bak-*` backups of every edited file are kept next to the originals,
+and the installer prints each backup path before modifying a file.
 
 ## Development
 
@@ -344,6 +387,22 @@ MIT © chemseddine201
 <div dir="rtl" lang="ar">
 
 # النسخة العربية
+
+> [!CAUTION]
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.7.0.** تحتوي
+> الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
+> إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
+> الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
+> 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
+> أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
+> تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
+> الخطأ أصلًا، فثبّت الإصدار 0.7.0 أو حدّث إليه، أو نفّذ الأمر
+> `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
+> افتح ملف `~/.gemini/config/config.json` (في Windows:
+> `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
+> ونموذج هذه الإضافة من `models.list`، واستعد قيمة `defaultModelId`،
+> أو استعد النسخة الاحتياطية المؤرخة بصيغة `.bak-*` الموجودة إلى جوار
+> ذلك الملف.
 
 استخدم **وكيلك الشخصي على [muse.ai](https://muse.ai)** بوصفه نموذجًا
 للبرمجة — **Muse Desktop** — داخل **OpenCode وVS Code وAntigravity
@@ -363,8 +422,9 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 
 ## التثبيت السريع
 
-أمر واحد يثبّت كل شيء ويربطه (OpenCode وVS Code وContinue وAntigravity
-عند اكتشافه ومقتطفات المحررات ورمز الوكيل المحلي)، دون تثبيت عام:
+أمر واحد يثبّت كل شيء ويربطه (OpenCode وVS Code وContinue ومقتطفات
+المحررات ورمز الوكيل المحلي)، دون تثبيت عام. ولا يُمسّ Antigravity
+افتراضيًا (انظر التحذير أعلاه):
 
 <div dir="ltr">
 
@@ -395,7 +455,7 @@ npx opencode-muse-plugin update
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
 | VS Code | Yes, when the VS Code user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
-| Antigravity | Yes, when `~/.gemini/config` exists (backup kept; gateway warning printed). `--no-antigravity` opts out, `--with-antigravity` forces it |
+| Antigravity | **No — explicit opt-in only** (`--with-antigravity` or `--editors ...,antigravity`). Gateway mode takes over ALL Antigravity inference and disables Google models. A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
 
 </div>
@@ -430,8 +490,12 @@ opencode plugin add opencode-muse-plugin
    `~/.config/opencode-muse-plugin/token` بصلاحيات `0600`، ويكتب إلى
    جواره مقتطفات إعداد جاهزة للنسخ خاصة بالمحررات.
 5. يربط تلقائيًا محرر **VS Code** (عبر ميزة «Custom Endpoint» الأصلية في
-   Copilot Chat) وأداة **Continue** ومحرر **Antigravity** عند اكتشافها
-   على جهازك (انظر الجدول أعلاه).
+   Copilot Chat) وأداة **Continue** عند اكتشافهما على جهازك (انظر
+   الجدول أعلاه). **ولا يُكتب في إعدادات Antigravity افتراضيًا أبدًا**،
+   بل باختيارك الصريح عبر الخيار `--with-antigravity` فقط، كما يُنظَّف
+   تلقائيًا أي ضرر تركته الإصدارات حتى 0.6.0 في وضع البوابة. وقبل
+   تعديل أي ملف إعدادات موجود، يكتب برنامج التثبيت نسخة احتياطية
+   مؤرخة بصيغة `.bak-*` إلى جواره ويطبع مسارها.
 6. يتحقق من نجاح التثبيت عبر الأمر `opencode models` إذا كان OpenCode
    متاحًا في مسار النظام (PATH).
 
@@ -609,7 +673,7 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 إلى الوكيل المحلي). وإلا فاستخدم المقتطف المولَّد
 (`snippets/continue-config.yaml`).
 
-### Antigravity (يُربط تلقائيًا عند اكتشافه)
+### Antigravity (باختيار صريح فقط — لا يُربط تلقائيًا أبدًا)
 
 يوفر Antigravity وضع «Enterprise Gateway» موثقًا رسميًا
 ([وثائق Google](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)):
@@ -617,24 +681,48 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 `gateway.wireProtocol: "openai"` إلى توجيه الاستدلال إلى المسار
 `POST /v1/chat/completions` على عنوان البوابة لديك، ويُقبل بروتوكول
 `http://` الصريح للعناوين المحلية (loopback). **يسيطر وضع البوابة على
-جميع عمليات الاستدلال في Antigravity ويعطّل تسجيل الدخول بحساب Google**،
-لذلك يطبع برنامج التثبيت هذا التحذير بوضوح، ويحتفظ بنسخة احتياطية
-مؤرخة، ولا يربط Antigravity تلقائيًا إلا عند وجود المجلد
-`~/.gemini/config` أصلًا. ويمكنك إلغاء ذلك بالخيار `--no-antigravity`
-(مقتطف فقط)، أو فرض الكتابة عند عدم اكتشاف Antigravity:
+جميع عمليات الاستدلال في Antigravity ويعطّل تسجيل الدخول بحساب Google
+ونماذجه.** ولذلك **لا يكتب التثبيت الافتراضي في إعدادات Antigravity
+أبدًا، حتى عند اكتشافه**، بل يولّد مقتطفًا فقط ويطبع هذا التحذير.
+ولا تتم الكتابة هناك إلا باختيارك الصريح:
 
 <div dir="ltr">
 
 ```bash
 npx opencode-muse-plugin install --with-antigravity
-npx opencode-muse-plugin install --no-antigravity
 ```
 
 </div>
 
+وحتى مع هذا الاختيار الصريح، تُحفَظ نماذجك الموجودة كما هي تمامًا
+(الإدخالات نفسها وبالترتيب نفسه؛ ولا يُضاف نموذج هذه الإضافة إلا في
+النهاية)، ولا تُغيَّر قيمة `models.defaultModelId` أبدًا (وتُترَك دون
+ضبط إن لم تكن موجودة، ليحتفظ Antigravity بقيمته الافتراضية)، وتُكتب
+أولًا نسخة احتياطية مؤرخة إلى جوار ملف `config.json` ويُطبع مسارها.
 بعد ذلك شغّل أمر `serve`، وأعد تشغيل Antigravity بالكامل، ثم اختر
-**Muse Desktop**. وللتراجع، احذف مفتاحي `gateway` و`models` اللذين
-أضافهما برنامج التثبيت (وتوجد نسخة احتياطية من الملف السابق إلى جواره).
+**Muse Desktop**.
+
+وللتراجع عن أي كتابة في وضع البوابة — بما في ذلك الضرر الذي تركته
+الإصدارات حتى 0.6.0، التي كانت تربط Antigravity تلقائيًا عند اكتشافه
+(وقد أُصلح ذلك في الإصدار 0.7.0، كما ينظّفه التثبيت أو التحديث
+العادي تلقائيًا):
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin restore-antigravity
+```
+
+</div>
+
+يزيل هذا الأمر قسم البوابة وإدخالات النماذج الخاصة بهذه الإضافة فقط
+من ملف `~/.gemini/config/config.json` (في Windows:
+`C:\Users\<you>\.gemini\config\config.json`)، ويستعيد قيمة
+`defaultModelId` من النسخة الاحتياطية المؤرخة الموجودة إلى جواره عند
+توفرها (وإلا حذف القيمة الافتراضية المفروضة ليعود Antigravity إلى
+قيمته الافتراضية)، ويترك نماذجك وإعداداتك الأخرى دون مساس.
+والاسترداد اليدوي هو إجراء التعديلات نفسها بنفسك، أو استعادة تلك
+النسخة الاحتياطية بصيغة `.bak-*`.
 
 ### Cline وRoo Code وZooCode (يدويًا — إعدادات داخل الواجهة فقط)
 
@@ -724,8 +812,11 @@ Antigravity / Cline┘        │
 
 خيارات برنامجي التثبيت والتحديث: `--dry-run` و`--yes` و`--config <path>` و
 `--plugin-entry <value>` و`--port <n>` و
-`--editors opencode,vscode,continue,antigravity` و`--with-antigravity` و
-`--no-antigravity`. ويمرّر أمر `update` هذه الخيارات إلى التثبيت الجديد.
+`--editors opencode,vscode,continue` (وإضافة `antigravity` إلى هذه
+القائمة اختيار صريح للكتابة في إعدادات البوابة الخاصة به) و
+`--with-antigravity` (اختيار صريح لتفعيل Antigravity) و
+`--no-antigravity` (وهو الوضع الافتراضي؛ ولا يفيد إلا في إلغاء قائمة
+محررات صريحة). ويمرّر أمر `update` هذه الخيارات إلى التثبيت الجديد.
 نفّذ الأمر `npx opencode-muse-plugin --help` للاطلاع على التفاصيل.
 
 ## إلغاء التثبيت
@@ -734,9 +825,13 @@ Antigravity / Cline┘        │
 المجلدين `~/.config/opencode/opencode-muse-plugin/` و
 `~/.config/opencode-muse-plugin/` (الرمز والمقتطفات)، واحذف مجموعة
 **Muse Desktop** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
-والنموذج من ملف `~/.continue/config.yaml`، ومفتاحي `gateway` و`models`
-من ملف `~/.gemini/config/config.json` إذا كنت قد أضفتهما. وتُحفظ نسخ
-احتياطية مؤرخة بصيغة `.bak-*` من كل ملف عُدِّل إلى جوار الملف الأصلي.
+والنموذج من ملف `~/.continue/config.yaml`. وإذا كنت قد اخترت يومًا
+تفعيل وضع البوابة في Antigravity، فنفّذ الأمر
+`npx opencode-muse-plugin restore-antigravity` لإزالة إدخالات البوابة
+والنماذج الخاصة بهذه الإضافة من ملف `~/.gemini/config/config.json`.
+وتُحفظ نسخ احتياطية مؤرخة بصيغة `.bak-*` من كل ملف عُدِّل إلى جوار
+الملف الأصلي، ويطبع برنامج التثبيت مسار كل نسخة احتياطية قبل تعديل
+الملف.
 
 ## التطوير
 

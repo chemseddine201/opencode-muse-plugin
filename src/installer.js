@@ -15,13 +15,15 @@
 // --dry-run prints the plan and changes nothing (and runs nothing).
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync,
+  readdirSync, writeFileSync,
 } from "node:fs";
-import { appConfigDir, ensureToken, proxyPort } from "./local-config.js";
+import { appConfigDir, ensureToken, proxyPort, readToken } from "./local-config.js";
+import { MODEL_ID } from "./core.js";
 import {
   antigravityConfigPath, continueConfigPath, mergeAntigravityConfig,
-  mergeContinueConfig, mergeVsCodeConfig, snippetFiles, vscodeConfigPath,
-  vscodeUserDir,
+  mergeContinueConfig, mergeVsCodeConfig, removeAntigravityOurs,
+  snippetFiles, vscodeConfigPath, vscodeUserDir,
 } from "./editors.js";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -80,6 +82,7 @@ export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as
 Usage:
   npx opencode-muse-plugin [install] [options]
   npx opencode-muse-plugin update [options]
+  npx opencode-muse-plugin restore-antigravity [options]
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -93,14 +96,20 @@ Options:
                        e.g. --plugin-entry opencode-muse-plugin to use the
                        published npm package name (OpenCode fetches it).
   --port <n>           Local proxy port (default 8787, env OPENCODE_MUSE_PLUGIN_PORT).
-  --editors <list>     Comma list to auto-link: opencode,vscode,continue,antigravity
+  --editors <list>     Comma list to auto-link: opencode,vscode,continue
                        (default: all — each only if detected on your machine).
-  --with-antigravity   Force writing Antigravity's gateway config even if
-                       ~/.gemini/config was not detected. WARNING: gateway
-                       mode routes ALL Antigravity inference to the local proxy
-                       and disables Google sign-in.
-  --no-antigravity     Never write Antigravity's gateway config (snippet only),
-                       even when Antigravity is detected.
+                       Including "antigravity" here is an explicit opt-in to
+                       writing its gateway config (see --with-antigravity).
+  --with-antigravity   Explicitly opt in to writing Antigravity's gateway
+                       config (~/.gemini/config/config.json). WARNING:
+                       gateway mode routes ALL Antigravity inference to the
+                       local proxy and disables Google sign-in/models.
+                       Without this flag a default install NEVER writes
+                       there, even when Antigravity is detected; it also
+                       cleans up gateway damage left by older versions.
+  --no-antigravity     Never write Antigravity's gateway config (snippet only).
+                       This is already the default; the flag only overrides an
+                       explicit --editors ...,antigravity.
   --help, -h           Show this help.
 
 Other commands:
@@ -110,6 +119,12 @@ Other commands:
                        same options as install (forwarded).
   serve [--port <n>]   Start the local OpenAI-compatible proxy on 127.0.0.1
                        (GET /v1/models, POST /v1/chat/completions).
+  restore-antigravity  Remove this plugin's gateway section and model entries
+                       from ~/.gemini/config/config.json (e.g. written by an
+                       older version), restoring models.defaultModelId from
+                       a timestamped backup when available. Only what this
+                       plugin added is removed; other config/models stay.
+                       Accepts --port <n> and --dry-run.
 `;
 
 export function defaultConfigPath(env = process.env, home = homedir()) {
@@ -269,6 +284,111 @@ export function packageRoot() {
 const COPY_ITEMS = ["package.json", "README.md", "LICENSE", "src", "bin", "examples"];
 
 /**
+ * Find a pre-damage models.defaultModelId in the timestamped backups kept
+ * next to Antigravity's config.json (oldest first: the earliest backup is
+ * the one taken before the old auto-linking version first wrote there).
+ */
+export function antigravityBackupDefault(configPath) {
+  const dir = dirname(configPath);
+  const base = configPath.slice(dir.length + 1);
+  let names;
+  try {
+    names = readdirSync(dir).filter((n) => n.startsWith(`${base}.bak-`)).sort();
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      const d = parsed?.models?.defaultModelId;
+      if (typeof d === "string" && d && d !== MODEL_ID) {
+        return { defaultModelId: d, backupPath: join(dir, name) };
+      }
+    } catch { /* unreadable backup: keep looking */ }
+  }
+  return null;
+}
+
+/**
+ * Remove this plugin's Antigravity gateway/model entries from config.json
+ * (self-healing migration for damage left by older auto-linking versions,
+ * and the restore-antigravity command). Only what this plugin added is
+ * removed; unrelated config and other models are untouched. A timestamped
+ * backup of the current file is written before any change.
+ */
+export function cleanupAntigravity({ home = homedir(), env = process.env, port, token = null, dryRun = false, log = (l) => console.log(l), now = () => new Date(), configPath = null } = {}) {
+  const path = configPath || antigravityConfigPath(home);
+  const result = {
+    path, changed: false, removedGateway: false, removedModelIds: [],
+    defaultAction: null, defaultRestoredFrom: null, backupPath: null, dryRun,
+  };
+  if (!existsSync(path)) return result;
+  const existingText = readFileSync(path, "utf8");
+  const backupDefault = antigravityBackupDefault(path);
+  let cleaned;
+  try {
+    cleaned = removeAntigravityOurs(existingText, {
+      token: token ?? readToken(env, home),
+      port: port ?? proxyPort(env),
+      restoreDefaultModelId: backupDefault?.defaultModelId ?? null,
+    });
+  } catch (e) {
+    log(`! Antigravity config ${path} could not be parsed (${e.message}); leaving it untouched.`);
+    return result;
+  }
+  if (!cleaned.changed) return result;
+  Object.assign(result, {
+    changed: true,
+    removedGateway: cleaned.removedGateway,
+    removedModelIds: cleaned.removedModelIds,
+    defaultAction: cleaned.defaultAction,
+    defaultRestoredFrom: cleaned.defaultAction === "restored" ? backupDefault.backupPath : null,
+  });
+  const what = [];
+  if (cleaned.removedGateway) what.push("removed this plugin's gateway section");
+  if (cleaned.removedModelIds.length) {
+    what.push(`removed this plugin's model entries (${cleaned.removedModelIds.join(", ")})`);
+  }
+  if (cleaned.defaultAction === "restored") {
+    what.push(`restored models.defaultModelId to "${backupDefault.defaultModelId}" from backup ${backupDefault.backupPath}`);
+  } else if (cleaned.defaultAction === "removed") {
+    what.push("removed the forced models.defaultModelId (Antigravity will use its own default)");
+  }
+  if (dryRun) {
+    log(`[dry-run] Would clean up Antigravity config ${path}: ${what.join("; ")}.`);
+    return result;
+  }
+  const stamp = now().toISOString().replace(/[:.]/g, "-");
+  result.backupPath = `${path}.bak-${stamp}`;
+  writeFileSync(result.backupPath, existingText);
+  writeFileSync(path, cleaned.text);
+  log(`✓ Antigravity cleanup (${path}): ${what.join("; ")}.`);
+  log(`  Backup of the previous file kept: ${result.backupPath}`);
+  log("  Your other Antigravity models and settings were left untouched.");
+  log("! Known bug fixed in 0.7.0: versions up to 0.6.0 could enable");
+  log("  Antigravity gateway mode on install and replace the default model,");
+  log("  making existing Antigravity models disappear. This cleanup just");
+  log("  undid that. Manual recovery: edit ~/.gemini/config/config.json");
+  log("  (Windows: C:\\Users\\<you>\\.gemini\\config\\config.json), remove the");
+  log('  "gateway" section and our model from models.list, restore');
+  log("  defaultModelId, or restore the timestamped backup next to it — or");
+  log("  run: npx opencode-muse-plugin restore-antigravity");
+  return result;
+}
+
+/** restore-antigravity command: undo this plugin's Antigravity writes. */
+export function restoreAntigravity(options = {}) {
+  const log = options.log ?? ((l) => console.log(l));
+  const result = cleanupAntigravity({ ...options, log });
+  if (!result.changed) {
+    log(`Nothing to restore: no gateway/model entries from this plugin found in ${result.path}.`);
+  } else if (!result.dryRun) {
+    log("Fully restart Antigravity; your Google models should be back.");
+  }
+  return result;
+}
+
+/**
  * Run the installer. Injectable seams (runner, log, paths, platform, now)
  * keep it unit-testable without touching the real machine.
  */
@@ -398,18 +518,22 @@ export function install(options = {}) {
     }
     writeFileSync(configPath, merged.text);
     say(`✓ Plugin entry added to ${configPath}`);
+    if (!existing) say("  Created new file (nothing existed to back up).");
   }
 
   // 3b. Local proxy token + editor auto-linking / snippets.
   const port = proxyPort(env, options.port ?? undefined);
   summary.port = port;
-  const editors = new Set(options.editors ?? ["opencode", "vscode", "continue", "antigravity"]);
-  if (options.withAntigravity) editors.add("antigravity");
-  if (options.noAntigravity) editors.delete("antigravity");
-  const antigravityDetected = existsSync(join(home, ".gemini", "config"));
-  const antigravityAuto = editors.has("antigravity") &&
-    (options.withAntigravity || antigravityDetected ||
+  const editors = new Set(options.editors ?? ["opencode", "vscode", "continue"]);
+  // Antigravity is explicit opt-in ONLY: gateway mode takes over all of
+  // its inference and disables Google models, so merely detecting it (or
+  // it being in the default editor list) must never write there.
+  const antigravityOptIn = !options.noAntigravity &&
+    (options.withAntigravity ||
      (Array.isArray(options.editors) && options.editors.includes("antigravity")));
+  if (antigravityOptIn) editors.add("antigravity");
+  const antigravityDetected = existsSync(join(home, ".gemini", "config"));
+  const antigravityAuto = antigravityOptIn;
   summary.editors.opencode = editors.has("opencode") ? "auto-linked" : "skipped";
   if (dryRun) {
     plan(`Would generate/reuse the local proxy token in ${appConfigDir(env, home)}`);
@@ -417,11 +541,12 @@ export function install(options = {}) {
     plan(`  to ${join(appConfigDir(env, home), "snippets")} (contains the token).`);
     if (editors.has("vscode")) plan(`Would auto-link VS Code if ${vscodeUserDir(platform, env, home)} exists.`);
     if (editors.has("continue")) plan(`Would auto-link Continue if ${join(home, ".continue")} exists.`);
-    plan(antigravityAuto
-      ? `Would auto-link Antigravity: write gateway config ${antigravityConfigPath(home)} (backup first). WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in; pass --no-antigravity to skip.`
-      : options.noAntigravity
-        ? "Antigravity: snippet only (--no-antigravity)."
-        : "Antigravity: not detected (~/.gemini/config missing); snippet only. Pass --with-antigravity to force writing it.");
+    if (antigravityAuto) {
+      plan(`Would write Antigravity gateway config ${antigravityConfigPath(home)} (explicit opt-in; backup first; existing models/default preserved). WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in/models.`);
+    } else {
+      plan(`Antigravity: snippet only — a default install never writes ${antigravityConfigPath(home)}, even when Antigravity is detected${antigravityDetected ? " (it is)" : ""}. WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in/models. Opt in explicitly with: npx opencode-muse-plugin install --with-antigravity`);
+      cleanupAntigravity({ home, env, port, dryRun: true, log: say, now });
+    }
     plan("Cline/Roo: manual snippet only (settings live in the extension UI).");
     summary.editors.vscode = "dry-run";
     summary.editors.continue = "dry-run";
@@ -452,12 +577,19 @@ export function install(options = {}) {
           return "auto-linked";
         }
         mkdirSync(dirname(path), { recursive: true });
+        let backupPath = null;
         if (existingText) {
+          // Backup rule: never modify a user's config file without a
+          // timestamped backup next to it first, path printed.
           const stamp = now().toISOString().replace(/[:.]/g, "-");
-          writeFileSync(`${path}.bak-${stamp}`, existingText);
+          backupPath = `${path}.bak-${stamp}`;
+          writeFileSync(backupPath, existingText);
         }
         writeFileSync(path, mergedFile.text);
-        say(`✓ ${label}: auto-linked (${path}, backup kept if it existed)`);
+        say(`✓ ${label}: auto-linked (${path})`);
+        say(backupPath
+          ? `  Backup written before modifying: ${backupPath}`
+          : "  Created new file (nothing existed to back up).");
         return "auto-linked";
       } catch (e) {
         say(`! ${label}: could not auto-merge ${path} (${e.message}). Use the snippet in ${snippetsDir}.`);
@@ -484,20 +616,29 @@ export function install(options = {}) {
     } else summary.editors.continue = "skipped";
 
     if (antigravityAuto) {
-      say("! Antigravity detected: auto-linking its gateway config.");
+      say("! Antigravity: writing its gateway config (explicit opt-in).");
       say("! WARNING: gateway mode routes ALL Antigravity inference to the local");
-      say("  proxy and disables Google sign-in. A timestamped backup is kept;");
-      say("  re-run with --no-antigravity if you do not want this.");
+      say("  proxy and disables Google sign-in/models. A timestamped backup is");
+      say("  kept, your existing models and default model are preserved, and");
+      say("  `npx opencode-muse-plugin restore-antigravity` undoes this.");
       summary.editors.antigravity = mergeFile(
         "Antigravity", antigravityConfigPath(home), mergeAntigravityConfig);
     } else {
       summary.editors.antigravity = "snippet-only";
-      say(options.noAntigravity
-        ? "Antigravity: snippet only (--no-antigravity)."
-        : "Antigravity: not detected (~/.gemini/config missing); snippet only.");
-      if (!options.noAntigravity) {
-        say("  Pass --with-antigravity to write ~/.gemini/config/config.json anyway.");
-      }
+      // Self-healing migration: older versions auto-linked Antigravity on
+      // detection and hid the user's Google models. A normal install or
+      // update now removes only what those versions added.
+      summary.antigravityCleanup = cleanupAntigravity({
+        home, env, port, token: ensured.token, log: say, now,
+      });
+      say("Antigravity: snippet only — a default install never writes");
+      say(`  ${antigravityConfigPath(home)}, even when Antigravity is detected${antigravityDetected ? " (it is)" : ""}.`);
+      say("! WARNING: Antigravity gateway mode routes ALL Antigravity inference");
+      say("  to the local proxy and disables Google sign-in/models. Only opt in");
+      say("  if you really want that:");
+      say("    npx opencode-muse-plugin install --with-antigravity");
+      say("  Undo any previous gateway write with:");
+      say("    npx opencode-muse-plugin restore-antigravity");
     }
     summary.editors.cline = "manual-snippet";
     say("Cline/Roo: manual steps in snippets/cline-roo-manual.md (UI-only settings).");
@@ -554,6 +695,15 @@ export async function main(argv = process.argv.slice(2)) {
   if (opts.command === "serve") {
     return serveMain(opts);
   }
+  if (opts.command === "restore-antigravity") {
+    try {
+      restoreAntigravity({ port: opts.port ?? undefined, dryRun: opts.dryRun });
+      return 0;
+    } catch (e) {
+      console.error(`Restore failed: ${e.message}`);
+      return 1;
+    }
+  }
   if (opts.command === "update") {
     try {
       const { runUpdate } = await import("./update.js");
@@ -567,7 +717,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, serve; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, serve, restore-antigravity; try --help)`);
     return 2;
   }
   try {
