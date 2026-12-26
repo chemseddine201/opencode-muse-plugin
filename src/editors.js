@@ -22,6 +22,9 @@
 //   left by older versions that auto-linked it (see
 //   removeAntigravityOurs). Adding our models must never affect the
 //   user's other models or their defaultModelId.
+// - Antigravity EXTEND (--extend-antigravity, src/antigravity-extend.js):
+//   unofficial local Cloud Code proxy; Muse Desktop appears ALONGSIDE
+//   native models. Explicit opt-in only, ToS/account risk, see that file.
 // - Cline / Roo Code / ZooCode: documented "OpenAI Compatible" provider,
 //   but settings (incl. API key) live in the extension UI / VS Code secret
 //   storage, not a config file we can merge. Snippet/manual steps only.
@@ -246,6 +249,17 @@ export function snippetFiles({ token, port, models = discoverModels() }) {
     "continue-config.yaml":
       `name: Local Config\nversion: 1.0.0\nschema: v1\nmodels:\n${continueModelYaml({ token, port, models })}`,
     "antigravity-gateway.json": JSON.stringify(antigravityGateway({ token, port, models }), null, 2) + "\n",
+    "antigravity-extend.md": `# Antigravity EXTEND mode (explicit opt-in, unofficial)
+
+Muse Desktop ALONGSIDE Antigravity's native models (no replace):
+
+  npx opencode-muse-plugin install --extend-antigravity
+  npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
+
+WARNING: unofficial interception of Antigravity's internal Cloud Code
+API; Google's terms may not allow it and your account could be
+suspended. Undo: npx opencode-muse-plugin restore-antigravity
+`,
     "cline-roo-manual.md": `# Cline / Roo Code / ZooCode (manual — settings live in the extension UI)
 
 1. Start the proxy: \`npx opencode-muse-plugin serve\`
@@ -269,3 +283,28 @@ curl test:
 `,
   };
 }
+
+/**
+ * Per-editor capability registry. Naming convention (user-approved):
+ *   --extend-<editor>  add our model ALONGSIDE the editor's existing
+ *                      models, touching neither them nor the default.
+ *   --with-<editor>    replace-mode integration (only where extend is
+ *                      impossible), explicit opt-in with a loud warning.
+ * Editors that natively support adding a model alongside (OpenCode,
+ * VS Code, Continue) already extend by default, so they need no flag;
+ * only real flags exist — no dead --extend-* switches.
+ */
+export const EDITOR_CAPABILITIES = [
+  { editor: "opencode", mode: "extend", flag: null,
+    note: "Plugin entry added alongside existing providers/models." },
+  { editor: "vscode", mode: "extend", flag: null,
+    note: "Custom Endpoint group added alongside existing models." },
+  { editor: "continue", mode: "extend", flag: null,
+    note: "Model entry appended alongside existing models." },
+  { editor: "antigravity", mode: "extend", flag: "--extend-antigravity",
+    note: "Unofficial Cloud Code proxy; Muse Desktop alongside native models. Explicit opt-in, ToS risk." },
+  { editor: "antigravity", mode: "replace", flag: "--with-antigravity",
+    note: "Documented Enterprise Gateway; replaces ALL inference, disables Google models. Explicit opt-in." },
+  { editor: "cline", mode: "snippet-only", flag: null,
+    note: "Settings live in extension UI/secret storage; manual snippet only. Same for Roo/Zoo." },
+];

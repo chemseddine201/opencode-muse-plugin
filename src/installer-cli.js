@@ -1,0 +1,131 @@
+// CLI surface for opencode-muse-plugin: package/model constants, argument
+// parsing, help text, and default paths. Pure definitions — no I/O.
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export const PACKAGE_NAME = "opencode-muse-plugin";
+export const MODEL_REF = "opencode-muse-plugin/muse-desktop";
+
+const MUSE_CLI_INSTALL = {
+  win32: {
+    label: "Windows (PowerShell)",
+    display: "irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex",
+    file: "powershell.exe",
+    args: ["-NoProfile", "-Command", "irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex"],
+  },
+  default: {
+    label: "macOS/Linux (bash)",
+    display: "curl -fsSL https://raw.githubusercontent.com/nikships/muse-cli/main/install.sh | bash",
+    file: "bash",
+    args: ["-c", "curl -fsSL https://raw.githubusercontent.com/nikships/muse-cli/main/install.sh | bash"],
+  },
+};
+
+export function museCliInstallCommand(platform = process.platform) {
+  return MUSE_CLI_INSTALL[platform] ?? MUSE_CLI_INSTALL.default;
+}
+
+export function parseArgs(argv) {
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null };
+  const args = [...argv];
+  if (args[0] && !args[0].startsWith("-")) {
+    opts.command = args.shift();
+  }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--yes" || a === "-y") opts.yes = true;
+    else if (a === "--help" || a === "-h") opts.help = true;
+    else if (a === "--config") opts.configPath = args[++i] ?? null;
+    else if (a.startsWith("--config=")) opts.configPath = a.slice("--config=".length);
+    else if (a === "--plugin-entry") opts.pluginEntry = args[++i] ?? null;
+    else if (a.startsWith("--plugin-entry=")) opts.pluginEntry = a.slice("--plugin-entry=".length);
+    else if (a === "--port") opts.port = Number(args[++i]);
+    else if (a.startsWith("--port=")) opts.port = Number(a.slice("--port=".length));
+    else if (a === "--editors") opts.editors = (args[++i] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    else if (a.startsWith("--editors=")) opts.editors = a.slice("--editors=".length).split(",").map((x) => x.trim()).filter(Boolean);
+    else if (a === "--with-antigravity") opts.withAntigravity = true;
+    else if (a === "--extend-antigravity") opts.extendAntigravity = true;
+    else if (a === "--extend-port") opts.extendPort = Number(args[++i]);
+    else if (a.startsWith("--extend-port=")) opts.extendPort = Number(a.slice("--extend-port=".length));
+    else if (a === "--no-antigravity") opts.noAntigravity = true;
+    else throw new Error(`Unknown argument: ${a} (try --help)`);
+  }
+  return opts;
+}
+
+export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as a model in OpenCode
+
+Usage:
+  npx opencode-muse-plugin [install] [options]
+  npx opencode-muse-plugin update [options]
+  npx opencode-muse-plugin restore-antigravity [options]
+  npx opencode-muse-plugin serve-extend [options]
+  opencode-muse-plugin [install] [options]
+
+Options:
+  --dry-run            Print what would happen; change and run nothing.
+  --yes, -y            Allow running the muse-cli remote install script if
+                       muse-cli is missing. Without this flag the installer
+                       only prints the command for you to run yourself.
+  --config <path>      OpenCode config file to edit
+                       (default: ~/.config/opencode/opencode.jsonc).
+  --plugin-entry <v>   Plugin entry to write instead of a copied local folder,
+                       e.g. --plugin-entry opencode-muse-plugin to use the
+                       published npm package name (OpenCode fetches it).
+  --port <n>           Local proxy port (default 8787, env OPENCODE_MUSE_PLUGIN_PORT).
+  --editors <list>     Comma list to auto-link: opencode,vscode,continue
+                       (default: all — each only if detected on your machine).
+                       Including "antigravity" here is an explicit opt-in to
+                       writing its gateway config (see --with-antigravity).
+  --with-antigravity   Explicitly opt in to writing Antigravity's gateway
+                       config (~/.gemini/config/config.json). WARNING:
+                       gateway mode routes ALL Antigravity inference to the
+                       local proxy and disables Google sign-in/models.
+                       Without this flag a default install NEVER writes
+                       there, even when Antigravity is detected; it also
+                       cleans up gateway damage left by older versions.
+  --extend-antigravity Explicitly opt in to EXTEND mode: Muse Desktop
+                       appears ALONGSIDE Antigravity's existing models
+                       (native models/default untouched) via a local
+                       unofficial Cloud Code proxy. Sets jetski.cloudCodeUrl
+                       in Antigravity IDE settings.json (backup first).
+                       WARNING: unofficial interception of Antigravity's
+                       internal API; Google's terms may not allow it and
+                       your account could be suspended. The extend proxy
+                       must be running while Antigravity is open:
+                         npx opencode-muse-plugin serve-extend
+                       Undo with restore-antigravity. Mutually exclusive
+                       with --with-antigravity.
+  --extend-port <n>    Extend proxy port (default 8788,
+                       env OPENCODE_MUSE_PLUGIN_EXTEND_PORT).
+  --no-antigravity     Never write Antigravity's gateway config (snippet only).
+                       This is already the default; the flag only overrides an
+                       explicit --editors ...,antigravity.
+  --help, -h           Show this help.
+
+Other commands:
+  update [options]     Check npm for a newer version; if one exists, install
+                       it and re-link all editors. If already current,
+                       re-runs install to refresh editor links. Accepts the
+                       same options as install (forwarded).
+  serve [--port <n>]   Start the local OpenAI-compatible proxy on 127.0.0.1
+                       (GET /v1/models, POST /v1/chat/completions).
+  serve-extend         Start BOTH the OpenAI proxy and the Antigravity
+                       extend proxy (127.0.0.1). Required while Antigravity
+                       uses --extend-antigravity. Accepts --port and
+                       --extend-port.
+  restore-antigravity  Undo BOTH Antigravity modes: remove this plugin's
+                       extend setting (jetski.cloudCodeUrl, restoring any
+                       previous value) and its gateway section/model entries
+                       from ~/.gemini/config/config.json (e.g. written by an
+                       older version), restoring models.defaultModelId from
+                       a timestamped backup when available. Only what this
+                       plugin added is removed; other config/models stay.
+                       Accepts --port <n> and --dry-run.
+`;
+
+export function defaultConfigPath(env = process.env, home = homedir()) {
+  const base = env.XDG_CONFIG_HOME || join(home, ".config");
+  return join(base, "opencode", "opencode.jsonc");
+}

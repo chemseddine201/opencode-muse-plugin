@@ -16,247 +16,34 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync,
-  readdirSync, writeFileSync,
+  writeFileSync,
 } from "node:fs";
-import { appConfigDir, ensureToken, proxyPort, readToken } from "./local-config.js";
-import { MODEL_ID } from "./core.js";
+import { appConfigDir, ensureToken, proxyPort } from "./local-config.js";
 import {
   antigravityConfigPath, continueConfigPath, mergeAntigravityConfig,
-  mergeContinueConfig, mergeVsCodeConfig, removeAntigravityOurs,
-  snippetFiles, vscodeConfigPath, vscodeUserDir,
+  mergeContinueConfig, mergeVsCodeConfig, snippetFiles, vscodeConfigPath,
+  vscodeUserDir,
 } from "./editors.js";
+import {
+  EXTEND_WARNING, applyAntigravityExtend, cleanupAntigravity,
+} from "./antigravity-install.js";
+import {
+  MODEL_REF, PACKAGE_NAME, defaultConfigPath, museCliInstallCommand,
+} from "./installer-cli.js";
+import { mergePluginEntry } from "./jsonc-merge.js";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PACKAGE_NAME = "opencode-muse-plugin";
-export const MODEL_REF = "opencode-muse-plugin/muse-desktop";
-
-const MUSE_CLI_INSTALL = {
-  win32: {
-    label: "Windows (PowerShell)",
-    display: "irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex",
-    file: "powershell.exe",
-    args: ["-NoProfile", "-Command", "irm https://raw.githubusercontent.com/nikships/muse-cli/main/install.ps1 | iex"],
-  },
-  default: {
-    label: "macOS/Linux (bash)",
-    display: "curl -fsSL https://raw.githubusercontent.com/nikships/muse-cli/main/install.sh | bash",
-    file: "bash",
-    args: ["-c", "curl -fsSL https://raw.githubusercontent.com/nikships/muse-cli/main/install.sh | bash"],
-  },
-};
-
-export function museCliInstallCommand(platform = process.platform) {
-  return MUSE_CLI_INSTALL[platform] ?? MUSE_CLI_INSTALL.default;
-}
-
-export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false };
-  const args = [...argv];
-  if (args[0] && !args[0].startsWith("-")) {
-    opts.command = args.shift();
-  }
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--dry-run") opts.dryRun = true;
-    else if (a === "--yes" || a === "-y") opts.yes = true;
-    else if (a === "--help" || a === "-h") opts.help = true;
-    else if (a === "--config") opts.configPath = args[++i] ?? null;
-    else if (a.startsWith("--config=")) opts.configPath = a.slice("--config=".length);
-    else if (a === "--plugin-entry") opts.pluginEntry = args[++i] ?? null;
-    else if (a.startsWith("--plugin-entry=")) opts.pluginEntry = a.slice("--plugin-entry=".length);
-    else if (a === "--port") opts.port = Number(args[++i]);
-    else if (a.startsWith("--port=")) opts.port = Number(a.slice("--port=".length));
-    else if (a === "--editors") opts.editors = (args[++i] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    else if (a.startsWith("--editors=")) opts.editors = a.slice("--editors=".length).split(",").map((x) => x.trim()).filter(Boolean);
-    else if (a === "--with-antigravity") opts.withAntigravity = true;
-    else if (a === "--no-antigravity") opts.noAntigravity = true;
-    else throw new Error(`Unknown argument: ${a} (try --help)`);
-  }
-  return opts;
-}
-
-export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as a model in OpenCode
-
-Usage:
-  npx opencode-muse-plugin [install] [options]
-  npx opencode-muse-plugin update [options]
-  npx opencode-muse-plugin restore-antigravity [options]
-  opencode-muse-plugin [install] [options]
-
-Options:
-  --dry-run            Print what would happen; change and run nothing.
-  --yes, -y            Allow running the muse-cli remote install script if
-                       muse-cli is missing. Without this flag the installer
-                       only prints the command for you to run yourself.
-  --config <path>      OpenCode config file to edit
-                       (default: ~/.config/opencode/opencode.jsonc).
-  --plugin-entry <v>   Plugin entry to write instead of a copied local folder,
-                       e.g. --plugin-entry opencode-muse-plugin to use the
-                       published npm package name (OpenCode fetches it).
-  --port <n>           Local proxy port (default 8787, env OPENCODE_MUSE_PLUGIN_PORT).
-  --editors <list>     Comma list to auto-link: opencode,vscode,continue
-                       (default: all — each only if detected on your machine).
-                       Including "antigravity" here is an explicit opt-in to
-                       writing its gateway config (see --with-antigravity).
-  --with-antigravity   Explicitly opt in to writing Antigravity's gateway
-                       config (~/.gemini/config/config.json). WARNING:
-                       gateway mode routes ALL Antigravity inference to the
-                       local proxy and disables Google sign-in/models.
-                       Without this flag a default install NEVER writes
-                       there, even when Antigravity is detected; it also
-                       cleans up gateway damage left by older versions.
-  --no-antigravity     Never write Antigravity's gateway config (snippet only).
-                       This is already the default; the flag only overrides an
-                       explicit --editors ...,antigravity.
-  --help, -h           Show this help.
-
-Other commands:
-  update [options]     Check npm for a newer version; if one exists, install
-                       it and re-link all editors. If already current,
-                       re-runs install to refresh editor links. Accepts the
-                       same options as install (forwarded).
-  serve [--port <n>]   Start the local OpenAI-compatible proxy on 127.0.0.1
-                       (GET /v1/models, POST /v1/chat/completions).
-  restore-antigravity  Remove this plugin's gateway section and model entries
-                       from ~/.gemini/config/config.json (e.g. written by an
-                       older version), restoring models.defaultModelId from
-                       a timestamped backup when available. Only what this
-                       plugin added is removed; other config/models stay.
-                       Accepts --port <n> and --dry-run.
-`;
-
-export function defaultConfigPath(env = process.env, home = homedir()) {
-  const base = env.XDG_CONFIG_HOME || join(home, ".config");
-  return join(base, "opencode", "opencode.jsonc");
-}
-
-// --- JSONC helpers -------------------------------------------------------
-// Minimal scanner that understands strings and // /* */ comments, enough to
-// find the top-level "plugins" array and insert an entry without reformatting
-// or dropping the rest of the file.
-
-function skipString(text, i) {
-  // i points at the opening quote; returns index just past the closing quote.
-  for (let j = i + 1; j < text.length; j++) {
-    if (text[j] === "\\") j++;
-    else if (text[j] === '"') return j + 1;
-  }
-  return text.length;
-}
-
-function skipComment(text, i) {
-  if (text.startsWith("//", i)) {
-    const end = text.indexOf("\n", i);
-    return end === -1 ? text.length : end;
-  }
-  if (text.startsWith("/*", i)) {
-    const end = text.indexOf("*/", i + 2);
-    return end === -1 ? text.length : end + 2;
-  }
-  return i;
-}
-
-function isTrivia(text, i) {
-  return /\s/.test(text[i]) || text.startsWith("//", i) || text.startsWith("/*", i);
-}
-
-function skipTrivia(text, i) {
-  while (i < text.length && isTrivia(text, i)) {
-    i = text[i] === "/" ? skipComment(text, i) : i + 1;
-  }
-  return i;
-}
-
-/** Find matching close bracket for the [ or { at index i. Returns -1 if none. */
-function matchBracket(text, i) {
-  const open = text[i];
-  const close = open === "[" ? "]" : "}";
-  let depth = 0;
-  for (let j = i; j < text.length; j++) {
-    const c = text[j];
-    if (c === '"') { j = skipString(text, j) - 1; continue; }
-    if (c === "/") { const k = skipComment(text, j); if (k > j) { j = k - 1; continue; } }
-    if (c === open) depth++;
-    else if (c === close) { depth--; if (depth === 0) return j; }
-  }
-  return -1;
-}
-
-
-/** Index of last non-trivia (non-whitespace, non-comment) char in (from, to). */
-function lastMeaningful(text, from, to) {
-  let last = from;
-  let i = from + 1;
-  while (i < to) {
-    const c = text[i];
-    if (c === '"') { last = skipString(text, i) - 1; i = last + 1; continue; }
-    if (c === "/") { const k = skipComment(text, i); if (k > i) { i = k; continue; } }
-    if (!/\s/.test(c)) last = i;
-    i++;
-  }
-  return last;
-}
-
-/**
- * Merge a plugin entry into JSONC config text.
- * Returns { text, changed }. Preserves existing content/comments; only
- * inserts the entry (and a comma / "plugins" key when needed).
- */
-export function mergePluginEntry(text, entry) {
-  const entryJson = JSON.stringify(entry);
-  const src = typeof text === "string" ? text : "";
-  if (!src.trim()) {
-    return {
-      text: `{\n  "$schema": "https://opencode.ai/config.json",\n  "plugins": [${entryJson}]\n}\n`,
-      changed: true,
-    };
-  }
-  if (src.includes(entryJson)) return { text: src, changed: false };
-
-  // Locate top-level "plugins" key: scan strings at brace depth 1.
-  let depth = 0;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (c === "/") { const k = skipComment(src, i); if (k > i) { i = k - 1; continue; } }
-    if (c === "{") { depth++; continue; }
-    if (c === "}") { depth--; continue; }
-    if (c === '"') {
-      const end = skipString(src, i);
-      const isPluginsKey = depth === 1 && src.slice(i, end) === '"plugins"';
-      i = end - 1;
-      if (!isPluginsKey) continue;
-      let j = skipTrivia(src, end);
-      if (src[j] !== ":") continue;
-      j = skipTrivia(src, j + 1);
-      if (src[j] !== "[") {
-        throw new Error('Existing "plugins" value is not an array; edit the config manually.');
-      }
-      const close = matchBracket(src, j);
-      if (close === -1) throw new Error('Could not parse the "plugins" array; edit the config manually.');
-      // Decide whether a comma is needed before the new entry: look at the
-      // last meaningful character inside the array (skipping comments, so a
-      // comma never lands inside a // comment).
-      const k = lastMeaningful(src, j, close);
-      const needsComma = k > j && src[k] !== "," && src[k] !== "[";
-      const insertion = `${needsComma ? ", " : src[k] === "," ? " " : ""}${entryJson}`;
-      const at = k + 1;
-      return { text: src.slice(0, at) + insertion + src.slice(at), changed: true };
-    }
-  }
-
-  // No "plugins" key: insert one before the root object's closing brace.
-  const rootOpen = src.indexOf("{");
-  const rootClose = rootOpen === -1 ? -1 : matchBracket(src, rootOpen);
-  if (rootClose === -1) {
-    throw new Error("Config does not look like a JSONC object; edit it manually.");
-  }
-  const k = lastMeaningful(src, rootOpen, rootClose);
-  const needsComma = k > rootOpen && src[k] !== "," && src[k] !== "{";
-  const insertion = `${needsComma ? "," : ""}\n  "plugins": [${entryJson}]\n`;
-  return { text: src.slice(0, k + 1) + insertion + src.slice(k + 1), changed: true };
-}
+// Public surface kept stable for bin/ and tests: the pieces that moved to
+// sibling modules are re-exported from here.
+export { HELP, MODEL_REF, PACKAGE_NAME, defaultConfigPath, museCliInstallCommand, parseArgs } from "./installer-cli.js";
+export { mergePluginEntry } from "./jsonc-merge.js";
+export {
+  EXTEND_WARNING, antigravityBackupDefault, applyAntigravityExtend,
+  cleanupAntigravity, removeAntigravityExtend, restoreAntigravity,
+} from "./antigravity-install.js";
+export { main } from "./installer-main.js";
 
 // --- Install -------------------------------------------------------------
 
@@ -282,111 +69,6 @@ export function packageRoot() {
 }
 
 const COPY_ITEMS = ["package.json", "README.md", "LICENSE", "src", "bin", "examples"];
-
-/**
- * Find a pre-damage models.defaultModelId in the timestamped backups kept
- * next to Antigravity's config.json (oldest first: the earliest backup is
- * the one taken before the old auto-linking version first wrote there).
- */
-export function antigravityBackupDefault(configPath) {
-  const dir = dirname(configPath);
-  const base = configPath.slice(dir.length + 1);
-  let names;
-  try {
-    names = readdirSync(dir).filter((n) => n.startsWith(`${base}.bak-`)).sort();
-  } catch {
-    return null;
-  }
-  for (const name of names) {
-    try {
-      const parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
-      const d = parsed?.models?.defaultModelId;
-      if (typeof d === "string" && d && d !== MODEL_ID) {
-        return { defaultModelId: d, backupPath: join(dir, name) };
-      }
-    } catch { /* unreadable backup: keep looking */ }
-  }
-  return null;
-}
-
-/**
- * Remove this plugin's Antigravity gateway/model entries from config.json
- * (self-healing migration for damage left by older auto-linking versions,
- * and the restore-antigravity command). Only what this plugin added is
- * removed; unrelated config and other models are untouched. A timestamped
- * backup of the current file is written before any change.
- */
-export function cleanupAntigravity({ home = homedir(), env = process.env, port, token = null, dryRun = false, log = (l) => console.log(l), now = () => new Date(), configPath = null } = {}) {
-  const path = configPath || antigravityConfigPath(home);
-  const result = {
-    path, changed: false, removedGateway: false, removedModelIds: [],
-    defaultAction: null, defaultRestoredFrom: null, backupPath: null, dryRun,
-  };
-  if (!existsSync(path)) return result;
-  const existingText = readFileSync(path, "utf8");
-  const backupDefault = antigravityBackupDefault(path);
-  let cleaned;
-  try {
-    cleaned = removeAntigravityOurs(existingText, {
-      token: token ?? readToken(env, home),
-      port: port ?? proxyPort(env),
-      restoreDefaultModelId: backupDefault?.defaultModelId ?? null,
-    });
-  } catch (e) {
-    log(`! Antigravity config ${path} could not be parsed (${e.message}); leaving it untouched.`);
-    return result;
-  }
-  if (!cleaned.changed) return result;
-  Object.assign(result, {
-    changed: true,
-    removedGateway: cleaned.removedGateway,
-    removedModelIds: cleaned.removedModelIds,
-    defaultAction: cleaned.defaultAction,
-    defaultRestoredFrom: cleaned.defaultAction === "restored" ? backupDefault.backupPath : null,
-  });
-  const what = [];
-  if (cleaned.removedGateway) what.push("removed this plugin's gateway section");
-  if (cleaned.removedModelIds.length) {
-    what.push(`removed this plugin's model entries (${cleaned.removedModelIds.join(", ")})`);
-  }
-  if (cleaned.defaultAction === "restored") {
-    what.push(`restored models.defaultModelId to "${backupDefault.defaultModelId}" from backup ${backupDefault.backupPath}`);
-  } else if (cleaned.defaultAction === "removed") {
-    what.push("removed the forced models.defaultModelId (Antigravity will use its own default)");
-  }
-  if (dryRun) {
-    log(`[dry-run] Would clean up Antigravity config ${path}: ${what.join("; ")}.`);
-    return result;
-  }
-  const stamp = now().toISOString().replace(/[:.]/g, "-");
-  result.backupPath = `${path}.bak-${stamp}`;
-  writeFileSync(result.backupPath, existingText);
-  writeFileSync(path, cleaned.text);
-  log(`✓ Antigravity cleanup (${path}): ${what.join("; ")}.`);
-  log(`  Backup of the previous file kept: ${result.backupPath}`);
-  log("  Your other Antigravity models and settings were left untouched.");
-  log("! Known bug fixed in 0.7.0: versions up to 0.6.0 could enable");
-  log("  Antigravity gateway mode on install and replace the default model,");
-  log("  making existing Antigravity models disappear. This cleanup just");
-  log("  undid that. Manual recovery: edit ~/.gemini/config/config.json");
-  log("  (Windows: C:\\Users\\<you>\\.gemini\\config\\config.json), remove the");
-  log('  "gateway" section and our model from models.list, restore');
-  log("  defaultModelId, or restore the timestamped backup next to it — or");
-  log("  run: npx opencode-muse-plugin restore-antigravity");
-  return result;
-}
-
-/** restore-antigravity command: undo this plugin's Antigravity writes. */
-export function restoreAntigravity(options = {}) {
-  const log = options.log ?? ((l) => console.log(l));
-  const result = cleanupAntigravity({ ...options, log });
-  if (!result.changed) {
-    log(`Nothing to restore: no gateway/model entries from this plugin found in ${result.path}.`);
-  } else if (!result.dryRun) {
-    log("Fully restart Antigravity; your Google models should be back.");
-  }
-  return result;
-}
 
 /**
  * Run the installer. Injectable seams (runner, log, paths, platform, now)
@@ -532,6 +214,10 @@ export function install(options = {}) {
     (options.withAntigravity ||
      (Array.isArray(options.editors) && options.editors.includes("antigravity")));
   if (antigravityOptIn) editors.add("antigravity");
+  const antigravityExtend = !options.noAntigravity && Boolean(options.extendAntigravity);
+  if (antigravityOptIn && antigravityExtend) {
+    throw new Error("--with-antigravity (replace) and --extend-antigravity (extend) are mutually exclusive; pick one.");
+  }
   const antigravityDetected = existsSync(join(home, ".gemini", "config"));
   const antigravityAuto = antigravityOptIn;
   summary.editors.opencode = editors.has("opencode") ? "auto-linked" : "skipped";
@@ -541,7 +227,11 @@ export function install(options = {}) {
     plan(`  to ${join(appConfigDir(env, home), "snippets")} (contains the token).`);
     if (editors.has("vscode")) plan(`Would auto-link VS Code if ${vscodeUserDir(platform, env, home)} exists.`);
     if (editors.has("continue")) plan(`Would auto-link Continue if ${join(home, ".continue")} exists.`);
-    if (antigravityAuto) {
+    if (antigravityExtend) {
+      for (const line of EXTEND_WARNING) plan(line);
+      applyAntigravityExtend({ platform, env, home, port: options.extendPort ?? undefined, dryRun: true, log: plan, now });
+      cleanupAntigravity({ home, env, port, dryRun: true, log: say, now });
+    } else if (antigravityAuto) {
       plan(`Would write Antigravity gateway config ${antigravityConfigPath(home)} (explicit opt-in; backup first; existing models/default preserved). WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in/models.`);
     } else {
       plan(`Antigravity: snippet only — a default install never writes ${antigravityConfigPath(home)}, even when Antigravity is detected${antigravityDetected ? " (it is)" : ""}. WARNING: gateway mode routes ALL Antigravity inference to the local proxy and disables Google sign-in/models. Opt in explicitly with: npx opencode-muse-plugin install --with-antigravity`);
@@ -550,7 +240,7 @@ export function install(options = {}) {
     plan("Cline/Roo: manual snippet only (settings live in the extension UI).");
     summary.editors.vscode = "dry-run";
     summary.editors.continue = "dry-run";
-    summary.editors.antigravity = antigravityAuto ? "dry-run" : "snippet-only";
+    summary.editors.antigravity = antigravityExtend ? "extend-dry-run" : antigravityAuto ? "dry-run" : "snippet-only";
     summary.editors.cline = "manual-snippet";
   } else {
     const ensured = ensureToken(env, home);
@@ -615,7 +305,22 @@ export function install(options = {}) {
       }
     } else summary.editors.continue = "skipped";
 
-    if (antigravityAuto) {
+    if (antigravityExtend) {
+      for (const line of EXTEND_WARNING) say(line);
+      // Extend and gateway-replace must never coexist: clean any gateway
+      // damage/entries first, then apply extend alongside native models.
+      summary.antigravityCleanup = cleanupAntigravity({
+        home, env, port, token: ensured.token, log: say, now,
+      });
+      summary.antigravityExtend = applyAntigravityExtend({
+        platform, env, home, port: options.extendPort ?? undefined, log: say, now,
+      });
+      summary.editors.antigravity = "extend-opt-in";
+      say("Start BOTH proxies before opening Antigravity:");
+      say("  npx opencode-muse-plugin serve-extend");
+      say("Then fully restart Antigravity and pick Muse Desktop alongside");
+      say("your existing models. Undo with: npx opencode-muse-plugin restore-antigravity");
+    } else if (antigravityAuto) {
       say("! Antigravity: writing its gateway config (explicit opt-in).");
       say("! WARNING: gateway mode routes ALL Antigravity inference to the local");
       say("  proxy and disables Google sign-in/models. A timestamped backup is");
@@ -637,6 +342,9 @@ export function install(options = {}) {
       say("  to the local proxy and disables Google sign-in/models. Only opt in");
       say("  if you really want that:");
       say("    npx opencode-muse-plugin install --with-antigravity");
+      say("  Or EXTEND instead (Muse Desktop alongside native models, unofficial,");
+      say("  ToS risk — read the warning first):");
+      say("    npx opencode-muse-plugin install --extend-antigravity");
       say("  Undo any previous gateway write with:");
       say("    npx opencode-muse-plugin restore-antigravity");
     }
@@ -678,71 +386,4 @@ export function install(options = {}) {
       .catch(() => {});
   }
   return summary;
-}
-
-export async function main(argv = process.argv.slice(2)) {
-  let opts;
-  try {
-    opts = parseArgs(argv);
-  } catch (e) {
-    console.error(e.message);
-    return 2;
-  }
-  if (opts.help || opts.command === "help") {
-    console.log(HELP);
-    return 0;
-  }
-  if (opts.command === "serve") {
-    return serveMain(opts);
-  }
-  if (opts.command === "restore-antigravity") {
-    try {
-      restoreAntigravity({ port: opts.port ?? undefined, dryRun: opts.dryRun });
-      return 0;
-    } catch (e) {
-      console.error(`Restore failed: ${e.message}`);
-      return 1;
-    }
-  }
-  if (opts.command === "update") {
-    try {
-      const { runUpdate } = await import("./update.js");
-      const result = await runUpdate(opts, {
-        installFn: (o) => install({ ...o, checkUpdates: false }),
-      });
-      return result.error ? 1 : 0;
-    } catch (e) {
-      console.error(`Update failed: ${e.message}`);
-      return 1;
-    }
-  }
-  if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, serve, restore-antigravity; try --help)`);
-    return 2;
-  }
-  try {
-    install({ ...opts, checkUpdates: true });
-    return 0;
-  } catch (e) {
-    console.error(`Install failed: ${e.message}`);
-    return 1;
-  }
-}
-
-async function serveMain(opts) {
-  const { startProxy } = await import("./proxy.js");
-  const { MODEL_ID } = await import("./core.js");
-  try {
-    const { port, tokenPath } = await startProxy({ port: opts.port ?? undefined });
-    console.log(`opencode-muse-plugin proxy listening on http://127.0.0.1:${port}/v1`);
-    console.log(`Model: ${MODEL_ID}  |  Auth: Bearer token from ${tokenPath ?? "OPENCODE_MUSE_PLUGIN_TOKEN"}`);
-    console.log("Localhost only. Keep the token private; Ctrl+C to stop.");
-    import("./update.js")
-      .then(({ checkForUpdateNotice }) => checkForUpdateNotice({}))
-      .catch(() => {});
-    return 0; // server keeps the process alive
-  } catch (e) {
-    console.error(`Failed to start proxy: ${e.message}`);
-    return 1;
-  }
 }

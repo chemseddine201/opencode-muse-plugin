@@ -70,6 +70,8 @@ export function forwardedInstallArgs(opts = {}) {
   const args = [];
   if (opts.yes) args.push("--yes");
   if (opts.withAntigravity) args.push("--with-antigravity");
+  if (opts.extendAntigravity) args.push("--extend-antigravity");
+  if (opts.extendPort != null && Number.isFinite(opts.extendPort)) args.push("--extend-port", String(opts.extendPort));
   if (opts.noAntigravity) args.push("--no-antigravity");
   if (opts.port != null && Number.isFinite(opts.port)) args.push("--port", String(opts.port));
   if (Array.isArray(opts.editors) && opts.editors.length) {

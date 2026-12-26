@@ -3,13 +3,13 @@
 **English** | [العربية](#النسخة-العربية)
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.7.0.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.1.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
-> Antigravity models disappear. Version 0.7.0 fixes this (a default
+> Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.7.0, or run
+> versions. If you already hit the bug, install/update to 0.8.1, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -59,8 +59,25 @@ version exists on npm; nothing is ever downloaded without the explicit
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
 | VS Code | Yes, when the VS Code user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
-| Antigravity | **No — explicit opt-in only** (`--with-antigravity` or `--editors ...,antigravity`). Gateway mode takes over ALL Antigravity inference and disables Google models. A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
+| Antigravity | **No — explicit opt-in only.** `--extend-antigravity`: Muse Desktop **alongside** native models (unofficial, ToS risk). `--with-antigravity`: gateway **replace** (takes over ALL inference, disables Google models). A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
+
+Per-editor capability and naming convention: `--extend-<editor>` adds
+Muse Desktop **alongside** the editor's existing models (touching
+neither them nor the default); `--with-<editor>` is a replace-mode
+integration, used only where extend is impossible, always explicit
+opt-in with a warning. Editors that natively support adding a model
+alongside already extend by default, so they need no flag.
+
+| Editor | Mode | Flag |
+|---|---|---|
+| OpenCode | extend (default) | — |
+| VS Code | extend (default, when detected) | — |
+| Continue | extend (default, when detected) | — |
+| Antigravity | extend (opt-in, unofficial) | `--extend-antigravity` |
+| Antigravity | replace / gateway (opt-in) | `--with-antigravity` |
+| Cline / Roo / Zoo | snippet-only | — |
+
 
 Alternative, OpenCode-native (registers the plugin with OpenCode only;
 run the installer above as well if you want the editor links and proxy):
@@ -252,7 +269,44 @@ none, so Antigravity keeps its own default), and a timestamped backup
 is written next to `config.json` first, with its path printed. Then
 start `serve`, fully restart Antigravity, and pick **Muse Desktop**.
 
-To undo a gateway write — including damage left by versions ≤ 0.6.0,
+#### Extend mode: Muse Desktop alongside native models (`--extend-antigravity`)
+
+Since 0.8.0 there is a second, mutually exclusive opt-in that
+**extends** instead of replacing: Muse Desktop appears in Antigravity's
+model picker **next to your existing Google models**, which stay
+untouched (same models, same order, same default, your Google sign-in
+intact):
+
+```bash
+npx opencode-muse-plugin install --extend-antigravity
+npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
+```
+
+How it works: the installer sets `jetski.cloudCodeUrl` in Antigravity
+IDE's `settings.json` (timestamped backup first, path printed; any
+previous value is remembered for restore) to a local extend proxy
+(`127.0.0.1:8788`). That proxy forwards Antigravity's Cloud Code
+traffic to Google untouched — including your OAuth headers — except it
+injects Muse Desktop into the model catalog response, and routes only
+Muse Desktop generation requests to this plugin's local proxy
+(`serve-extend` starts both). If the extend proxy is not running,
+Antigravity cannot reach Cloud Code at all: start `serve-extend`, or
+undo with `restore-antigravity` (below), which also removes/restores
+the `jetski.cloudCodeUrl` setting.
+
+> **Warning — unofficial, account risk.** Extend mode intercepts
+> Antigravity's internal Cloud Code API (`v1internal`) locally. It is
+> not documented or supported by Google, Google's terms may not allow
+> it, and **your Antigravity account could be suspended**. The protocol
+> is reverse-engineered from public community documentation and can
+> break with any Antigravity update; some builds may ignore
+> `jetski.cloudCodeUrl`, in which case Muse Desktop simply will not
+> appear. It has not been verified by us on a real Windows/Antigravity
+> install. Use `--with-antigravity` (documented gateway, replace) or
+> OpenCode/VS Code if you do not accept this risk.
+
+
+To undo a gateway write or extend mode — including damage left by versions ≤ 0.6.0,
 which auto-linked Antigravity on detection (fixed in 0.7.0; a normal
 install/update also cleans it up automatically):
 
@@ -260,7 +314,9 @@ install/update also cleans it up automatically):
 npx opencode-muse-plugin restore-antigravity
 ```
 
-This removes only this plugin's gateway section and model entries from
+This removes only this plugin's extend setting
+(`jetski.cloudCodeUrl`, restoring any previous value) and its gateway
+section and model entries from
 `~/.gemini/config/config.json` (Windows:
 `C:\Users\<you>\.gemini\config\config.json`), restores
 `defaultModelId` from the timestamped backup next to it when available
@@ -343,6 +399,7 @@ buffered (no token streaming). Disable with
 | `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | on | `off` = text/unified-diff patch-only mode |
 | `OPENCODE_MUSE_PLUGIN_DELTA` | on | `off` = resend full history + tool schemas every turn (see Performance) |
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | Local proxy port |
+| `OPENCODE_MUSE_PLUGIN_EXTEND_PORT` | `8788` | Antigravity extend proxy port |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | token file | Override the proxy bearer token |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | Append raw model replies + parse result to this file (diagnosis) |
 | `OPENCODE_MUSE_PLUGIN_MODELS` | — | Extra picker models, comma-separated `id` or `id\|Display Name` (see Model picker) |
@@ -354,8 +411,11 @@ Installer/update flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
 `--editors opencode,vscode,continue` (adding `antigravity` there is an
 explicit opt-in to writing its gateway config), `--with-antigravity`
-(explicit Antigravity opt-in), `--no-antigravity` (the default; only
-overrides an explicit editors list). `update` forwards these flags to
+(Antigravity gateway replace opt-in), `--extend-antigravity`
+(Antigravity extend opt-in, unofficial — see above; mutually exclusive
+with `--with-antigravity`), `--extend-port <n>`, `--no-antigravity`
+(the default; only overrides an explicit editors list). `update`
+forwards these flags to
 the fresh install. Run `npx opencode-muse-plugin --help` for details.
 
 ## Uninstall
@@ -365,9 +425,11 @@ Remove the plugin entry from `~/.config/opencode/opencode.jsonc`, delete
 `~/.config/opencode-muse-plugin/` (token + snippets), remove the
 **Muse Desktop** group from VS Code's `chatLanguageModels.json` and the
 model from `~/.continue/config.yaml`. If you ever opted in to
-Antigravity gateway mode, run
+Antigravity gateway or extend mode, run
 `npx opencode-muse-plugin restore-antigravity` to remove this plugin's
-gateway/model entries from `~/.gemini/config/config.json`. Timestamped
+gateway/model entries from `~/.gemini/config/config.json` and its
+`jetski.cloudCodeUrl` extend setting from Antigravity IDE
+`settings.json`. Timestamped
 `.bak-*` backups of every edited file are kept next to the originals,
 and the installer prints each backup path before modifying a file.
 
@@ -389,14 +451,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.7.0.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.1.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.7.0 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.1 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
@@ -455,10 +517,31 @@ npx opencode-muse-plugin update
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
 | VS Code | Yes, when the VS Code user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
-| Antigravity | **No — explicit opt-in only** (`--with-antigravity` or `--editors ...,antigravity`). Gateway mode takes over ALL Antigravity inference and disables Google models. A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
+| Antigravity | **No — explicit opt-in only.** `--extend-antigravity`: Muse Desktop **alongside** native models (unofficial, ToS risk). `--with-antigravity`: gateway **replace** (takes over ALL inference, disables Google models). A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
 
 </div>
+
+قدرات كل محرر واصطلاح التسمية: الخيار `--extend-<editor>` يضيف نموذج
+Muse Desktop **إلى جوار** نماذج المحرر الموجودة دون مساس بها أو
+بالنموذج الافتراضي، أما الخيار `--with-<editor>` فهو تكامل بوضع
+الاستبدال، ولا يُستخدم إلا حيث يستحيل التمديد، ودائمًا باختيار صريح
+مع تحذير واضح. والمحررات التي تدعم أصلًا إضافة نموذج إلى جوار نماذجها
+تُمدَّد افتراضيًا، فلا تحتاج إلى أي خيار.
+
+<div dir="ltr">
+
+| Editor | Mode | Flag |
+|---|---|---|
+| OpenCode | extend (default) | — |
+| VS Code | extend (default, when detected) | — |
+| Continue | extend (default, when detected) | — |
+| Antigravity | extend (opt-in, unofficial) | `--extend-antigravity` |
+| Antigravity | replace / gateway (opt-in) | `--with-antigravity` |
+| Cline / Roo / Zoo | snippet-only | — |
+
+</div>
+
 
 وبديلًا من ذلك، بالطريقة الأصلية في OpenCode (يسجّل الإضافة في OpenCode
 فقط؛ وشغّل المثبّت أعلاه أيضًا إن أردت روابط المحررات والوكيل المحلي):
@@ -702,7 +785,49 @@ npx opencode-muse-plugin install --with-antigravity
 بعد ذلك شغّل أمر `serve`، وأعد تشغيل Antigravity بالكامل، ثم اختر
 **Muse Desktop**.
 
-وللتراجع عن أي كتابة في وضع البوابة — بما في ذلك الضرر الذي تركته
+#### وضع التمديد: Muse Desktop إلى جوار النماذج الأصلية (`--extend-antigravity`)
+
+منذ الإصدار 0.8.0 يوجد اختيار صريح ثانٍ لا يجتمع مع الأول، وهو
+**التمديد** بدل الاستبدال: يظهر نموذج Muse Desktop في منتقي نماذج
+Antigravity **إلى جوار نماذج Google الموجودة لديك**، وتبقى تلك
+النماذج دون أي مساس (النماذج نفسها، وبالترتيب نفسه، وبالنموذج
+الافتراضي نفسه، مع بقاء تسجيل دخولك بحساب Google كما هو):
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin install --extend-antigravity
+npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
+```
+
+</div>
+
+آلية العمل: يضبط برنامج التثبيت قيمة `jetski.cloudCodeUrl` في ملف
+`settings.json` الخاص بـ Antigravity IDE (بعد كتابة نسخة احتياطية
+مؤرخة وطباعة مسارها، مع حفظ أي قيمة سابقة لاستعادتها عند التراجع)
+لتوجيهها إلى وكيل تمديد محلي (`127.0.0.1:8788`). ويمرّر هذا الوكيل
+حركة Cloud Code الخاصة بـ Antigravity إلى Google دون أي تعديل — بما
+في ذلك ترويسات OAuth الخاصة بك — إلا أنه يُدخل نموذج Muse Desktop
+في استجابة كتالوج النماذج، ويوجّه طلبات توليد Muse Desktop وحدها
+إلى الوكيل المحلي لهذه الإضافة (ويشغّل أمر `serve-extend` الوكيلين
+معًا). وإذا لم يكن وكيل التمديد قيد التشغيل، فلن يستطيع Antigravity
+الوصول إلى Cloud Code أصلًا: شغّل أمر `serve-extend`، أو تراجع بالأمر
+`restore-antigravity` (أدناه)، الذي يزيل أيضًا إعداد
+`jetski.cloudCodeUrl` أو يستعيد قيمته السابقة.
+
+> **تحذير — وضع غير رسمي، وفيه خطر على الحساب.** يعترض وضع التمديد
+> محليًا واجهة Cloud Code الداخلية الخاصة بـ Antigravity
+> (`v1internal`). وهو غير موثّق وغير مدعوم من Google، وقد لا تسمح به
+> شروط Google، و**قد يؤدي إلى إيقاف حساب Antigravity الخاص بك**.
+> والبروتوكول مستنتج من وثائق مجتمعية عامة، وقد يتعطل مع أي تحديث
+> لـ Antigravity؛ كما أن بعض الإصدارات قد تتجاهل إعداد
+> `jetski.cloudCodeUrl`، وعندها لن يظهر نموذج Muse Desktop ببساطة.
+> ولم نتحقق منه بأنفسنا على تثبيت حقيقي في Windows وAntigravity.
+> فإن لم تقبل هذا الخطر، فاستخدم الخيار `--with-antigravity`
+> (البوابة الموثقة، بوضع الاستبدال) أو محرري OpenCode وVS Code.
+
+
+وللتراجع عن أي كتابة في وضع البوابة أو وضع التمديد — بما في ذلك الضرر الذي تركته
 الإصدارات حتى 0.6.0، التي كانت تربط Antigravity تلقائيًا عند اكتشافه
 (وقد أُصلح ذلك في الإصدار 0.7.0، كما ينظّفه التثبيت أو التحديث
 العادي تلقائيًا):
@@ -715,7 +840,7 @@ npx opencode-muse-plugin restore-antigravity
 
 </div>
 
-يزيل هذا الأمر قسم البوابة وإدخالات النماذج الخاصة بهذه الإضافة فقط
+يزيل هذا الأمر إعداد التمديد الخاص بهذه الإضافة (`jetski.cloudCodeUrl`، مع استعادة أي قيمة سابقة) وقسم البوابة وإدخالات النماذج الخاصة بها فقط
 من ملف `~/.gemini/config/config.json` (في Windows:
 `C:\Users\<you>\.gemini\config\config.json`)، ويستعيد قيمة
 `defaultModelId` من النسخة الاحتياطية المؤرخة الموجودة إلى جواره عند
@@ -803,6 +928,7 @@ Antigravity / Cline┘        │
 | `OPENCODE_MUSE_PLUGIN_TOOL_CALLS` | مفعَّلة | القيمة `off` تعني وضع النص والتصحيحات بصيغة unified diff فقط |
 | `OPENCODE_MUSE_PLUGIN_DELTA` | مفعَّلة | القيمة `off` تعني إعادة إرسال السجل الكامل ومخططات الأدوات في كل جولة (انظر الأداء) |
 | `OPENCODE_MUSE_PLUGIN_PORT` | `8787` | منفذ الوكيل المحلي |
+| `OPENCODE_MUSE_PLUGIN_EXTEND_PORT` | `8788` | منفذ وكيل تمديد Antigravity |
 | `OPENCODE_MUSE_PLUGIN_TOKEN` | ملف الرمز | تجاوز رمز الوكيل المحلي |
 | `OPENCODE_MUSE_PLUGIN_DEBUG_LOG` | — | إلحاق ردود النموذج الخام ونتيجة التحليل بهذا الملف (لأغراض التشخيص) |
 | `OPENCODE_MUSE_PLUGIN_MODELS` | — | نماذج إضافية للمنتقي، مفصولة بفواصل بصيغة `id` أو `id\|Display Name` (انظر منتقي النماذج) |
@@ -814,8 +940,10 @@ Antigravity / Cline┘        │
 `--plugin-entry <value>` و`--port <n>` و
 `--editors opencode,vscode,continue` (وإضافة `antigravity` إلى هذه
 القائمة اختيار صريح للكتابة في إعدادات البوابة الخاصة به) و
-`--with-antigravity` (اختيار صريح لتفعيل Antigravity) و
-`--no-antigravity` (وهو الوضع الافتراضي؛ ولا يفيد إلا في إلغاء قائمة
+`--with-antigravity` (اختيار صريح لوضع بوابة Antigravity بالاستبدال) و
+`--extend-antigravity` (اختيار صريح لوضع تمديد Antigravity، وهو غير
+رسمي — انظر أعلاه؛ ولا يجتمع مع `--with-antigravity`) و
+`--extend-port <n>` و`--no-antigravity` (وهو الوضع الافتراضي؛ ولا يفيد إلا في إلغاء قائمة
 محررات صريحة). ويمرّر أمر `update` هذه الخيارات إلى التثبيت الجديد.
 نفّذ الأمر `npx opencode-muse-plugin --help` للاطلاع على التفاصيل.
 
@@ -826,9 +954,11 @@ Antigravity / Cline┘        │
 `~/.config/opencode-muse-plugin/` (الرمز والمقتطفات)، واحذف مجموعة
 **Muse Desktop** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
 والنموذج من ملف `~/.continue/config.yaml`. وإذا كنت قد اخترت يومًا
-تفعيل وضع البوابة في Antigravity، فنفّذ الأمر
+تفعيل وضع البوابة أو وضع التمديد في Antigravity، فنفّذ الأمر
 `npx opencode-muse-plugin restore-antigravity` لإزالة إدخالات البوابة
-والنماذج الخاصة بهذه الإضافة من ملف `~/.gemini/config/config.json`.
+والنماذج الخاصة بهذه الإضافة من ملف `~/.gemini/config/config.json`،
+وإعداد التمديد `jetski.cloudCodeUrl` من ملف `settings.json` الخاص
+بـ Antigravity IDE.
 وتُحفظ نسخ احتياطية مؤرخة بصيغة `.bak-*` من كل ملف عُدِّل إلى جوار
 الملف الأصلي، ويطبع برنامج التثبيت مسار كل نسخة احتياطية قبل تعديل
 الملف.
