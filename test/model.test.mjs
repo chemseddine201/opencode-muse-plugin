@@ -12,7 +12,7 @@ const fake = join(dirname(fileURLToPath(import.meta.url)), "fake-muse-cli.mjs");
 function model(mode, extra = {}) {
   _resetThreadCache();
   const log = join(mkdtempSync(join(process.cwd(), ".tmp-opencode-muse-plugin-")), "log.jsonl");
-  const m = createLanguageModel("chemseddine201", {
+  const m = createLanguageModel("muse-desktop", {
     command: fake,
     env: { FAKE_MUSE_MODE: mode, FAKE_MUSE_LOG: log },
     timeoutSeconds: 30,
@@ -78,7 +78,7 @@ test("missing reply explains delivery and retry risk", async () => {
 
 test("missing binary gives install instructions", async () => {
   _resetThreadCache();
-  const m = createLanguageModel("chemseddine201", { command: "muse-cli-definitely-missing-xyz", timeoutSeconds: 10 });
+  const m = createLanguageModel("muse-desktop", { command: "muse-cli-definitely-missing-xyz", timeoutSeconds: 10 });
   await assert.rejects(() => m.doGenerate({ prompt, tools: [] }), /was not found/);
 });
 
@@ -110,7 +110,7 @@ test("long prompts are chunked into multiple sends", async () => {
 
 test("provider factory and V2 plugin registration shape", async () => {
   const provider = createMusePluginProvider({ command: fake, env: { FAKE_MUSE_MODE: "text" } });
-  assert.equal(provider.languageModel("chemseddine201").specificationVersion, "v3");
+  assert.equal(provider.languageModel("muse-desktop").specificationVersion, "v3");
 
   let added = null;
   const hooks = {};
@@ -119,16 +119,16 @@ test("provider factory and V2 plugin registration shape", async () => {
     aisdk: { hook: async (name, fn, opts) => { hooks[name] = { fn, opts }; } },
   };
   await plugin.setup(ctx);
-  assert.equal(added.info.id, "chemseddine201");
-  assert.equal(added.models[0].id, "chemseddine201");
+  assert.equal(added.info.id, "opencode-muse-plugin");
+  assert.equal(added.models[0].id, "muse-desktop");
   assert.equal(added.info.name, "Muse Desktop");
   // No real model list is discoverable today: picker shows default only.
-  assert.deepEqual(added.models.map((m) => m.id), ["chemseddine201"]);
+  assert.deepEqual(added.models.map((m) => m.id), ["muse-desktop"]);
   assert.equal(added.models[0].name, "Muse Desktop");
   const input = { package: "opencode-muse-plugin-sdk", options: {} };
   hooks.sdk.fn(input);
   assert.equal(typeof input.sdk.languageModel, "function");
-  assert.equal(input.sdk.languageModel("chemseddine201").provider, "chemseddine201");
+  assert.equal(input.sdk.languageModel("muse-desktop").provider, "opencode-muse-plugin");
   assert.equal(input.sdk.languageModel("some-manual-model").modelId, "some-manual-model");
 });
 

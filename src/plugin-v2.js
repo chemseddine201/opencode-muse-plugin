@@ -1,5 +1,5 @@
 // OpenCode V2 plugin (target: OpenCode 2.6.7, latest as of 2026-12-26).
-// Registers provider `chemseddine201` with the model-picker catalog from
+// Registers provider `opencode-muse-plugin` with the model-picker catalog from
 // models.js discovery (default "Muse Desktop" only, unless a real
 // model list / OPENCODE_MUSE_PLUGIN_MODELS provides more) and supplies the
 // LanguageModelV3 implementation through the aisdk hook.

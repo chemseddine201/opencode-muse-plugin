@@ -56,19 +56,19 @@ test("extractReplyText / extractSessionId shapes", () => {
 });
 
 test("discovery: default Muse Desktop only when no model list is available", () => {
-  assert.deepEqual(discoverModels({}).map((m) => m.id), ["chemseddine201"]);
+  assert.deepEqual(discoverModels({}).map((m) => m.id), ["muse-desktop"]);
   assert.equal(discoverModels({})[0].name, "Muse Desktop");
   assert.equal(discoverModels({})[0].default, true);
 });
 
 test("discovery: OPENCODE_MUSE_PLUGIN_MODELS adds manual models", () => {
-  const env = { OPENCODE_MUSE_PLUGIN_MODELS: "muse-spark-1.3|Muse Spark 1.3, other-model ,chemseddine201,muse-spark-1.3" };
+  const env = { OPENCODE_MUSE_PLUGIN_MODELS: "muse-spark-1.3|Muse Spark 1.3, other-model ,muse-desktop,muse-spark-1.3" };
   const models = discoverModels(env);
-  assert.deepEqual(models.map((m) => m.id), ["chemseddine201", "muse-spark-1.3", "other-model"]);
+  assert.deepEqual(models.map((m) => m.id), ["muse-desktop", "muse-spark-1.3", "other-model"]);
   assert.equal(models[1].name, "Muse Spark 1.3");
   assert.equal(models[2].name, "other-model");
   assert.equal(resolveModel("muse-spark-1.3", env).name, "Muse Spark 1.3");
-  assert.equal(resolveModel("", env).id, "chemseddine201");
+  assert.equal(resolveModel("", env).id, "muse-desktop");
   assert.equal(resolveModel("stale-id", {}).id, "stale-id");
 });
 

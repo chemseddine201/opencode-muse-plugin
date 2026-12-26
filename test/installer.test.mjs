@@ -100,7 +100,7 @@ test("install writes config with backup, token, snippets; auto-links VS Code + C
   writeFileSync(configPath, `{\n  // keep\n  "plugins": ["other"]\n}\n`);
   mkdirSync(join(home, ".config", "Code", "User"), { recursive: true });
   mkdirSync(join(home, ".continue"), { recursive: true });
-  const { runner } = fakeRunner({ opencodeModels: "chemseddine201/chemseddine201\n" });
+  const { runner } = fakeRunner({ opencodeModels: "opencode-muse-plugin/muse-desktop\n" });
   const summary = install({ home, env: {}, configPath, runner, log: () => {}, platform: "linux" });
 
   const config = readFileSync(configPath, "utf8");
@@ -118,7 +118,7 @@ test("install writes config with backup, token, snippets; auto-links VS Code + C
   const vscode = JSON.parse(readFileSync(join(home, ".config", "Code", "User", "chatLanguageModels.json"), "utf8"));
   assert.equal(vscode[0].vendor, "customendpoint");
   assert.equal(vscode[0].apiKey, token);
-  assert.equal(vscode[0].models[0].id, "chemseddine201");
+  assert.equal(vscode[0].models[0].id, "muse-desktop");
   const cont = readFileSync(join(home, ".continue", "config.yaml"), "utf8");
   assert.match(cont, /apiBase: http:\/\/127\.0\.0\.1:8787\/v1/);
   assert.ok(readdirSync(summary.snippetsDir).includes("antigravity-gateway.json"));
@@ -156,7 +156,7 @@ test("antigravity merge only via opt-in editors list", () => {
   const ag = JSON.parse(readFileSync(join(home, ".gemini", "config", "config.json"), "utf8"));
   assert.equal(ag.gateway.wireProtocol, "openai");
   assert.equal(ag.gateway.url, "http://127.0.0.1:8787");
-  assert.equal(ag.models.list[0].modelId, "chemseddine201");
+  assert.equal(ag.models.list[0].modelId, "muse-desktop");
 });
 
 test("editor merges preserve existing entries", () => {
@@ -166,7 +166,7 @@ test("editor merges preserve existing entries", () => {
   const cont = mergeContinueConfig("name: X\nversion: 1.0.0\nschema: v1\nmodels:\n  - name: A\n    provider: openai\n    model: a\n    apiBase: https://example.com/v1\n    apiKey: k\n",
     { token: "t", port: 8787 });
   assert.match(cont.text, /name: A/);
-  assert.match(cont.text, /model: chemseddine201/);
+  assert.match(cont.text, /model: muse-desktop/);
   const ag = mergeAntigravityConfig(JSON.stringify({ plugins: { x: 1 }, models: { list: [{ modelId: "gemini-x" }] } }),
     { token: "t", port: 8787 });
   const parsed = JSON.parse(ag.text);

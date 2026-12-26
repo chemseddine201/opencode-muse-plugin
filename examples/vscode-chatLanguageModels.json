@@ -6,7 +6,7 @@
     "apiType": "chat-completions",
     "models": [
       {
-        "id": "chemseddine201",
+        "id": "muse-desktop",
         "name": "Muse Desktop",
         "url": "http://127.0.0.1:8787/v1/chat/completions",
         "toolCalling": true,

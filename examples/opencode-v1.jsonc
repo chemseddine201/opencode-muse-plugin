@@ -3,11 +3,11 @@
   // OpenCode 1.x only (secondary support): custom provider package via file://.
   // Replace the path with where you unzipped this project on Windows.
   "provider": {
-    "chemseddine201": {
+    "opencode-muse-plugin": {
       "name": "Muse Desktop",
       "npm": "file:///C:/Users/YOU/opencode-muse-plugin/src/provider.js",
       "models": {
-        "chemseddine201": { "name": "Muse Desktop" }
+        "muse-desktop": { "name": "Muse Desktop" }
       }
     }
   }

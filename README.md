@@ -24,14 +24,14 @@ One command installs and links everything (OpenCode, VS Code, Continue,
 Antigravity when detected, editor snippets, local proxy token):
 
 ```bash
-npx opencode-muse-plugin@latest install
+npx opencode-muse-plugin install
 ```
 
 Update to the newest version and re-link every editor (if already
 current, it just refreshes the editor links):
 
 ```bash
-npx opencode-muse-plugin@latest update
+npx opencode-muse-plugin update
 ```
 
 `install` and `serve` also print a non-blocking notice when a newer
@@ -57,7 +57,7 @@ opencode plugin add opencode-muse-plugin
 > `npx`. If you prefer the bare `opencode-muse-plugin` command, install
 > globally instead: `npm install -g github:chemseddine201/opencode-muse-plugin`.
 
-The `npx opencode-muse-plugin@latest install` command:
+The `npx opencode-muse-plugin install` command:
 
 1. Checks for `muse-cli`. If it's missing, it prints the install command
    for your OS and **only runs it if you add `--yes`** (it is a remote
@@ -119,7 +119,7 @@ No dependencies and no build step — Node ≥ 18 is enough.
 Restart OpenCode, then pick **Muse Desktop** via `/models`, or:
 
 ```bash
-opencode run --model chemseddine201/chemseddine201 "Explain this repo's structure"
+opencode run --model opencode-muse-plugin/muse-desktop "Explain this repo's structure"
 ```
 
 Alternatives, if you prefer configuring by hand — OpenCode's `plugins`
@@ -146,10 +146,10 @@ agent's available models, so the picker shows **only the default model**:
 
 | Display name | Model id | Notes |
 |---|---|---|
-| **Muse Desktop** | `chemseddine201` | Default; id kept for backward compatibility |
+| **Muse Desktop** | `muse-desktop` | Default model |
 
 This applies everywhere: `/models` in OpenCode
-(`chemseddine201/chemseddine201`), the model lists written for VS Code,
+(`opencode-muse-plugin/muse-desktop`), the model lists written for VS Code,
 Continue and Antigravity, and the proxy's `GET /v1/models`.
 
 When a real model list becomes available (a future `muse-cli` command or
@@ -159,7 +159,7 @@ return every discovered model and all pickers will show them automatically.
 Until then, if you know model ids you want to pick from, add them manually:
 
 ```bash
-OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin@latest install
+OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin install
 ```
 
 Each entry is `id` or `id|Display Name`, comma-separated. The default
@@ -222,8 +222,8 @@ Opt out with `--no-antigravity` (snippet only), or force the write when
 Antigravity was not detected:
 
 ```bash
-npx opencode-muse-plugin@latest install --with-antigravity
-npx opencode-muse-plugin@latest install --no-antigravity
+npx opencode-muse-plugin install --with-antigravity
+npx opencode-muse-plugin install --no-antigravity
 ```
 
 Then start `serve`, fully restart Antigravity, and pick
@@ -237,13 +237,13 @@ settings (including the API key) live in the extension UI / VS Code
 secret storage, not in a mergeable config file. With `serve` running:
 open the extension settings → API Provider **OpenAI Compatible** →
 Base URL `http://127.0.0.1:8787/v1` → API Key = your local proxy token
-→ Model ID `chemseddine201`. Step-by-step file:
+→ Model ID `muse-desktop`. Step-by-step file:
 `snippets/cline-roo-manual.md`.
 
 ### Anything else OpenAI-compatible
 
 Base URL `http://127.0.0.1:8787/v1`, API key = local proxy token,
-model `chemseddine201`.
+model `muse-desktop`.
 
 ## How it works
 
@@ -352,7 +352,7 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 <div dir="ltr">
 
 ```bash
-npx opencode-muse-plugin@latest install
+npx opencode-muse-plugin install
 ```
 
 </div>
@@ -363,7 +363,7 @@ npx opencode-muse-plugin@latest install
 <div dir="ltr">
 
 ```bash
-npx opencode-muse-plugin@latest update
+npx opencode-muse-plugin update
 ```
 
 </div>
@@ -398,7 +398,7 @@ opencode plugin add opencode-muse-plugin
 > الأمر وحده دون `npx`، ثبّت الحزمة تثبيتًا عامًا أولًا:
 > `npm install -g github:chemseddine201/opencode-muse-plugin`.
 
-يقوم أمر `npx opencode-muse-plugin@latest install` بما يأتي:
+يقوم أمر `npx opencode-muse-plugin install` بما يأتي:
 
 1. يتحقق من وجود أداة `muse-cli`. فإذا لم تكن مثبتة، يعرض أمر التثبيت
    المناسب لنظام التشغيل لديك، و**لا ينفّذه إلا إذا أضفت الخيار `--yes`**
@@ -480,7 +480,7 @@ muse-cli status
 <div dir="ltr">
 
 ```bash
-opencode run --model chemseddine201/chemseddine201 "Explain this repo's structure"
+opencode run --model opencode-muse-plugin/muse-desktop "Explain this repo's structure"
 ```
 
 </div>
@@ -517,12 +517,12 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 
 | Display name | Model id | Notes |
 |---|---|---|
-| **Muse Desktop** | `chemseddine201` | Default; id kept for backward compatibility |
+| **Muse Desktop** | `muse-desktop` | Default model |
 
 </div>
 
 ويسري هذا في كل مكان: الأمر `/models` في OpenCode
-(`chemseddine201/chemseddine201`)، وقوائم النماذج المكتوبة لـ VS Code
+(`opencode-muse-plugin/muse-desktop`)، وقوائم النماذج المكتوبة لـ VS Code
 وContinue وAntigravity، ومسار `GET /v1/models` في الوكيل المحلي.
 
 ومتى توفّرت قائمة نماذج حقيقية (أمر مستقبلي في `muse-cli` أو بيانات
@@ -535,7 +535,7 @@ opencode run --model chemseddine201/chemseddine201 "Explain this repo's structur
 <div dir="ltr">
 
 ```bash
-OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin@latest install
+OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model" npx opencode-muse-plugin install
 ```
 
 </div>
@@ -609,8 +609,8 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 <div dir="ltr">
 
 ```bash
-npx opencode-muse-plugin@latest install --with-antigravity
-npx opencode-muse-plugin@latest install --no-antigravity
+npx opencode-muse-plugin install --with-antigravity
+npx opencode-muse-plugin install --no-antigravity
 ```
 
 </div>
@@ -626,13 +626,13 @@ npx opencode-muse-plugin@latest install --no-antigravity
 إعداد قابل للدمج. أثناء تشغيل `serve`: افتح إعدادات الإضافة ← مزود
 الواجهة (API Provider) **OpenAI Compatible** ← العنوان الأساسي
 (Base URL): `http://127.0.0.1:8787/v1` ← مفتاح الواجهة: رمز الوكيل
-المحلي الخاص بك ← معرّف النموذج (Model ID): `chemseddine201`.
+المحلي الخاص بك ← معرّف النموذج (Model ID): `muse-desktop`.
 وتوجد الخطوات مفصلة في ملف `snippets/cline-roo-manual.md`.
 
 ### أي أداة أخرى متوافقة مع واجهة OpenAI
 
 العنوان الأساسي: `http://127.0.0.1:8787/v1`، ومفتاح الواجهة: رمز الوكيل
-المحلي، والنموذج: `chemseddine201`.
+المحلي، والنموذج: `muse-desktop`.
 
 ## آلية العمل
 

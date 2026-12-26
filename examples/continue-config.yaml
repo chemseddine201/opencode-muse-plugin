@@ -4,7 +4,7 @@ schema: v1
 models:
   - name: Muse Desktop
     provider: openai
-    model: chemseddine201
+    model: muse-desktop
     apiBase: http://127.0.0.1:8787/v1
     apiKey: REPLACE_WITH_LOCAL_PROXY_TOKEN
     roles: [chat, edit, apply]

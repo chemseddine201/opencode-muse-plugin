@@ -49,7 +49,7 @@ chmodSync(fake, 0o755);
 
 const out = execFileSync(opencode, [
   "run", "--standalone", "--auto", "--format", "json",
-  "--model", "chemseddine201/chemseddine201",
+  "--model", "opencode-muse-plugin/muse-desktop",
   "Read src/index.js and tell me the marker",
 ], {
   cwd: proj,

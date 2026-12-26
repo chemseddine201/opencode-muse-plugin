@@ -9,14 +9,14 @@ export function createMusePluginProvider(options = {}) {
   return {
     specificationVersion: "v3",
     provider: PROVIDER_ID,
-    languageModel(modelId = "chemseddine201") {
+    languageModel(modelId = "muse-desktop") {
       return createLanguageModel(modelId, options);
     },
     textEmbeddingModel() {
-      throw new Error("chemseddine201 provider does not support embeddings");
+      throw new Error("opencode-muse-plugin provider does not support embeddings");
     },
     imageModel() {
-      throw new Error("chemseddine201 provider does not support image models");
+      throw new Error("opencode-muse-plugin provider does not support image models");
     },
   };
 }

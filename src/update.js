@@ -57,7 +57,7 @@ export function checkForUpdateNotice({ log = console.log, fetchImpl, current = c
     .then((latest) => {
       if (latest && compareVersions(latest, current) > 0) {
         log(`! Update available: opencode-muse-plugin ${current} -> ${latest}. ` +
-          `Run: npx opencode-muse-plugin@latest update`);
+          `Run: npx opencode-muse-plugin update`);
         return latest;
       }
       return null;
@@ -96,7 +96,7 @@ function defaultNpxRunner(args, platform = process.platform) {
 
 /**
  * `update` command. If npm has a newer version, installs it via
- * `npx -y opencode-muse-plugin@latest install <forwarded flags>`, which
+ * `npx -y opencode-muse-plugin install <forwarded flags>`, which
  * re-links every editor. If already current (or registry unreachable),
  * re-runs the local installer to refresh editor links.
  * Seams: fetchImpl, npxRunner, installFn, log, current.
@@ -111,7 +111,7 @@ export async function runUpdate(opts = {}, seams = {}) {
   } = seams;
   const latest = await fetchLatestVersion({ fetchImpl });
   if (latest && compareVersions(latest, current) > 0) {
-    const args = ["-y", `${PACKAGE_NAME}@latest`, "install", ...forwardedInstallArgs(opts)];
+    const args = ["-y", PACKAGE_NAME, "install", ...forwardedInstallArgs(opts)];
     log(`Update available: ${current} -> ${latest}. Installing and re-linking editors…`);
     log(`  npx ${args.join(" ")}`);
     if (opts.dryRun) {

@@ -17,7 +17,7 @@
 //   OPENCODE_MUSE_PLUGIN_MODELS="muse-spark-1.3|Muse Spark 1.3,other-model"
 // The default model is always first and always present.
 
-export const MODEL_ID = "chemseddine201"; // default id, kept for backward compat
+export const MODEL_ID = "muse-desktop"; // default model id
 export const MODEL_NAME = "Muse Desktop";
 export const DEFAULT_MODEL = { id: MODEL_ID, name: MODEL_NAME, default: true };
 

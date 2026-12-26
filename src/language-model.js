@@ -48,7 +48,7 @@ async function generate(modelId, options, providerOptions) {
   };
 }
 
-export function createLanguageModel(modelId = "chemseddine201", providerOptions = {}) {
+export function createLanguageModel(modelId = "muse-desktop", providerOptions = {}) {
   return {
     specificationVersion: "v3",
     provider: PROVIDER_ID,

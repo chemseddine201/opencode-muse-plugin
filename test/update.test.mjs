@@ -14,10 +14,10 @@ const fakeFetch = (version) => async () => ({
 });
 
 test("compareVersions and currentVersion", () => {
-  assert.equal(compareVersions("0.4.0", "0.3.9"), 1);
-  assert.equal(compareVersions("0.4.0", "0.4.0"), 0);
-  assert.equal(compareVersions("0.3.0", "0.4.0"), -1);
-  assert.equal(currentVersion(), "0.4.0");
+  assert.equal(compareVersions("0.5.0", "0.3.9"), 1);
+  assert.equal(compareVersions("0.5.0", "0.5.0"), 0);
+  assert.equal(compareVersions("0.3.0", "0.5.0"), -1);
+  assert.equal(currentVersion(), "0.5.0");
 });
 
 test("fetchLatestVersion handles failure", async () => {
@@ -29,12 +29,12 @@ test("fetchLatestVersion handles failure", async () => {
 test("update notice prints only when newer, never installs", async () => {
   const lines = [];
   const latest = await checkForUpdateNotice({
-    log: (l) => lines.push(l), fetchImpl: fakeFetch("9.9.9"), current: "0.4.0",
+    log: (l) => lines.push(l), fetchImpl: fakeFetch("9.9.9"), current: "0.5.0",
   });
   assert.equal(latest, "9.9.9");
-  assert.match(lines.join("\n"), /npx opencode-muse-plugin@latest update/);
+  assert.match(lines.join("\n"), /npx opencode-muse-plugin update/);
   const quiet = [];
-  await checkForUpdateNotice({ log: (l) => quiet.push(l), fetchImpl: fakeFetch("0.4.0"), current: "0.4.0" });
+  await checkForUpdateNotice({ log: (l) => quiet.push(l), fetchImpl: fakeFetch("0.5.0"), current: "0.5.0" });
   assert.equal(quiet.length, 0);
 });
 
@@ -52,13 +52,13 @@ test("runUpdate installs newer via npx with forwarded flags", async () => {
   const result = await runUpdate(
     { yes: true, withAntigravity: true },
     {
-      fetchImpl: fakeFetch("0.5.0"), current: "0.4.0", log: () => {},
+      fetchImpl: fakeFetch("0.6.0"), current: "0.5.0", log: () => {},
       npxRunner: (args) => { calls.push(args); return { status: 0 }; },
       installFn: () => { throw new Error("must not relink locally"); },
     });
   assert.equal(result.updated, true);
   assert.deepEqual(calls, [[
-    "-y", "opencode-muse-plugin@latest", "install", "--yes", "--with-antigravity",
+    "-y", "opencode-muse-plugin", "install", "--yes", "--with-antigravity",
   ]]);
 });
 
@@ -66,7 +66,7 @@ test("runUpdate when current re-links via local install", async () => {
   let relinked = false;
   const lines = [];
   const result = await runUpdate({}, {
-    fetchImpl: fakeFetch("0.4.0"), current: "0.4.0",
+    fetchImpl: fakeFetch("0.5.0"), current: "0.5.0",
     log: (l) => lines.push(l),
     npxRunner: () => { throw new Error("must not run npx"); },
     installFn: () => { relinked = true; },
@@ -79,7 +79,7 @@ test("runUpdate when current re-links via local install", async () => {
 
 function fakeRunner() {
   return (file, args) => {
-    if (file === "opencode") return { status: 0, stdout: "chemseddine201/chemseddine201\n", stderr: "" };
+    if (file === "opencode") return { status: 0, stdout: "opencode-muse-plugin/muse-desktop\n", stderr: "" };
     return { status: 0, stdout: "", stderr: "" };
   };
 }

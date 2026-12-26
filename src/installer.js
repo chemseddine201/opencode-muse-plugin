@@ -28,7 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PACKAGE_NAME = "opencode-muse-plugin";
-export const MODEL_REF = "chemseddine201/chemseddine201";
+export const MODEL_REF = "opencode-muse-plugin/muse-desktop";
 
 const MUSE_CLI_INSTALL = {
   win32: {
@@ -78,8 +78,8 @@ export function parseArgs(argv) {
 export const HELP = `opencode-muse-plugin — use your personal muse.ai agent as a model in OpenCode
 
 Usage:
-  npx opencode-muse-plugin@latest [install] [options]
-  npx opencode-muse-plugin@latest update [options]
+  npx opencode-muse-plugin [install] [options]
+  npx opencode-muse-plugin update [options]
   opencode-muse-plugin [install] [options]
 
 Options:

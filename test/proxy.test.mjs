@@ -42,7 +42,7 @@ test("GET /v1/models lists only the default when nothing is discovered", async (
   const res = await fetch(`${base}/v1/models`, { headers: auth });
   assert.equal(res.status, 200);
   const json = await res.json();
-  assert.deepEqual(json.data.map((m) => m.id), ["chemseddine201"]);
+  assert.deepEqual(json.data.map((m) => m.id), ["muse-desktop"]);
   assert.equal(json.data[0].name, "Muse Desktop");
 });
 
@@ -59,7 +59,7 @@ test("proxy lists and echoes manually configured models (env override)", async (
   const envBase = `http://127.0.0.1:${envServer.address().port}`;
   try {
     const list = await (await fetch(`${envBase}/v1/models`, { headers: auth })).json();
-    assert.deepEqual(list.data.map((m) => m.id), ["chemseddine201", "muse-spark-1.3"]);
+    assert.deepEqual(list.data.map((m) => m.id), ["muse-desktop", "muse-spark-1.3"]);
     assert.equal(list.data[1].name, "Muse Spark 1.3");
     const res = await fetch(`${envBase}/v1/chat/completions`, {
       method: "POST", headers: auth,
@@ -72,7 +72,7 @@ test("proxy lists and echoes manually configured models (env override)", async (
       method: "POST", headers: auth,
       body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hello" }] }),
     });
-    assert.equal((await unknown.json()).model, "chemseddine201");
+    assert.equal((await unknown.json()).model, "muse-desktop");
   } finally {
     envServer.close();
   }
@@ -82,7 +82,7 @@ test("POST /v1/chat/completions returns OpenAI shape", async () => {
   const res = await fetch(`${base}/v1/chat/completions`, {
     method: "POST", headers: auth,
     body: JSON.stringify({
-      model: "chemseddine201",
+      model: "muse-desktop",
       messages: [{ role: "user", content: "hello" }],
     }),
   });
@@ -99,7 +99,7 @@ test("streaming returns SSE chunks ending with [DONE]", async () => {
   const res = await fetch(`${base}/v1/chat/completions`, {
     method: "POST", headers: auth,
     body: JSON.stringify({
-      model: "chemseddine201", stream: true,
+      model: "muse-desktop", stream: true,
       messages: [{ role: "user", content: "hello" }],
     }),
   });
@@ -126,7 +126,7 @@ test("tool calls pass through the envelope protocol", async () => {
     const res = await fetch(`http://127.0.0.1:${toolServer.address().port}/v1/chat/completions`, {
       method: "POST", headers: auth,
       body: JSON.stringify({
-        model: "chemseddine201",
+        model: "muse-desktop",
         messages: [{ role: "user", content: "read it" }],
         tools: [{
           type: "function",

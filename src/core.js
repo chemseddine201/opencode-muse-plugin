@@ -1,7 +1,7 @@
 // Pure helpers: prompt serialization, reply-envelope parsing, chunking.
 // No I/O here so everything is unit-testable.
 
-export const PROVIDER_ID = "chemseddine201";
+export const PROVIDER_ID = "opencode-muse-plugin";
 export { MODEL_ID, MODEL_NAME, DEFAULT_MODEL, discoverModels, resolveModel } from "./models.js";
 import { MODEL_ID, resolveModel } from "./models.js";
 

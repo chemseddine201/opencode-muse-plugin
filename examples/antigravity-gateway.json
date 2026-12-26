@@ -6,10 +6,10 @@
     "wireProtocol": "openai"
   },
   "models": {
-    "defaultModelId": "chemseddine201",
+    "defaultModelId": "muse-desktop",
     "list": [
       {
-        "modelId": "chemseddine201",
+        "modelId": "muse-desktop",
         "displayName": "Muse Desktop",
         "provider": "openai",
         "maxTokens": 200000,
