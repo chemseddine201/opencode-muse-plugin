@@ -31,6 +31,16 @@
 // top-level native-id list (e.g. commandModelIds), and logs safe
 // diagnostics (allocated placeholder, per-group sizes, presence in each
 // list, entry field names) to pinpoint any remaining filter.
+//
+// v0.8.4 real log: inSorts/inTiered/inOtherLists=yes but inGrouped=no,
+// groupSizes=0,0,0 — groupedModels values carry no native model-id
+// references under the field names we checked. groupedModels is
+// map<string, ModelVariantList> in the catalog protobuf schema, so its
+// variants likely reference models by placeholder enum value (each
+// entry's `model`, e.g. MODEL_PLACEHOLDER_Mxxx) and/or unknown fields.
+// v0.8.5 retargets by native ids AND native placeholder values,
+// recursively finds reference-bearing arrays inside groups whatever
+// their field names, and logs a safe grouped field-name/type summary.
 import { MODEL_ID, MODEL_NAME } from "./core.js";
 import {
   allocatePlaceholders, nativeModelCount,
@@ -158,17 +168,61 @@ function buildEntry(template, { modelId, displayName, identity }) {
 }
 
 /**
- * Rewrite a cloned groupedModels variant list so every reference to a
- * native model id becomes our id, collapsing duplicates. This adapts to
- * the variant-list shape without inventing one: whatever fields the
- * native group carries, ours carries the same fields pointing at us.
+ * Reference sets for groupedModels retargeting: native model ids and
+ * native placeholder identities (each entry's `model` value), plus our
+ * id and allocated slots ([medium, low, high]). Grouped variants may
+ * reference models by either form, under unknown field names.
  */
-function retargetVariantList(value, nativeIds, modelId) {
-  if (typeof value === "string") return nativeIds.has(value) ? modelId : value;
+function referenceSets(catalog, modelId, identities) {
+  const ids = new Set();
+  const placeholders = new Set();
+  for (const { id, entry } of modelEntries(catalog)) {
+    if (!id || id === modelId || id.startsWith(`${modelId}-`)) continue;
+    ids.add(id);
+    if (typeof entry.model === "string" && entry.model) {
+      placeholders.add(entry.model);
+    }
+  }
+  return { ids, placeholders, modelId, identities };
+}
+
+function referencesAny(value, refs) {
+  if (typeof value === "string") return refs.has(value);
+  if (Array.isArray(value)) return value.some((v) => referencesAny(v, refs));
+  if (isObject(value)) {
+    return Object.values(value).some((v) => referencesAny(v, refs));
+  }
+  return false;
+}
+
+function variantReferencesModel(value, modelId) {
+  return referencesAny(value, new Set([modelId]));
+}
+
+/**
+ * Rewrite a cloned groupedModels value so every native reference (id
+ * or placeholder) becomes ours, collapsing duplicates. Whatever fields
+ * the native group carries, ours carries the same fields pointing at
+ * us. `level` selects our effort variant id/slot (default medium).
+ */
+function retargetVariantList(value, refs, level = "medium") {
+  const variantId = level === "medium" ? refs.modelId : `${refs.modelId}-${level}`;
+  const slot = level === "low" ? refs.identities[1]
+    : level === "high" ? refs.identities[2] : refs.identities[0];
+  if (typeof value === "string") {
+    if (refs.ids.has(value) || value === refs.modelId
+      || value === `${refs.modelId}-low` || value === `${refs.modelId}-high`) {
+      return variantId;
+    }
+    if (refs.placeholders.has(value) || refs.identities.includes(value)) {
+      return slot;
+    }
+    return value;
+  }
   if (Array.isArray(value)) {
     const out = [];
     for (const item of value) {
-      const mapped = retargetVariantList(item, nativeIds, modelId);
+      const mapped = retargetVariantList(item, refs, level);
       const key = JSON.stringify(mapped);
       if (!out.some((existing) => JSON.stringify(existing) === key)) out.push(mapped);
     }
@@ -177,52 +231,81 @@ function retargetVariantList(value, nativeIds, modelId) {
   if (isObject(value)) {
     const out = {};
     for (const [key, item] of Object.entries(value)) {
-      out[key] = retargetVariantList(item, nativeIds, modelId);
+      out[key] = retargetVariantList(item, refs, level);
+      if (/thinking|effort|level/i.test(key) && typeof out[key] === "string"
+        && /^(LOW|MEDIUM|HIGH)$/i.test(out[key])) {
+        out[key] = level.toUpperCase();
+      }
     }
     return out;
   }
   return value;
 }
 
-
-function variantReferencesModel(value, modelId) {
-  if (value === modelId) return true;
-  if (Array.isArray(value)) return value.some((v) => variantReferencesModel(v, modelId));
-  if (isObject(value)) {
-    return Object.values(value).some((v) => variantReferencesModel(v, modelId));
+/** Every array inside `value` (any field name, any depth), deepest last. */
+function collectArrays(value, out = [], depth = 0) {
+  if (Array.isArray(value)) {
+    out.push({ list: value, depth });
+    for (const item of value) collectArrays(item, out, depth + 1);
+  } else if (isObject(value)) {
+    for (const item of Object.values(value)) collectArrays(item, out, depth + 1);
   }
-  return false;
+  return out;
 }
 
 /**
  * Append Muse Desktop as an extra variant inside one existing native
- * groupedModels group, cloning a native variant's shape retargeted at
- * our id. Native variants keep their order; ours goes last. This puts
- * our id inside the family structure the picker actually renders, not
- * only in a new group of our own that it may never render.
+ * groupedModels group: recursively find arrays holding native id or
+ * placeholder references (string or object form, any field name),
+ * clone a native element retargeted at us, natives/order untouched,
+ * ours last. Arrays already referencing us are left alone (idempotent).
  */
-function appendVariantToGroup(group, nativeIds, modelId) {
-  const lists = [];
-  if (Array.isArray(group)) lists.push(group);
-  else if (isObject(group)) {
-    for (const key of ["variants", "modelIds", "variantIds", "models", "ids"]) {
-      if (Array.isArray(group[key])) lists.push(group[key]);
-    }
-  }
-  for (const list of lists) {
-    if (list.some((v) => variantReferencesModel(v, modelId))) continue;
-    const template = list.find((v) => variantReferencesModel(v, [...nativeIds][0])
-      || [...nativeIds].some((id) => variantReferencesModel(v, id)));
-    if (template === undefined) {
-      if (list.every((v) => typeof v === "string")) list.push(modelId);
-      continue;
-    }
+function appendVariantToGroup(group, refs) {
+  const nativeRefs = new Set([...refs.ids, ...refs.placeholders]);
+  const ourRefs = new Set([refs.modelId, `${refs.modelId}-low`,
+    `${refs.modelId}-high`, ...refs.identities]);
+  const candidates = collectArrays(group)
+    .filter(({ list }) => list.some((v) => referencesAny(v, nativeRefs)))
+    .sort((a, b) => b.depth - a.depth);
+  for (const { list } of candidates) {
+    if (list.some((v) => referencesAny(v, ourRefs))) continue;
+    const template = list.find((v) => referencesAny(v, nativeRefs));
+    if (template === undefined) continue;
     list.push(retargetVariantList(
-      JSON.parse(JSON.stringify(template)), nativeIds, modelId));
+      JSON.parse(JSON.stringify(template)), refs));
   }
 }
 
-function addToDisplayLists(out, modelId, nativeIds) {
+/**
+ * In our own cloned group, expand each reference-bearing array into
+ * low/medium/high effort variants (own id + own slot per level).
+ */
+function expandEffortArrays(group, refs) {
+  const ourRefs = new Set([refs.modelId, `${refs.modelId}-low`,
+    `${refs.modelId}-high`, ...refs.identities]);
+  const walk = (value) => {
+    if (Array.isArray(value)) {
+      const expanded = value.length > 0
+        && value.every((v) => referencesAny(v, ourRefs));
+      if (expanded) {
+        const shape = value[0];
+        return ["low", "medium", "high"].map((level) => retargetVariantList(
+          JSON.parse(JSON.stringify(shape)), refs, level));
+      }
+      return value.map(walk);
+    }
+    if (isObject(value)) {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) out[key] = walk(item);
+      return out;
+    }
+    return value;
+  };
+  return walk(group);
+}
+
+function addToDisplayLists(out, modelId, refs) {
+  const nativeIds = refs.ids;
   // Every agentModelSorts group/list, not only the first: the picker
   // may render a different sort than the first one in the response.
   if (Array.isArray(out.agentModelSorts)) {
@@ -233,50 +316,23 @@ function addToDisplayLists(out, modelId, nativeIds) {
       }
     }
   }
-  // groupedModels: give Muse Desktop its own group cloned from a
-  // native variant list. Existing native groups are left untouched.
+  // groupedModels: append our variant inside every existing native
+  // group, and give Muse Desktop its own group cloned from a native
+  // one, retargeted by id and placeholder, one variant per effort
+  // level with its own placeholder slot.
   if (isObject(out.groupedModels)) {
     for (const [key, group] of Object.entries(out.groupedModels)) {
-      if (key !== modelId) appendVariantToGroup(group, nativeIds, modelId);
+      if (key !== modelId) appendVariantToGroup(group, refs);
     }
     const template = Object.entries(out.groupedModels)
       .find(([key]) => key !== modelId)?.[1];
     if (template !== undefined) {
-      const group = retargetVariantList(
-        JSON.parse(JSON.stringify(template)), nativeIds, modelId);
-      // One variant entry per effort level, each its own model id with
-      // its own placeholder slot — the proven community pattern.
-      const levels = [["low", "LOW"], ["medium", "MEDIUM"], ["high", "HIGH"]];
-      const variantId = (level) => (level === "medium" ? modelId : `${modelId}-${level}`);
-      if (Array.isArray(group?.variants)
-        && group.variants.every((v) => typeof v === "string")) {
-        group.variants = levels.map(([level]) => variantId(level));
-      } else if (Array.isArray(group?.variants)) {
-        const shape = group.variants[0] ?? { modelId };
-        group.variants = levels.map(([level, label]) => {
-          const variant = JSON.parse(JSON.stringify(shape));
-          for (const key of Object.keys(variant)) {
-            if (variant[key] === modelId) variant[key] = variantId(level);
-            else if (/thinking|effort|level/i.test(key)
-              && typeof variant[key] === "string") variant[key] = label;
-          }
-          if (!Object.values(variant).includes(variantId(level))) {
-            variant.modelId = variantId(level);
-          }
-          return variant;
-        });
-      }
-      out.groupedModels[modelId] = group;
+      const cloned = retargetVariantList(
+        JSON.parse(JSON.stringify(template)), refs);
+      out.groupedModels[modelId] = expandEffortArrays(cloned, refs);
     }
   } else if (Array.isArray(out.groupedModels)) {
-    for (const group of out.groupedModels) {
-      addToIdList(group?.modelIds, modelId);
-      addToIdList(group?.variantIds, modelId);
-      if (Array.isArray(group?.variants)
-        && group.variants.every((v) => typeof v === "string")) {
-        addToIdList(group.variants, modelId);
-      }
-    }
+    for (const group of out.groupedModels) appendVariantToGroup(group, refs);
   }
   // tieredModelIds ({flash|pro|flashLite: [id]} or arrays of lists):
   // append to every list so native priority order is preserved.
@@ -329,9 +385,7 @@ export function injectExtendModel(catalog, {
   if (!identities) return catalog;
   const identity = identities[0];
   const template = pickTemplate(catalog, modelId);
-  const nativeIds = new Set(
-    modelEntries(catalog).map(({ id }) => id)
-      .filter((id) => id && id !== modelId && !id.startsWith(`${modelId}-`)));
+  const refs = referenceSets(catalog, modelId, identities);
   const out = JSON.parse(JSON.stringify(catalog));
   const entry = buildEntry(template, { modelId, displayName, identity });
   if (isObject(out.models)) {
@@ -360,7 +414,7 @@ export function injectExtendModel(catalog, {
     }
   }
   if ("thinkingLevel" in entry) entry.thinkingLevel = "MEDIUM";
-  addToDisplayLists(out, modelId, nativeIds);
+  addToDisplayLists(out, modelId, refs);
   return out;
 }
 
@@ -374,18 +428,43 @@ export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
     ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)
     : catalog?.models?.[modelId];
   const contains = (value) => variantReferencesModel(value, modelId);
+  // Our grouped reference may be our placeholder slot, not only our id.
+  const ourSlots = modelEntries(catalog)
+    .filter(({ id }) => id === modelId || id?.startsWith(`${modelId}-`))
+    .map(({ entry: e }) => e.model)
+    .filter((m) => typeof m === "string");
+  const ourRefs = new Set([modelId, `${modelId}-low`,
+    `${modelId}-high`, ...ourSlots]);
   const groupSizes = [];
   let inGrouped = false;
   const groups = isObject(catalog?.groupedModels)
     ? Object.values(catalog.groupedModels)
     : Array.isArray(catalog?.groupedModels) ? catalog.groupedModels : [];
   for (const group of groups) {
-    const list = Array.isArray(group) ? group
-      : Array.isArray(group?.variants) ? group.variants
-        : Array.isArray(group?.modelIds) ? group.modelIds : [];
-    groupSizes.push(list.length);
-    if (contains(group)) inGrouped = true;
+    const sizes = collectArrays(group).map(({ list }) => list.length);
+    groupSizes.push(sizes.length ? Math.max(...sizes) : 0);
+    if (referencesAny(group, ourRefs)) inGrouped = true;
   }
+  // Safe grouped shape summary: field names with value type/count only.
+  // Never values, native ids, display names, or account identifiers.
+  const fieldKinds = new Set();
+  const walkFields = (value, depth = 0) => {
+    if (depth > 6) return;
+    if (Array.isArray(value)) {
+      for (const item of value) walkFields(item, depth + 1);
+    } else if (isObject(value)) {
+      for (const [key, item] of Object.entries(value)) {
+        if (/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) {
+          const kind = Array.isArray(item) ? `array${item.length}`
+            : isObject(item) ? "object" : typeof item;
+          fieldKinds.add(`${key}:${kind}`);
+        }
+        walkFields(item, depth + 1);
+      }
+    }
+  };
+  walkFields(catalog?.groupedModels);
+  const groupedFields = [...fieldKinds].sort().join(",") || "-";
   let inOtherLists = false;
   for (const [key, value] of Object.entries(catalog ?? {})) {
     if (["models", "agentModelSorts", "groupedModels", "tieredModelIds",
@@ -399,6 +478,7 @@ export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
     inTiered: contains(catalog?.tieredModelIds),
     inOtherLists,
     groupSizes: groupSizes.join(",") || "-",
+    groupedFields,
     entryFields: entry ? Object.keys(entry).sort().join(",") : "-",
   };
 }

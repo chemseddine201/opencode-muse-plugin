@@ -475,7 +475,7 @@ test("injectExtendModel clones native entry shape, omits quota, fills every disp
   assert.deepEqual(out.groupedModels["gemini-x"].variants, [
     { modelId: "gemini-x", thinkingLevel: "LOW" },
     { modelId: "gemini-x-high", thinkingLevel: "HIGH" },
-    { modelId: "muse-desktop", thinkingLevel: "LOW" }]);
+    { modelId: "muse-desktop", thinkingLevel: "MEDIUM" }]);
   assert.deepEqual(out.commandModelIds, ["gemini-x", "claude-y", "muse-desktop"]);
   assert.deepEqual(out.groupedModels["muse-desktop"].variants, [
     { modelId: "muse-desktop-low", thinkingLevel: "LOW" },
@@ -544,6 +544,74 @@ test("extend proxy catalog log carries structure counts, still redacted", async 
   const joined = logs.join("\n");
   assert.match(joined, /injected=yes sorts=1 sortGroups=1 groupedModels=1 tieredModelIds=1 webSearchModelIds=0/);
   assert.match(joined, /placeholder=MODEL_PLACEHOLDER_M\d+ inSorts=yes inGrouped=yes inTiered=yes/);
-  assert.match(joined, /groupSizes=[0-9,]+ entryFields=[A-Za-z,]+/);
+  assert.match(joined, /groupSizes=[0-9,]+ groupedFields=[A-Za-z0-9_:,]+ entryFields=[A-Za-z,]+/);
   assert.doesNotMatch(joined, /OAUTHSECRET|PROJECTSECRET|gemini-x/);
+});
+
+test("groupedModels referencing placeholders under unknown fields retarget to us", async () => {
+  const { catalogDiagnostics } = await import("../src/antigravity-catalog.js");
+  const catalog = {
+    models: {
+      "gemini-x": { displayName: "Gemini X", model: "MODEL_PLACEHOLDER_M16" },
+      "gemini-x-high": { displayName: "Gemini X High", model: "MODEL_PLACEHOLDER_M17" },
+      "claude-y": { displayName: "Claude Y", model: "MODEL_PLACEHOLDER_M18" },
+    },
+    defaultAgentModelId: "gemini-x",
+    agentModelSorts: [{ groups: [{ modelIds: ["gemini-x"] }] }],
+    // Real v0.8.4 shape clue: no id references under variants/modelIds;
+    // variants reference placeholder enum values under other field names.
+    groupedModels: {
+      "family-a": {
+        label: "Family A",
+        members: [
+          { model: "MODEL_PLACEHOLDER_M16", thinkingLevel: "LOW" },
+          { model: "MODEL_PLACEHOLDER_M17", thinkingLevel: "HIGH" }],
+        nested: { choices: ["MODEL_PLACEHOLDER_M18"] },
+      },
+      "family-b": { tiers: [{ ref: "claude-y", effort: "MEDIUM" }] },
+    },
+    tieredModelIds: { flash: ["gemini-x"] },
+  };
+  const out = injectExtendModel(catalog);
+  const slot = out.models["muse-desktop"].model;
+  // Appended inside native groups, natives/order/default untouched.
+  assert.deepEqual(out.groupedModels["family-a"].members.slice(0, 2),
+    catalog.groupedModels["family-a"].members);
+  assert.equal(out.groupedModels["family-a"].members[2].model, slot);
+  assert.deepEqual(out.groupedModels["family-a"].nested.choices,
+    ["MODEL_PLACEHOLDER_M18", slot]);
+  assert.deepEqual(out.groupedModels["family-b"].tiers,
+    [{ ref: "claude-y", effort: "MEDIUM" },
+     { ref: "muse-desktop", effort: "MEDIUM" }]);
+  assert.equal(out.defaultAgentModelId, "gemini-x");
+  assert.deepEqual(Object.keys(out.models).slice(0, 3),
+    ["gemini-x", "gemini-x-high", "claude-y"]);
+  // Own group: placeholder refs retargeted, effort variants expanded
+  // with one slot per level.
+  const own = out.groupedModels["muse-desktop"];
+  assert.deepEqual(own.members.map((m) => [m.model, m.thinkingLevel]), [
+    [out.models["muse-desktop-low"].model, "LOW"],
+    [slot, "MEDIUM"],
+    [out.models["muse-desktop-high"].model, "HIGH"]]);
+  assert.deepEqual(own.nested.choices,
+    [out.models["muse-desktop-low"].model, slot,
+     out.models["muse-desktop-high"].model]);
+  // Diagnostics: inGrouped now yes; field summary is names/types only.
+  const diag = catalogDiagnostics(out);
+  assert.equal(diag.inGrouped, true);
+  assert.match(diag.groupedFields, /members:array\d+/);
+  assert.match(diag.groupedFields, /choices:array\d+/);
+  assert.doesNotMatch(diag.groupedFields,
+    /gemini|claude|Family|MODEL_PLACEHOLDER_M1[678]/);
+  const line = formatExtendLog({
+    method: "POST", path: "/v1internal:fetchAvailableModels", status: 200,
+    upstream: "daily", nativeModels: 3, injected: true, diagnostics: diag,
+  });
+  assert.match(line, /inGrouped=yes/);
+  assert.match(line, /groupedFields=[A-Za-z0-9_:,]+/);
+  assert.doesNotMatch(line, /gemini-x|claude-y|Gemini|Family/);
+  // Input untouched, injection idempotent.
+  assert.equal(out === catalog, false);
+  assert.equal(catalog.groupedModels["family-a"].members.length, 2);
+  assert.deepEqual(injectExtendModel(out), out);
 });

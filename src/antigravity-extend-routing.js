@@ -159,6 +159,9 @@ export function formatExtendLog({
     if (/^[0-9,]+$/.test(diagnostics.groupSizes ?? "")) {
       parts.push(`groupSizes=${diagnostics.groupSizes}`);
     }
+    if (/^[A-Za-z][A-Za-z0-9_:,]*$/.test(diagnostics.groupedFields ?? "")) {
+      parts.push(`groupedFields=${diagnostics.groupedFields}`);
+    }
     if (/^[A-Za-z][A-Za-z0-9_,]*$/.test(diagnostics.entryFields ?? "")) {
       parts.push(`entryFields=${diagnostics.entryFields}`);
     }
