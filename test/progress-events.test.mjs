@@ -24,6 +24,42 @@ test("watch rows: activity emitted once, reply events never leak", () => {
     JSON.stringify({ event: "agent.status", seq: 3 }), seen), null);
 });
 
+test("watch rows: full details appended, secrets redacted, none invented", () => {
+  const seen = new Set();
+  // Vague label + rich fields -> one complete line.
+  const rich = watchRowToProgress(JSON.stringify({
+    event: "agent.activity", seq: 10,
+    activity_text: "Checking workspace files",
+    tool_name: "read", path: "~/workspace/pc.py",
+  }), seen);
+  assert.equal(rich.text,
+    "Checking workspace files — tool: read · path: ~/workspace/pc.py");
+  // Details nested in payload/data/tool_call are found too.
+  const nested = watchRowToProgress(JSON.stringify({
+    event: "agent.activity", seq: 11, display_text: "Running tests",
+    payload: { data: { command: "npm test", title: "audit suite" } },
+  }), seen);
+  assert.equal(nested.text,
+    "Running tests — task: audit suite · command: npm test");
+  // No label, details only: still emits, from the details alone.
+  const bare = watchRowToProgress(JSON.stringify({
+    event: "tool.started", seq: 12,
+    tool_call: { tool: "exec", command: "git pull" },
+  }), seen);
+  assert.equal(bare.text, "tool: exec · command: git pull");
+  // Secrets inside detail fields never reach the line.
+  const secret = watchRowToProgress(JSON.stringify({
+    event: "agent.activity", seq: 13, activity_text: "Calling server",
+    command: "curl -H 'x-token: abc123secret' http://127.0.0.1:8790/ping",
+  }), seen);
+  assert.ok(!secret.text.includes("abc123secret"), secret.text);
+  assert.match(secret.text, /\[redacted\]/);
+  // Nothing carried -> nothing invented.
+  assert.equal(watchRowToProgress(
+    JSON.stringify({ event: "agent.status", seq: 14, status: "online" }),
+    seen), null);
+});
+
 test("line splitter: partial chunks reassembled", () => {
   const lines = [];
   const s = createLineSplitter((l) => lines.push(l));
@@ -55,6 +91,25 @@ test("subagents.status: defensive shapes, changes only", () => {
     { agents: [null, {}] }]) {
     assert.deepEqual(subagentStatusLines(bad, new Map()), []);
   }
+});
+
+test("subagents.status: task/tool/path details carried in full", () => {
+  const state = new Map();
+  const shape = { agents: [{
+    id: "a1", name: "worker-1", status: "running",
+    title: "Search Google for dotMix", tool_name: "browser",
+    query: "dotMix JavaScript framework",
+  }] };
+  assert.deepEqual(subagentStatusLines(shape, state).map((e) => e.text), [
+    "worker-1: running — tool: browser · task: Search Google for dotMix"
+    + " · query: dotMix JavaScript framework",
+  ]);
+  assert.deepEqual(subagentStatusLines(shape, state), []); // unchanged
+  shape.agents[0].path = "~/workspace/report.md";
+  assert.deepEqual(subagentStatusLines(shape, state).map((e) => e.text), [
+    "worker-1: running — tool: browser · task: Search Google for dotMix"
+    + " · path: ~/workspace/report.md · query: dotMix JavaScript framework",
+  ]);
 });
 
 test("gemini progress frame: visible text, no finishReason", () => {
