@@ -303,3 +303,99 @@ test("computer-use: combined start in serve process; no flag, no server", async 
     assert.equal((await call(agent, "/ping", { token: "wrong" })).status, 403);
   } finally { await closeServers([agent]); }
 });
+
+test("pairing: written on start (0600, no token), removed on close", async () => {
+  const { existsSync } = await import("node:fs");
+  const { pcAgentPairingPath, readPairing } =
+    await import("../server/pairing.js");
+  const home = tempHome();
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  const pairingPath = pcAgentPairingPath({}, home);
+  assert.equal(agent.pairingPath, pairingPath);
+  assert.ok(existsSync(pairingPath));
+  if (process.platform !== "win32") {
+    assert.equal(statSync(pairingPath).mode & 0o777, 0o600);
+  }
+  const raw = readFileSync(pairingPath, "utf8");
+  const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+  assert.ok(!raw.includes(token), "pairing file must never contain token");
+  const pairing = readPairing({}, home);
+  assert.equal(pairing.host, "127.0.0.1");
+  assert.equal(pairing.port, agent.port);
+  assert.equal(pairing.endpoint, `http://127.0.0.1:${agent.port}`);
+  assert.equal(pairing.tokenFile, pcAgentTokenPath({}, home));
+  await agent.close();
+  assert.ok(!existsSync(pairingPath), "pairing removed on shutdown");
+  assert.equal(readPairing({}, home), null);
+});
+
+test("computer-use helper: reads pairing+token locally, never prints token", async () => {
+  const { runComputerUse } = await import("../server/client.js");
+  const home = tempHome();
+  // No pairing yet: honest usage error, no crash.
+  const errs = [];
+  assert.equal(await runComputerUse(["ping"], {
+    home, env: {}, stdout: () => {}, stderr: (l) => errs.push(l),
+  }), 2);
+  assert.match(errs.join("\n"), /No pc-agent pairing file/);
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  try {
+    const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    const out = [];
+    const err = [];
+    const io = { home, env: {},
+      stdout: (l) => out.push(l), stderr: (l) => err.push(l) };
+    assert.equal(await runComputerUse(["ping"], io), 0);
+    assert.match(out.join("\n"), /"ok":true/);
+    assert.equal(await runComputerUse(["exec", "echo helper-ok"], io), 0);
+    assert.match(out.join("\n"), /helper-ok/);
+    const file = join(home, "note.txt");
+    writeFileSync(file, "helper-read-ok");
+    assert.equal(await runComputerUse(["read", file], io), 0);
+    assert.match(out.join("\n"), /helper-read-ok/);
+    assert.ok(!out.join("\n").includes(token));
+    assert.ok(!err.join("\n").includes(token));
+    // CLI surface: raw args pass through untouched.
+    const opts = parseArgs(["computer-use", "exec", "echo", "--flag"]);
+    assert.equal(opts.command, "computer-use");
+    assert.deepEqual(opts.computerUseArgs, ["exec", "echo", "--flag"]);
+  } finally { await agent.close(); }
+});
+
+test("prompt injection: endpoint + token-file path, never token value", async () => {
+  const { computerUseInstruction, readPairing } =
+    await import("../server/pairing.js");
+  const { buildPrompt } = await import("../src/core.js");
+  const { computerUseForPrompt } = await import("../src/delta.js");
+  const home = tempHome();
+  // No pairing: no injection.
+  assert.equal(computerUseForPrompt({ env: {}, home }), null);
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  try {
+    const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    const instruction = computerUseForPrompt({ env: {}, home });
+    assert.ok(instruction.includes(`http://127.0.0.1:${agent.port}`));
+    assert.ok(instruction.includes(pcAgentTokenPath({}, home)));
+    assert.ok(instruction.includes("computer-use exec"));
+    assert.ok(!instruction.includes(token));
+    const prompt = buildPrompt({
+      prompt: [{ role: "user", content: "hi" }], tools: [],
+      computerUse: instruction,
+    });
+    assert.ok(prompt.includes("COMPUTER USE"));
+    assert.ok(prompt.includes(`http://127.0.0.1:${agent.port}`));
+    assert.ok(!prompt.includes(token));
+    // Opt-out env disables injection even while paired.
+    assert.equal(computerUseForPrompt({
+      env: { OPENCODE_MUSE_PLUGIN_COMPUTER_USE: "off" }, home,
+    }), null);
+    assert.ok(readPairing({}, home));
+    assert.equal(computerUseInstruction(null), null);
+  } finally { await agent.close(); }
+});
