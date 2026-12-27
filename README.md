@@ -542,7 +542,7 @@ which reads pairing + token files on this machine and makes the
 authenticated request; the model never sees or handles the raw
 token:
 
-Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale.
+Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale. A legacy `.pc-agent-token` in an ancestor folder of the plugin is also found; an older client presenting that legacy token is adopted automatically instead of 403, and rotation keeps legacy files in sync.
 
 ```bash
 npx opencode-muse-plugin computer-use ping
