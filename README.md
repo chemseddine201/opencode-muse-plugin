@@ -515,8 +515,9 @@ npx opencode-muse-plugin pc-agent --host <your-lan-ip> --port 8790
 
 On first run a per-install token (32 random bytes) is generated and
 stored mode `0600` in `~/.config/opencode-muse-plugin/pc-agent-token`;
-only its fingerprint is printed. Give the token to your Muse through
-a private channel. Clients send it as the `x-token` header:
+only its fingerprint is printed. **You never hand the token to your
+Muse**: pairing is automatic (below). Manual clients send it as
+the `x-token` header:
 
 ```bash
 curl -H "x-token: <token>" http://<host>:8790/ping
@@ -530,6 +531,25 @@ PowerShell on Windows, `/bin/sh` elsewhere), `POST /read`
 new token over the authenticated channel; the old one dies instantly).
 Stop it with **Ctrl+C**. Rotate any time with `--rotate-token` on
 startup or `POST /rotate`.
+
+**Automatic pairing — the assistant pulls it itself.** On startup
+the server writes `~/.config/opencode-muse-plugin/pc-agent-pairing.json`
+(mode `0600`): host, port, endpoint, and the token file's **path**
+only — never the token value — and removes it on shutdown. The
+model prompt is told the endpoint and helper automatically
+(endpoint + paths only). The assistant calls the local helper,
+which reads pairing + token files on this machine and makes the
+authenticated request; the model never sees or handles the raw
+token:
+
+```bash
+npx opencode-muse-plugin computer-use ping
+npx opencode-muse-plugin computer-use exec "<command>"
+npx opencode-muse-plugin computer-use read "<path>"
+```
+
+Disable prompt injection with
+`OPENCODE_MUSE_PLUGIN_COMPUTER_USE=off`.
 
 **Security model and risks, honestly.** The token is full remote code
 execution as your OS user: anyone who has it and can reach the port
@@ -1249,11 +1269,33 @@ Tailscale إن وُجد وإلا بـ `127.0.0.1`، على المنفذ `8790` �
 الصريح فقط لفرض عنوان معيّن، والمنفذ الصريح دقيق. وعند أول تشغيل
 يُولَّد رمز خاص بتثبيتك (32 بايت عشوائيًا) ويُحفظ بصلاحيات `0600` في
 `~/.config/opencode-muse-plugin/pc-agent-token`، ولا يُطبع إلا بصمته.
-أعطِ الرمز لمساعدك عبر قناة خاصة، ويُرسَل في ترويسة `x-token`.
+**لا تعطِ الرمز لمساعدك أبدًا**: الاقتران تلقائي (انظر أسفل).
+والعملاء اليدويون يرسلونه في ترويسة `x-token`.
 نقاط الوصول: `GET /ping` و`POST /exec` (PowerShell على Windows و
 `/bin/sh` في غيره) و`POST /read` لقراءة ملف نصي حتى 1 MiB
 و`POST /rotate` لتدوير الرمز وإبطال القديم فورًا.
 أوقفه بـ **Ctrl+C**، ودوّر الرمز عند الحاجة بـ `--rotate-token`.
+
+**الاقتران التلقائي — المساعد يسحبه بنفسه.** عند بدء الخادم يكتب
+ملف اكتشاف `~/.config/opencode-muse-plugin/pc-agent-pairing.json`
+بصلاحيات `0600` فيه المضيف والمنفذ والعنوان و**مسار** ملف الرمز
+فقط — لا قيمة الرمز أبدًا — ويحذفه عند الإيقاف. ويُخبَر النموذج
+بالعنوان والمساعد المحلي تلقائيًا (عنوان ومسارات فقط). يستدعي
+المساعدُ الأداةَ المحلية فتقرأ ملفي الاقتران والرمز على هذا الجهاز
+وتنفذ الطلب المصادق؛ فلا يرى النموذج الرمز الخام ولا يتعامل معه:
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin computer-use ping
+npx opencode-muse-plugin computer-use exec "<command>"
+npx opencode-muse-plugin computer-use read "<path>"
+```
+
+</div>
+
+لتعطيل حقن التعليمات في الموجّه:
+`OPENCODE_MUSE_PLUGIN_COMPUTER_USE=off`.
 
 **نموذج الأمان والمخاطر بصراحة.** الرمز يعني تنفيذًا كاملًا للأوامر
 عن بُعد بصلاحيات مستخدمك: من يملكه ويستطيع الوصول إلى المنفذ يملك

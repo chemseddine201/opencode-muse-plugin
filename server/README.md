@@ -76,8 +76,9 @@ and stored with mode `0600` in
 `~/.config/opencode-muse-plugin/pc-agent-token`
 (on Windows: `%USERPROFILE%\.config\opencode-muse-plugin\pc-agent-token`).
 Only a short fingerprint is printed at startup — never the token
-itself. Read the token from that file and give it to your Muse
-through a private channel only.
+itself. **You never hand the token to your Muse** (see automatic
+pairing below); only give it manually to a tool of your own through
+a private channel if you deliberately choose to.
 
 Options:
 
@@ -92,6 +93,36 @@ Options:
 
 Rotate immediately if the token may have leaked, and restart the
 server if you are unsure who has it.
+
+## Automatic pairing — the assistant pulls it itself
+
+You do not copy or share the token. When the server starts (any
+mode: `node index.js`, `pc-agent`, or `serve --computer-use`) it
+writes a discovery/pairing file, mode `0600`, next to the token:
+`~/.config/opencode-muse-plugin/pc-agent-pairing.json`. It contains
+only host, port, endpoint, and the token file's **path** — never
+the token value — and it is removed when the server stops.
+
+The model prompt is told the endpoint and the helper automatically
+(endpoint + paths only, never the token). The assistant then calls
+the local helper, which reads pairing + token files on this
+machine and makes the authenticated request; the assistant only
+sees the result and never handles the raw token:
+
+```bash
+npx opencode-muse-plugin computer-use ping
+npx opencode-muse-plugin computer-use exec "<command>"
+npx opencode-muse-plugin computer-use read "<path>"
+# standalone folder, same helper:
+node client.js ping
+```
+
+The helper must run where the pairing/token files exist (this
+machine, or a private-network host sharing that config dir) and
+refuses non-private endpoints. Disable prompt injection with
+`OPENCODE_MUSE_PLUGIN_COMPUTER_USE=off`. If the server was killed
+hard, a stale pairing file may remain; the helper then honestly
+fails to connect, and the next start overwrites it.
 
 ## Endpoints
 
@@ -163,6 +194,9 @@ machine, do not run it.
 
 - `index.js` — standalone entry point (`node index.js [--help]`).
 - `pc-agent.js` — the server itself; no imports outside this folder.
+- `pairing.js` — automatic pairing/discovery file + model instruction.
+- `client.js` — local helper (`node client.js ping|exec|read`); reads
+  pairing + token files locally, never prints the token.
 - `package.json` — marks the folder as an ES module so it runs when
   downloaded on its own; `npm start` works, nothing to install.
 - `README.md` / `README.ar.md` — this guide, English and Arabic.
