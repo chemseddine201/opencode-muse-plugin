@@ -8,9 +8,10 @@ you gain is an assistant that can act on your real machine and report
 back, instead of only answering in chat.
 
 **It is never mandatory.** Nothing starts it except you, explicitly.
-The `opencode-muse-plugin` works fully without it; `install`,
-`serve`, and `serve-extend` never start it. If you do not need
-machine access, do not run it at all — that is the safest option.
+The `opencode-muse-plugin` works fully without it; `install` never
+starts it, and `serve`/`serve-extend` start it only with the
+explicit `--computer-use` flag. If you do not need machine access,
+do not run it at all — that is the safest option.
 
 ## Download and run (standalone)
 
@@ -53,9 +54,20 @@ dependencies and nothing to install.
    terminal also stops it. It does not install a service, does not
    start at boot, and leaves nothing running behind.
 
-If you use the plugin, the same server is also available as
-`npx opencode-muse-plugin pc-agent` — identical code, identical
-token file, same automatic host/port.
+If you use the plugin, you do not need a second tool: add
+`--computer-use` to the serve command you already keep open and
+this server runs in the same process — automatic host/port,
+identical code and token file, one **Ctrl+C** stops everything:
+
+```bash
+npx opencode-muse-plugin serve-extend --computer-use
+npx opencode-muse-plugin serve --computer-use
+```
+
+(`--use-computer` alias; `--computer-use-host` /
+`--computer-use-port` override the automatic address only if
+needed.) It is also available alone as
+`npx opencode-muse-plugin pc-agent`.
 
 ## Token
 

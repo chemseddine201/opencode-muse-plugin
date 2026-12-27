@@ -467,9 +467,26 @@ your own computer over your private network: DevTools/browser work,
 inspecting files and logs, running your project's tests, the same way
 the authors use it on their own machine. **What you gain** is a Muse
 that can act on your real machine and report back, instead of only
-answering in chat. **It is never mandatory**: install, `serve`, and
-`serve-extend` never start it, and the plugin works fully without it.
+answering in chat. **It is never mandatory**: install never starts it, and
+`serve`/`serve-extend` start it only with the explicit
+`--computer-use` flag below. The plugin works fully without it.
 Only run it if you want that access.
+
+**One command for everything** — no second tool to run: add
+`--computer-use` to the serve command you already keep open, and the
+pc-agent runs in the same process (automatic host/port, same token,
+same visible logging; one **Ctrl+C** stops everything):
+
+```bash
+npx opencode-muse-plugin serve-extend --computer-use
+# or, without Antigravity extend:
+npx opencode-muse-plugin serve --computer-use
+```
+
+(`--use-computer` is an alias. Override the automatic address only
+if needed: `--computer-use-host <private-ip>` /
+`--computer-use-port <n>`.) Without the flag, `serve` and
+`serve-extend` behave exactly as before and start no command server.
 
 It lives in the independent top-level **`server/` folder**: download
 that folder on its own, put it anywhere on your machine, and run it
@@ -1186,8 +1203,28 @@ Antigravity / Cline┘        │
 مشروعك، بالطريقة نفسها التي يستعمله بها المؤلفون على أجهزتهم.
 **ما تستفيده** هو مساعد يستطيع العمل على جهازك الحقيقي وإبلاغك
 بالنتائج، بدل الاكتفاء بالرد في المحادثة. **وهو ليس إجباريًا أبدًا**:
-لا يبدأه التثبيت ولا `serve` ولا `serve-extend`، وتعمل الإضافة كاملة
-من دونه. لا تشغّله إلا إذا أردت هذا الوصول.
+لا يبدأه التثبيت أبدًا، ولا يبدأه `serve` أو `serve-extend` إلا
+بعلم صريح `--computer-use`، وتعمل الإضافة كاملة من دونه. لا تشغّله
+إلا إذا أردت هذا الوصول.
+
+**أمر واحد لكل شيء** — بلا أداة ثانية: أضف `--computer-use` إلى أمر
+التشغيل الذي تبقيه مفتوحًا أصلًا، فيعمل وكيل الحاسوب في العملية
+نفسها (عنوان ومنفذ تلقائيان، الرمز نفسه، التسجيل الظاهر نفسه،
+و**Ctrl+C** واحد يوقف كل شيء):
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin serve-extend --computer-use
+npx opencode-muse-plugin serve --computer-use
+```
+
+</div>
+
+(الاسم البديل `--use-computer`، والتجاوز عند الحاجة فقط بـ
+`--computer-use-host` / `--computer-use-port`.) وبدون هذا العلم
+يبقى سلوك `serve` و`serve-extend` كما كان تمامًا ولا يبدأ أي خادم
+أوامر.
 
 يعيش الخادم في مجلد مستقل في الأعلى اسمه **`server/`**: نزّل ذلك
 المجلد وحده، وضعه في أي مكان على جهازك، وشغّله مستقلًا بـ Node 18
