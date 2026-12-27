@@ -21,6 +21,7 @@ import {
 } from "./core.js";
 import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { elapsedLabel } from "./progress.js";
+import { formatProgressCounters, newProgressCounters } from "./progress-events.js";
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
@@ -181,6 +182,7 @@ async function streamCompletion(res, body, providerOptions, abortSignal) {
     connection: "keep-alive",
     "x-accel-buffering": "no",
   });
+  res.flushHeaders();
   const send = (delta, finishReason = null) => {
     if (!res.writableEnded) {
       res.write(`data: ${JSON.stringify({
@@ -194,11 +196,13 @@ async function streamCompletion(res, body, providerOptions, abortSignal) {
     () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
     resolveOptions(providerOptions).heartbeatMs,
   );
+  const counters = newProgressCounters();
   try {
     const startedAt = Date.now();
-    const result = await complete(body, providerOptions, abortSignal, (ev) => {
-      send({ reasoning_content: `[${elapsedLabel(startedAt)}] ${ev.text}\n` });
-    });
+    const result = await complete(body,
+      { ...providerOptions, progressCounters: counters }, abortSignal, (ev) => {
+        send({ reasoning_content: `[${elapsedLabel(startedAt)}] ${ev.text}\n` });
+      });
     const choice = completionObject(body, result, providerOptions.env).choices[0];
     if (choice.message.tool_calls) {
       send({
@@ -224,6 +228,8 @@ async function streamCompletion(res, body, providerOptions, abortSignal) {
     }
   } finally {
     stopHeartbeat();
+    // Safe per-turn progress counters: numbers only, no bodies/tokens.
+    console.log(`[muse-proxy] ${formatProgressCounters(counters)}`);
     if (!res.writableEnded) {
       res.write("data: [DONE]\n\n");
       res.end();

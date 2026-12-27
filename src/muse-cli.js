@@ -4,7 +4,10 @@
 // - Never reads, prints, or handles cookies/tokens; auth is muse-cli's job.
 import { spawn } from "node:child_process";
 import { chunkText, extractReplyText, extractSessionId } from "./core.js";
-import { extractProgressEvents, historyBaseline } from "./progress.js";
+import {
+  createLineSplitter, newProgressCounters, subagentStatusLines,
+  watchRowToProgress,
+} from "./progress-events.js";
 
 export class MuseCliError extends Error {
   constructor(message, code) {
@@ -152,11 +155,13 @@ export function resolveOptions(options = {}, env = process.env) {
       ?? (Number.isFinite(heartbeatSeconds) && heartbeatSeconds >= 0
         ? heartbeatSeconds * 1000
         : 15_000),
-    // Real-progress polling of side-chat history during a turn (see
-    // progress.js); 0 disables. Default 5s.
-    progressPollMs: options.progressPollMs
-      ?? (() => { const v = Number(pick("PROGRESS_POLL_SECONDS"));
-        return Number.isFinite(v) && v >= 0 ? v * 1000 : 5_000; })(),
+    // Event-driven real progress during a turn (see progress-events.js):
+    // a watch subscription + event-triggered subagents.status checks.
+    // No polling. OPENCODE_MUSE_PLUGIN_PROGRESS=off disables.
+    progressEnabled: options.progressEnabled
+      ?? (pick("PROGRESS") !== "off"),
+    // Minimum gap between event-triggered subagents.status checks.
+    progressStatusMinGapMs: options.progressStatusMinGapMs ?? 10_000,
     chunkChars: num(options.chunkChars ?? pick("CHUNK_CHARS"), 10000),
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
@@ -165,6 +170,7 @@ export function resolveOptions(options = {}, env = process.env) {
     // restores full-history resend every turn.
     deltaEnabled: options.deltaEnabled ?? options.delta ?? (pick("DELTA") !== "off"),
     env: options.env,
+    progressCounters: options.progressCounters,
     _spawn: options._spawn, // test seam
   };
 }
@@ -212,37 +218,71 @@ async function ensureThread(opts, abortSignal) {
   return threadPromise;
 }
 
-async function readHistoryRaw(opts, threadId, limit, abortSignal) {
-  const res = await runOnce({
-    command: opts.command,
-    args: ["history", ...(threadId ? ["--thread", threadId] : []),
-      "--limit", String(limit), "--raw"],
-    timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
-  });
-  return parseJsonOutput(res, "history");
-}
-
 /**
- * Poll side-chat history while the final send waits, emitting real
- * commentary/presentation events via onProgress({seq,kind,text}).
+ * Event-driven progress while the final send waits (0.9.2). One
+ * long-lived `muse-cli watch` subscription per turn; rows are parsed
+ * on stdout data events. subagents.status is checked only when an
+ * event triggers it (watch start / watch row, throttled, in-flight
+ * guarded) — never on a timer, no polling loops, no added load.
  * Best-effort: any failure just means heartbeat-only progress.
+ * Counters (numbers only) go to opts.progressCounters if provided.
  */
-function startProgressPoller(opts, threadId, baseline, onProgress, abortSignal) {
-  if (!onProgress || !opts.progressPollMs) return () => {};
+function startProgressEvents(opts, threadId, onProgress, abortSignal) {
+  const counters = opts.progressCounters ?? newProgressCounters();
+  if (!onProgress || !opts.progressEnabled) return () => {};
   const seen = new Set();
+  const agentState = new Map();
   let stopped = false;
-  const tick = async () => {
-    if (stopped) return;
-    try {
-      const raw = await readHistoryRaw(opts, threadId, 20, abortSignal);
-      for (const ev of extractProgressEvents(raw, baseline, seen)) {
-        try { onProgress(ev); } catch { /* progress never breaks a turn */ }
-      }
-    } catch { /* older muse-cli without --raw, transient errors: silent */ }
+  let statusInFlight = false;
+  let lastStatusAt = 0;
+  const emit = (ev) => {
+    counters.emitted++;
+    try { onProgress(ev); } catch { /* progress never breaks a turn */ }
   };
-  const timer = setInterval(tick, opts.progressPollMs);
-  timer.unref?.();
-  return () => { stopped = true; clearInterval(timer); };
+  const checkSubagents = async () => {
+    if (stopped || statusInFlight) return;
+    if (Date.now() - lastStatusAt < opts.progressStatusMinGapMs) return;
+    statusInFlight = true;
+    lastStatusAt = Date.now();
+    counters.statusChecks++;
+    try {
+      const res = await runOnce({
+        command: opts.command, args: ["raw", "subagents.status"],
+        timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
+      });
+      const json = parseJsonOutput(res, "subagents.status");
+      for (const ev of subagentStatusLines(json, agentState)) emit(ev);
+    } catch { counters.statusErrors++; /* shape/route unverified: silent */ }
+    finally { statusInFlight = false; }
+  };
+  const splitter = createLineSplitter((line) => {
+    counters.watchRows++;
+    const ev = watchRowToProgress(line, seen);
+    if (ev) emit(ev);
+    void checkSubagents(); // event-triggered, throttled above
+  });
+  let child = null;
+  try {
+    const spec = spawnSpec(opts.command, [
+      "watch", ...(threadId ? ["--thread", threadId] : []),
+      "--timeout", String(opts.timeoutSeconds), "--n", "1000", "--all",
+    ]);
+    child = (opts._spawn ?? spawn)(spec.file, spec.args, {
+      shell: false, windowsHide: true,
+      detached: process.platform !== "win32",
+      env: { ...process.env, ...(opts.env ?? {}) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout?.on("data", (d) => splitter.push(String(d)));
+    child.stderr?.on("data", () => {}); // drain; never log bodies
+    child.on("error", () => { counters.watchErrors++; });
+    child.on("close", () => { splitter.flush(); });
+  } catch { counters.watchErrors++; }
+  void checkSubagents(); // initial state, triggered by turn start
+  return () => {
+    stopped = true;
+    try { child?.kill(); } catch { /* already gone */ }
+  };
 }
 
 /**
@@ -278,15 +318,8 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
     ? `[OpenCode request part ${chunks.length}/${chunks.length} — now act on the complete request assembled from all parts.]\n\n${chunks[chunks.length - 1]}`
     : chunks[0];
   const waitSeconds = Math.max(10, Math.floor(remaining() / 1000) - 5);
-  // Baseline before the final send so only this turn's events surface.
-  let baseline = null;
-  if (onProgress && opts.progressPollMs) {
-    try { baseline = historyBaseline(await readHistoryRaw(opts, threadId, 1, abortSignal)); }
-    catch { baseline = null; /* no baseline: never replay old events */ }
-  }
-  const stopPoller = baseline === null
-    ? () => {}
-    : startProgressPoller(opts, threadId, baseline, onProgress, abortSignal);
+  // Subscribe before the final send so this turn's events are caught.
+  const stopEvents = startProgressEvents(opts, threadId, onProgress, abortSignal);
   let res;
   try {
     res = await runOnce({
@@ -297,7 +330,7 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
       env: opts.env,
       spawnImpl: opts._spawn,
     });
-  } finally { stopPoller(); }
+  } finally { stopEvents(); }
   const json = parseJsonOutput(res, "send");
   const reply = extractReplyText(json);
   if (reply == null) {
