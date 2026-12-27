@@ -26,16 +26,17 @@
 //
 // Nothing here invents progress: no event, no line.
 
-import { elapsedLabel } from "./progress.js";
+import { elapsedLabel, enrichProgressText, redactSecrets } from "./progress.js";
 
-const MAX_TEXT = 300;
+const MAX_TEXT = 500;
 
 function clean(text) {
-  return String(text ?? "")
+  const out = redactSecrets(String(text ?? "")
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
-    .trim()
-    .slice(0, MAX_TEXT);
+    .replace(/\s+/g, " ")
+    .trim());
+  return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT - 1)}…` : out;
 }
 
 /** Incremental NDJSON line splitter for a child process stdout. */
@@ -77,7 +78,17 @@ export function watchRowToProgress(line, seen = new Set()) {
     if (!row || typeof row !== "object") return null;
     const event = typeof row.event === "string" ? row.event : "";
     if (!event || REPLY_EVENTS.has(event)) return null;
-    const text = clean(row.activity_text ?? row.display_text ?? row.text);
+    // Full detail (owner rule 2026-12-28): a vague label alone is
+    // not enough — append tool/task/path/command/query/URL fields
+    // wherever the row carries them (top level, payload, data,
+    // metadata, tool call). A row with details but no label still
+    // emits, from the details alone. Nothing is invented.
+    const p = row.payload && typeof row.payload === "object" ? row.payload : {};
+    const text = enrichProgressText(
+      row.activity_text ?? row.display_text ?? row.text
+        ?? p.display_text ?? p.activity_text,
+      row.data, p.data, row.tool_call, row.toolCall,
+      p.tool_call, p.toolCall, row.metadata, p.metadata, row, p);
     if (!text) return null;
     const key = `${event}:${row.seq ?? ""}:${text}`;
     if (seen.has(key)) return null;
@@ -118,15 +129,20 @@ export function subagentStatusLines(json, state = new Map()) {
       agents.forEach((agent, i) => {
         if (!agent || typeof agent !== "object") return;
         const id = firstString(agent, ["id", "agent_id", "session_id"]) || `#${i}`;
-        const name = firstString(agent, ["name", "label", "title", "task"]);
+        const name = firstString(agent, ["name", "label"]);
         const status = firstString(agent, ["status", "state", "phase"]);
-        if (!name && !status) return;
-        const prev = state.get(id);
-        if (prev === status) return;
-        state.set(id, status);
+        // Full detail: task title, current tool/path/command/query
+        // when the status object carries them.
+        const detail = enrichProgressText("", agent, agent.data,
+          agent.current, agent.activity);
+        if (!name && !status && !detail) return;
+        const signature = `${status}|${detail}`;
+        if (state.get(id) === signature) return;
+        state.set(id, signature);
         const label = name || "subagent";
+        const head = status ? `${label}: ${status}` : `${label} started`;
         out.push({ seq: 0, kind: "subagent", layer: 1,
-          text: clean(status ? `${label}: ${status}` : `${label} started`) });
+          text: clean(detail ? `${head} — ${detail}` : head) });
       });
       return out;
     }

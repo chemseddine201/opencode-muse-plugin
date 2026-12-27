@@ -31,17 +31,110 @@
 // (see doctor --subagents-shape) and is not guessed here.
 
 const MAX_TEXT = 500;
+const MAX_PART = 180;
+
+/**
+ * Progress lines must never carry a secret, even if an event's
+ * detail fields happen to contain one (command lines especially).
+ */
+export function redactSecrets(text) {
+  return String(text ?? "")
+    .replace(/\[credential:[^\]]+\]/gi, "[redacted]")
+    .replace(/\b(authorization\s*:\s*bearer|bearer)\s+[^\s"']+/gi, "$1 [redacted]")
+    .replace(/\b(x-token|api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s"']+)/gi,
+      "$1$2[redacted]")
+    .replace(/([?&](?:token|api[_-]?key|secret|password)=)[^&\s]+/gi, "$1[redacted]");
+}
 
 function clean(text) {
-  return String(text ?? "")
+  const out = redactSecrets(String(text ?? "")
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
-    .trim()
-    .slice(0, MAX_TEXT);
+    .replace(/\s+/g, " ")
+    .trim());
+  return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT - 1)}…` : out;
 }
 
 function field(value) {
   return typeof value === "string" && value.trim() ? clean(value) : "";
+}
+
+// Detail fields an event may carry, in display order. Only values
+// actually present in the event are shown — nothing is invented.
+// Owner rule (2026-12-28): "Checking workspace files" alone is not
+// enough; the line must carry the full detail the event holds
+// (tool, task title, file path, command, query, URL).
+const DETAIL_FIELDS = [
+  ["tool", ["tool_name", "toolName", "tool"]],
+  ["task", ["task_title", "taskTitle", "title", "task"]],
+  ["command", ["command_title", "commandTitle", "command", "cmd"]],
+  ["path", ["file_path", "filePath", "filepath", "path",
+    "filename", "file_name", "fileName", "file"]],
+  ["query", ["search_query", "searchQuery", "query"]],
+  ["url", ["url", "current_site", "currentSite", "site"]],
+  ["detail", ["subtitle", "summary", "description", "detail", "details"]],
+];
+
+function partValue(value) {
+  if (Array.isArray(value)) {
+    const items = value.filter((v) => typeof v === "string" && v.trim())
+      .map((v) => clean(v));
+    if (!items.length) return "";
+    const shown = items.slice(0, 3).join(", ");
+    return items.length > 3 ? `${shown} +${items.length - 3} more` : shown;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return field(value);
+}
+
+/**
+ * Labeled detail parts ("tool: exec", "path: ~/x.js") harvested
+ * from the given event objects (payload, data, metadata, …).
+ * First non-empty value per label wins; duplicates dropped.
+ */
+export function harvestDetails(...objects) {
+  const parts = [];
+  const seenValues = new Set();
+  for (const [label, keys] of DETAIL_FIELDS) {
+    let value = "";
+    for (const obj of objects) {
+      if (!obj || typeof obj !== "object") continue;
+      for (const key of keys) {
+        value = partValue(obj[key]);
+        if (value) break;
+      }
+      // Plural file lists, e.g. files: ["a.js", "b.js"].
+      if (!value && label === "path") {
+        value = partValue(obj.files ?? obj.paths);
+      }
+      if (value) break;
+    }
+    if (!value || seenValues.has(value.toLowerCase())) continue;
+    seenValues.add(value.toLowerCase());
+    const capped = value.length > MAX_PART
+      ? `${value.slice(0, MAX_PART - 1)}…` : value;
+    parts.push({ label, value: capped });
+  }
+  return parts;
+}
+
+/**
+ * Base progress text enriched with every detail the event carries:
+ * "Checking workspace files — tool: read · path: ~/workspace/pc.py".
+ * Parts already contained in the base are not repeated. With no
+ * base, the details alone form the line. Never throws.
+ */
+export function enrichProgressText(base, ...objects) {
+  try {
+    const head = clean(base);
+    const parts = harvestDetails(...objects)
+      .filter((p) => !head.toLowerCase().includes(p.value.toLowerCase()))
+      .map((p) => `${p.label}: ${p.value}`);
+    if (!parts.length) return head;
+    return clean(head ? `${head} — ${parts.join(" · ")}` : parts.join(" · "));
+  } catch {
+    return clean(base);
+  }
 }
 
 /**
@@ -82,13 +175,24 @@ export function presentationDetail(payload) {
         if (summary) parts.push(summary);
         break;
       }
-      case "file": parts.push("file"); break;
-      case "image": parts.push("image"); break;
+      case "file":
+      case "image": {
+        // The filename/path is the detail; bare "file" only when
+        // the event carries nothing more specific.
+        const name = field(d.filename ?? d.file_name ?? d.name
+          ?? d.path ?? d.file_path);
+        parts.push(name || p.kind);
+        break;
+      }
       default: break; // html / voice_options / unknown: L2 text only
     }
     const detail = parts.filter((x) => x && !base.includes(x)).join(" — ");
-    if (!detail) return "";
-    return clean(base ? `${base} — ${detail}` : detail);
+    const head = detail ? (base ? `${base} — ${detail}` : detail) : base;
+    // Full detail: append every other field the event carries
+    // (tool, task title, path, command, query, URL), labeled.
+    const enriched = enrichProgressText(head, d, p, p.metadata);
+    // No verified detail at all: caller falls back to L2 text.
+    return enriched && enriched !== base ? enriched : (detail ? clean(head) : "");
   } catch {
     return "";
   }
@@ -115,7 +219,9 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
       if (ev.event_name === "message.assistant"
           && p.metadata?.message_kind === "commentary") {
         kind = "commentary";
-        text = clean(p.display_text ?? p.content ?? ev.display_text);
+        text = enrichProgressText(
+          p.display_text ?? p.content ?? ev.display_text,
+          p.data, p.metadata, p);
       } else if (ev.event_name === "delta.presentation") {
         kind = "presentation";
         text = presentationDetail(p); // L1 rich detail when verified
