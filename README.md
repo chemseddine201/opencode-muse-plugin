@@ -33,13 +33,13 @@ OpenAI-compatible endpoint.
 | Editors | OpenCode, VS Code, Antigravity, Continue, Cline | Mostly OpenCode |
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.8.8.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.9.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.8.8, or run
+> versions. If you already hit the bug, install/update to 0.8.9, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -328,9 +328,10 @@ our own base-id group (no cloned `thinkingSuffix`), and our entries
 (low/medium/high, distinct display names, one persisted placeholder slot
 each, avoiding deprecated-model enums) carry explicit
 `apiProvider`/`modelProvider`/`tokenizerType`/`supportedMimeTypes` with
-`thinkingLevel` kept in the template's own type (numeric 1/2/3 in the
-real catalog — versions ≤ 0.8.6 wrote `"MEDIUM"` strings, which the hub
-dropped). The installer also sets hub env `CLOUD_CODE_URL` beside
+`thinkingLevel` always written as the int32 value 1/2/3 (since 0.8.9,
+whatever shape the cloned template used — Antigravity rejects the whole
+catalog with `invalid value for int32 field thinkingLevel: "MEDIUM"`
+if a string label is written; versions ≤ 0.8.6 wrote those strings). The installer also sets hub env `CLOUD_CODE_URL` beside
 `jetski.cloudCodeUrl` (IDE ≥ 2.6), backing up any previous value;
 `restore-antigravity` restores/removes both, only when they are still
 ours. Catalog log lines carry the full `upstreamUrl` (detects a hub
@@ -540,14 +541,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.8.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.9.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.8.8 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.9 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`

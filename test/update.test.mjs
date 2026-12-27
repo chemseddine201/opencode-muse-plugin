@@ -17,7 +17,7 @@ test("compareVersions and currentVersion", () => {
   assert.equal(compareVersions("0.5.0", "0.3.9"), 1);
   assert.equal(compareVersions("0.5.0", "0.5.0"), 0);
   assert.equal(compareVersions("0.3.0", "0.5.0"), -1);
-  assert.equal(currentVersion(), "0.8.8");
+  assert.equal(currentVersion(), "0.8.9");
 });
 
 test("fetchLatestVersion handles failure", async () => {
@@ -58,7 +58,7 @@ test("runUpdate installs newer via npx with forwarded flags", async () => {
     });
   assert.equal(result.updated, true);
   assert.deepEqual(calls, [[
-    "-y", "opencode-muse-plugin", "install", "--yes", "--with-antigravity",
+    "-y", "opencode-muse-plugin@0.6.0", "install", "--yes", "--with-antigravity",
   ]]);
 });
 

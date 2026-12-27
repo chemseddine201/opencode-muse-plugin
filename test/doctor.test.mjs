@@ -109,18 +109,45 @@ test("allocation avoids deprecatedModelIds enums; all slots persisted", () => {
   assert.deepEqual(readPlaceholderStates(path), allocatePlaceholders(catalog, 4));
 });
 
-test("string thinkingLevel template keeps string labels", () => {
-  const out = injectExtendModel({
+test("string thinkingLevel template still emits int32 values", () => {
+  // Regression (owner, 2026-12-27): Antigravity rejected the whole
+  // catalog with `invalid value for int32 field thinkingLevel:
+  // "MEDIUM"`. Our entries must never carry a string thinkingLevel,
+  // whatever shape the cloned template used; natives stay untouched.
+  const catalog = {
     models: {
       "gemini-x-medium": { displayName: "G", model: "MODEL_PLACEHOLDER_M16",
-        thinkingLevel: "MEDIUM" },
+        thinkingLevel: "MEDIUM",
+        nested: { thinkingLevel: "HIGH" } },
     },
     defaultAgentModelId: "gemini-x-medium",
     agentModelSorts: [{ groups: [{ modelIds: ["gemini-x-medium"] }] }],
-  });
-  assert.equal(out.models["muse-desktop-low"].thinkingLevel, "LOW");
-  assert.equal(out.models["muse-desktop-medium"].thinkingLevel, "MEDIUM");
-  assert.equal(out.models["muse-desktop-high"].thinkingLevel, "HIGH");
+    groupedModels: {
+      "gemini-x": { displayName: "Gemini X",
+        supportedThinkingLevels: ["LOW", "MEDIUM", "HIGH"],
+        thinkingDisplayName: "Thinking", thinkingSuffix: "-thinking" },
+    },
+  };
+  const out = injectExtendModel(catalog);
+  assert.equal(out.models["muse-desktop"].thinkingLevel, 2);
+  assert.equal(out.models["muse-desktop-low"].thinkingLevel, 1);
+  assert.equal(out.models["muse-desktop-medium"].thinkingLevel, 2);
+  assert.equal(out.models["muse-desktop-high"].thinkingLevel, 3);
+  for (const id of ["muse-desktop", "muse-desktop-low",
+    "muse-desktop-medium", "muse-desktop-high"]) {
+    assert.equal(typeof out.models[id].thinkingLevel, "number", id);
+    assert.equal(out.models[id].nested.thinkingLevel, 3, id);
+  }
+  // supportedThinkingLevels keeps its native string labels, and the
+  // native entry/group/default are byte-identical.
+  assert.deepEqual(out.groupedModels["muse-desktop"]
+    .supportedThinkingLevels, ["LOW", "MEDIUM", "HIGH"]);
+  assert.deepEqual(out.models["gemini-x-medium"],
+    catalog.models["gemini-x-medium"]);
+  assert.deepEqual(out.groupedModels["gemini-x"],
+    catalog.groupedModels["gemini-x"]);
+  assert.equal(out.defaultAgentModelId, "gemini-x-medium");
+  assert.deepEqual(injectExtendModel(out), out);
 });
 
 test("attachments rejected before sending, never silently omitted", async () => {

@@ -10,6 +10,9 @@
 // carry explicit provider/tokenizer/mime fields. thinkingLevel is
 // int32 in the real catalog schema: writing "MEDIUM" strings (as
 // <=0.8.6 did) type-corrupts our entries and the hub drops them.
+// Owner-verified 2026-12-27: a string thinkingLevel makes
+// Antigravity reject the whole catalog (int32 field), so ours is
+// always numeric. supportedThinkingLevels keeps native labels.
 import { MODEL_ID, MODEL_NAME } from "./core.js";
 import {
   allocatePlaceholders, nativeModelCount,
@@ -39,10 +42,7 @@ function countLists(value) {
   return 0;
 }
 
-/**
- * Safe catalog-structure summary for logging: counts only. Never model
- * ids, display names, bodies, headers, or account/project identifiers.
- */
+/** Safe catalog-structure summary for logging: counts only. */
 export function catalogStructure(catalog) {
   const sorts = Array.isArray(catalog?.agentModelSorts)
     ? catalog.agentModelSorts : [];
@@ -83,11 +83,8 @@ function usableTemplate(entry) {
     && entry.disabled !== true && entry.isInternal !== true;
 }
 
-/**
- * Pick the native entry to clone: the default model first (it is by
- * definition picker-visible), then the first sort-listed native, then
- * any usable native. Our own previous entry is never the template.
- */
+/** Template to clone: default, then sort-listed, then any usable
+ * native. Our own previous entry is never the template. */
 function pickTemplate(catalog, modelId) {
   const entries = modelEntries(catalog)
     .filter(({ id }) => id !== modelId && !id?.startsWith(`${modelId}-`));
@@ -101,12 +98,29 @@ function pickTemplate(catalog, modelId) {
 
 const LEVEL_NUMBER = { low: 1, medium: 2, high: 3 };
 
-/** thinkingLevel in the template's own type: numeric stays 1/2/3. */
+/** Our thinkingLevel: always int32 1/2/3 if the template carries
+ * the field (even as a "MEDIUM" string); absent stays absent. */
 function levelValue(template, level) {
-  const current = template?.thinkingLevel;
-  if (typeof current === "number") return LEVEL_NUMBER[level];
-  if (typeof current === "string") return level.toUpperCase();
+  if (template && "thinkingLevel" in template) return LEVEL_NUMBER[level];
   return undefined;
+}
+
+/** Nested cloned thinkingLevel labels -> int32, in place. */
+function normalizeThinkingLevels(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) normalizeThinkingLevels(item);
+  } else if (isObject(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "thinkingLevel" && typeof item === "string") {
+        const numeric = LEVEL_NUMBER[item.toLowerCase()];
+        if (numeric !== undefined) value[key] = numeric;
+        else delete value[key];
+      } else {
+        normalizeThinkingLevels(item);
+      }
+    }
+  }
+  return value;
 }
 
 /** Drop nested cloned fields that still point at a native model. */
@@ -149,14 +163,9 @@ function retargetToSelf(value, refs, modelId, identity) {
   return value;
 }
 
-/**
- * Clone a native entry's shape and retarget it at Muse Desktop.
- * Identity/display/capability fields are set explicitly (add-model
- * recipe); nested fields still pointing at natives are stripped;
- * quotaInfo is omitted (proven fine for custom models; a cloned
- * quota would misreport the native model's fraction as ours).
- * Every overwritten field keeps the template's type.
- */
+/** Clone a native entry, retargeted at Muse Desktop. Explicit
+ * identity fields; native-pointing nested fields stripped;
+ * quotaInfo omitted (a cloned quota would misreport as ours). */
 function buildEntry(template, { modelId, displayName, identity, level = "medium", refs }) {
   const entry = template ? JSON.parse(JSON.stringify(template)) : {};
   delete entry.id;
@@ -167,7 +176,8 @@ function buildEntry(template, { modelId, displayName, identity, level = "medium"
     entry.modelExperiments = retargetToSelf(
       entry.modelExperiments, refs, modelId, identity);
   }
-  const cleaned = refs ? stripNativeRefs(entry, refs) : entry;
+  const cleaned = normalizeThinkingLevels(
+    refs ? stripNativeRefs(entry, refs) : entry);
   cleaned.displayName = displayName;
   cleaned.model = identity;
   cleaned.apiProvider = "API_PROVIDER_GOOGLE_GEMINI";
@@ -206,12 +216,7 @@ function buildEntry(template, { modelId, displayName, identity, level = "medium"
   return cleaned;
 }
 
-/**
- * Reference sets for groupedModels retargeting: native model ids and
- * native placeholder identities (each entry's `model` value), plus our
- * id and allocated slots ([medium, low, high]). Grouped variants may
- * reference models by either form, under unknown field names.
- */
+/** Native ids + placeholder identities for grouped retargeting. */
 function referenceSets(catalog, modelId, identities) {
   const ids = new Set();
   const placeholders = new Set();
@@ -238,12 +243,8 @@ function variantReferencesModel(value, modelId) {
   return referencesAny(value, new Set([modelId]));
 }
 
-/**
- * Rewrite a cloned groupedModels value so every native reference (id
- * or placeholder) becomes ours, collapsing duplicates. Whatever fields
- * the native group carries, ours carries the same fields pointing at
- * us. `level` selects our effort variant id/slot (default medium).
- */
+/** Rewrite a cloned group value: native refs become ours,
+ * duplicates collapse; `level` picks our variant id/slot. */
 function retargetVariantList(value, refs, level = "medium") {
   const variantId = `${refs.modelId}-${level}`;
   const slot = level === "low" ? refs.identities[1]
@@ -273,7 +274,14 @@ function retargetVariantList(value, refs, level = "medium") {
     const out = {};
     for (const [key, item] of Object.entries(value)) {
       out[key] = retargetVariantList(item, refs, level);
-      if (/thinking|effort|level/i.test(key) && typeof out[key] === "string"
+      // thinkingLevel is int32: never emit a string label for it,
+      // even when the cloned native shape used one.
+      if (key === "thinkingLevel" && typeof out[key] === "string") {
+        if (/^(LOW|MEDIUM|HIGH)$/i.test(out[key])) {
+          out[key] = LEVEL_NUMBER[level];
+        } else delete out[key];
+      } else if (/thinking|effort|level/i.test(key)
+        && typeof out[key] === "string"
         && /^(LOW|MEDIUM|HIGH)$/i.test(out[key])) {
         out[key] = level.toUpperCase();
       }
@@ -298,10 +306,7 @@ function collectArrays(value, out = [], depth = 0) {
   return out;
 }
 
-/**
- * In our own cloned group, expand each reference-bearing array into
- * low/medium/high effort variants (own id + own slot per level).
- */
+/** Expand reference arrays into low/medium/high variants. */
 function expandEffortArrays(group, refs) {
   const ourRefs = new Set([refs.modelId, `${refs.modelId}-low`,
     `${refs.modelId}-medium`, `${refs.modelId}-high`, ...refs.identities]);
@@ -361,14 +366,9 @@ function addToDisplayLists(out, modelId, refs, displayName) {
   }
 }
 
-/**
- * Inject Muse Desktop into a fetchAvailableModels catalog WITHOUT
- * touching native models, their order, or any default field. Pure:
- * input untouched, idempotent. Fail closed: with no native models, or
- * no safely allocatable placeholder identity, the catalog is returned
- * unchanged rather than presenting Muse Desktop alone or guessing an
- * identity that may collide with a native one.
- */
+/** Inject Muse Desktop without touching natives/order/defaults.
+ * Pure and idempotent; fail closed (catalog unchanged) with no
+ * natives or no safely allocatable placeholder identity. */
 export function injectExtendModel(catalog, {
   modelId = MODEL_ID, displayName = MODEL_NAME, placeholder = null,
 } = {}) {
@@ -416,11 +416,7 @@ export function injectExtendModel(catalog, {
   return out;
 }
 
-/**
- * Safe post-injection diagnostics for logging: our allocated placeholder,
- * per-group variant counts, whether our id is present in each list type,
- * and our entry's field names only. No native ids, names, or bodies.
- */
+/** Safe post-injection diagnostics: counts/field names only. */
 export function catalogDiagnostics(catalog, modelId = MODEL_ID) {
   const entry = Array.isArray(catalog?.models)
     ? catalog.models.find((m) => m?.id === modelId || m?.modelId === modelId)

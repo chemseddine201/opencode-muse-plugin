@@ -1,6 +1,6 @@
 {
   "name": "opencode-muse-plugin",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "OpenCode Muse plugin: use your personal Muse agent in OpenCode, VS Code and Antigravity via muse-cli — no Muse Code subscription or API key.",
   "license": "MIT",
   "type": "module",

@@ -529,9 +529,9 @@ test("injectExtendModel clones shape, explicit fields, natives byte-identical", 
   assert.deepEqual(out.groupedModels["gemini-x"], catalog.groupedModels["gemini-x"]);
   assert.deepEqual(out.commandModelIds, catalog.commandModelIds);
   assert.deepEqual(out.groupedModels["muse-desktop"].variants, [
-    { modelId: "muse-desktop-low", thinkingLevel: "LOW" },
-    { modelId: "muse-desktop-medium", thinkingLevel: "MEDIUM" },
-    { modelId: "muse-desktop-high", thinkingLevel: "HIGH" }]);
+    { modelId: "muse-desktop-low", thinkingLevel: 1 },
+    { modelId: "muse-desktop-medium", thinkingLevel: 2 },
+    { modelId: "muse-desktop-high", thinkingLevel: 3 }]);
   // tieredModelIds byte-identical (routing, not picker).
   assert.deepEqual(out.tieredModelIds, catalog.tieredModelIds);
   assert.deepEqual(out.webSearchModelIds, ["gemini-x"]);
@@ -631,10 +631,11 @@ test("groupedModels referencing placeholders under unknown fields retarget to us
   // Own group: placeholder refs retargeted, effort variants expanded
   // with one slot per level.
   const own = out.groupedModels["muse-desktop"];
+  // thinkingLevel is int32 even in cloned group members.
   assert.deepEqual(own.members.map((m) => [m.model, m.thinkingLevel]), [
-    [out.models["muse-desktop-low"].model, "LOW"],
-    [out.models["muse-desktop-medium"].model, "MEDIUM"],
-    [out.models["muse-desktop-high"].model, "HIGH"]]);
+    [out.models["muse-desktop-low"].model, 1],
+    [out.models["muse-desktop-medium"].model, 2],
+    [out.models["muse-desktop-high"].model, 3]]);
   assert.deepEqual(own.nested.choices,
     [out.models["muse-desktop-low"].model,
      out.models["muse-desktop-medium"].model,
