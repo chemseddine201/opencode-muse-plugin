@@ -399,3 +399,84 @@ test("prompt injection: endpoint + token-file path, never token value", async ()
     assert.equal(computerUseInstruction(null), null);
   } finally { await agent.close(); }
 });
+
+test("token paths are cwd-independent; relative overrides use config dir", async () => {
+  const { appConfigDir, ensurePcAgentToken } =
+    await import("../server/pc-agent.js");
+  const { pcAgentPairingPath } = await import("../server/pairing.js");
+  const home = tempHome();
+  const before = process.cwd();
+  try {
+    process.chdir(tmpdir());
+    assert.equal(pcAgentTokenPath({}, home),
+      join(home, ".config", "opencode-muse-plugin", "pc-agent-token"));
+    // Relative XDG ignored; relative token/pairing overrides anchored
+    // to the config dir, so any startup folder finds the same files.
+    assert.equal(appConfigDir({ XDG_CONFIG_HOME: "relative" }, home),
+      join(home, ".config", "opencode-muse-plugin"));
+    assert.equal(pcAgentTokenPath({ PC_AGENT_TOKEN_FILE: "tok" }, home),
+      join(home, ".config", "opencode-muse-plugin", "tok"));
+    assert.equal(pcAgentPairingPath({ PC_AGENT_PAIRING_FILE: "pair.json" }, home),
+      join(home, ".config", "opencode-muse-plugin", "pair.json"));
+    const a = ensurePcAgentToken({}, home);
+    process.chdir(home);
+    const b = ensurePcAgentToken({}, home);
+    assert.equal(b.token, a.token);
+    assert.equal(b.created, false);
+  } finally { process.chdir(before); }
+});
+
+test("legacy .pc-agent-token is reused, never silently rotated", async () => {
+  const { ensurePcAgentToken } = await import("../server/pc-agent.js");
+  const { mkdirSync } = await import("node:fs");
+  const home = tempHome();
+  const legacy = "a".repeat(64);
+  mkdirSync(join(home, ".config", "opencode-muse-plugin"), { recursive: true });
+  writeFileSync(join(home, ".config", "opencode-muse-plugin",
+    ".pc-agent-token"), legacy + "\n");
+  const got = ensurePcAgentToken({}, home);
+  assert.equal(got.token, legacy);
+  assert.equal(got.created, false);
+  assert.ok(got.migratedFrom.endsWith(".pc-agent-token"));
+  assert.equal(readFileSync(pcAgentTokenPath({}, home), "utf8").trim(), legacy);
+});
+
+test("self-heal: server adopts token file; helper retries once on 403", async () => {
+  const { runComputerUse } = await import("../server/client.js");
+  const home = tempHome();
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  try {
+    // Token file changed after startup (the reported 403): a client
+    // reading the file must succeed with no owner intervention.
+    const rotated = "b".repeat(64);
+    writeFileSync(pcAgentTokenPath({}, home), rotated + "\n");
+    assert.equal((await call(agent, "/ping", { token: rotated })).status, 200);
+    // Helper: first attempt 403 (stale token), re-reads files, retries.
+    let calls = 0;
+    const fetchImpl = async (url, opts) => {
+      calls++;
+      if (calls === 1) {
+        writeFileSync(pcAgentTokenPath({}, home), "c".repeat(64) + "\n");
+        return { status: 403, json: async () => ({ error: "forbidden" }) };
+      }
+      assert.equal(opts.headers["x-token"], "c".repeat(64));
+      return { status: 200, json: async () => ({ ok: true }) };
+    };
+    const out = [];
+    assert.equal(await runComputerUse(["ping"], {
+      home, env: {}, fetchImpl,
+      stdout: (l) => out.push(l), stderr: () => {},
+    }), 0);
+    assert.equal(calls, 2);
+    // Dead server: precise stale-pairing error, not a bare failure.
+    const errs = [];
+    assert.equal(await runComputerUse(["ping"], {
+      home, env: {},
+      fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+      stdout: () => {}, stderr: (l) => errs.push(l),
+    }), 1);
+    assert.match(errs.join("\n"), /stale pairing \/ server stopped/);
+  } finally { await agent.close(); }
+});
