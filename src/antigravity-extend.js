@@ -209,6 +209,7 @@ export function createExtendServer(options = {}) {
         // reply never reached the UI.
         const wantsStream = url.pathname.endsWith(":streamGenerateContent");
         let stopHeartbeat = () => {};
+        let emitProgress = () => {};
         if (wantsStream) {
           res.writeHead(200, {
             "content-type": "text/event-stream",
@@ -222,8 +223,28 @@ export function createExtendServer(options = {}) {
             role: "assistant", content: "",
           } }] });
           res.write(`data: ${JSON.stringify(opening)}\r\n\r\n`);
+          // Owner-verified 2026-12-27: Antigravity does not render
+          // thought:true parts from this model, and SSE comments are
+          // invisible — progress must be visible text or it is lost.
+          const startedAt = Date.now();
+          let lastProgressAt = startedAt;
+          const visible = (text) => {
+            if (res.writableEnded) return;
+            const frame = { response: { candidates: [{ content: {
+              role: "model", parts: [{ text }],
+            }, index: 0 }] } };
+            res.write(`data: ${JSON.stringify(frame)}\r\n\r\n`);
+          };
+          emitProgress = (text) => { lastProgressAt = Date.now(); visible(text); };
           stopHeartbeat = startHeartbeat(
-            () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
+            () => {
+              if (res.writableEnded) return;
+              res.write(": keep-alive\n\n");
+              if (Date.now() - lastProgressAt >= 30000) {
+                lastProgressAt = Date.now();
+                visible(`[${Math.round((Date.now() - startedAt) / 1000)}s] Still working…\n`);
+              }
+            },
             resolveOptions(options.providerOptions ?? {}).heartbeatMs,
           );
         }
@@ -268,13 +289,8 @@ export function createExtendServer(options = {}) {
         let completion = null;
         let streamError = null;
         try {
-          completion = await readOpenAiCompletion(local, wantsStream ? (text) => {
-            if (res.writableEnded) return;
-            const frame = { response: { candidates: [{ content: {
-              role: "model", parts: [{ text, thought: true }],
-            }, index: 0 }] } };
-            res.write(`data: ${JSON.stringify(frame)}\r\n\r\n`);
-          } : undefined);
+          completion = await readOpenAiCompletion(local,
+            wantsStream ? emitProgress : undefined);
         } catch (e) {
           streamError = e;
         }

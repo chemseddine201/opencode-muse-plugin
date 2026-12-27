@@ -33,13 +33,13 @@ OpenAI-compatible endpoint.
 | Editors | OpenCode, VS Code, Antigravity, Continue, Cline | Mostly OpenCode |
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.9.0.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.9.1.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.9.0, or run
+> versions. If you already hit the bug, install/update to 0.9.1, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -475,7 +475,7 @@ npx opencode-muse-plugin doctor --subagents-shape
 ## Limitations (honest)
 
 - **Buffered streaming**: `muse-cli send` returns the complete reply;
-  there is no token-by-token streaming. Real progress events (0.9.0: commentary/presentation lines from the side chat, with elapsed time) plus heartbeats
+  there is no token-by-token streaming. Real progress events (0.9.1: visible text in Antigravity, since thought parts are not rendered there; 0.9.0: commentary/presentation lines from the side chat, with elapsed time) plus heartbeats
   keep the editor connection open until the final reply, including
   while subagents run. Progress is layered with fallback: rich
   structured presentation detail (e.g. browser-task state/site) when
@@ -564,14 +564,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.9.0.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.9.1.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.9.0 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.9.1 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
