@@ -80,7 +80,7 @@ Usage:
   npx opencode-muse-plugin serve-extend [--computer-use] [options]
   npx opencode-muse-plugin serve [--computer-use] [options]
   npx opencode-muse-plugin pc-agent [options]   (optional, opt-in)
-  npx opencode-muse-plugin computer-use <ping|exec|read> [args]
+  npx opencode-muse-plugin computer-use <status|token-path|ping|exec|read> [args]
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -176,7 +176,7 @@ Other commands:
                        port-forward, Ctrl+C stops. Every command is
                        logged visibly in this terminal. See README
                        "Optional PC-agent server" for the full guide.
-  computer-use <ping|exec|read> [args]
+  computer-use <status|token-path|ping|exec|read> [args]
                        Local helper for the paired pc-agent above.
                        Pairing is automatic: starting pc-agent (or
                        serve --computer-use) writes a discovery file
@@ -188,6 +188,9 @@ Other commands:
                        request — the assistant/model only calls it
                        and never sees or handles the raw token, and
                        the owner never hands the token over.
+                         computer-use status   (fixed token path
+                           + fingerprint, never the value; works
+                           while the server is stopped)
                          computer-use ping
                          computer-use exec "<command>"
                          computer-use read "<path>"

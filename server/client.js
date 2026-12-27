@@ -17,16 +17,58 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { isPrivateBindHost } from "./pc-agent.js";
+import { isPrivateBindHost, pcAgentTokenPath } from "./pc-agent.js";
 import { pcAgentPairingPath, readPairing } from "./pairing.js";
 
-export const COMPUTER_USE_HELP = `Usage: computer-use <ping|exec|read> [args]
+/**
+ * Canonical cached locations (Node/JS only — no Python anywhere in
+ * the user path). Token always lives at ONE fixed per-user path,
+ * pairing next to it; status works even while the server is stopped
+ * so nobody ever searches for the token. Fingerprint only, never
+ * the token value.
+ */
+export function computerUseStatus(env = process.env, home, overrides = {}) {
+  const tokenPath = overrides.tokenPath || pcAgentTokenPath(env, home);
+  const pairingPath = overrides.pairingPath
+    || pcAgentPairingPath(env, home);
+  let fingerprint = null;
+  try {
+    const token = readFileSync(tokenPath, "utf8").trim();
+    if (token) {
+      fingerprint = createHash("sha256").update(token)
+        .digest("hex").slice(0, 12);
+    }
+  } catch { /* not generated yet */ }
+  const pairing = readPairing(env, home, pairingPath);
+  return {
+    tokenPath,
+    tokenExists: fingerprint !== null,
+    tokenFingerprint: fingerprint,
+    pairingPath,
+    pairing: pairing ? {
+      endpoint: pairing.endpoint,
+      host: pairing.host,
+      port: pairing.port,
+      pid: pairing.pid ?? null,
+      startedAt: pairing.startedAt ?? null,
+      tokenFile: pairing.tokenFile,
+      fingerprintMatches: pairing.tokenFingerprint
+        ? pairing.tokenFingerprint === fingerprint : null,
+    } : null,
+  };
+}
+
+export const COMPUTER_USE_HELP = `Usage: computer-use <status|token-path|ping|exec|read> [args]
 
 Local helper for the paired pc-agent server (opt-in, see
 server/README.md). Reads the pairing + token files from the plugin
 config dir on this machine; the token is never printed and the
 owner never has to hand it to the assistant.
 
+  computer-use status          Canonical token/pairing paths +
+                               fingerprint (never the token value);
+                               works while the server is stopped.
+  computer-use token-path      Print only the fixed token file path.
   computer-use ping            Check the paired server answers.
   computer-use exec "<cmd>"    Run a command on the paired computer.
   computer-use read "<path>"   Read a UTF-8 file from it.
@@ -60,6 +102,12 @@ export async function runComputerUse(argv = [], overrides = {}) {
   if (!command || command === "--help" || command === "-h") {
     out(COMPUTER_USE_HELP);
     return command ? 0 : 2;
+  }
+  if (command === "status" || command === "token-path") {
+    const status = computerUseStatus(env, overrides.home, overrides);
+    out(command === "token-path"
+      ? status.tokenPath : JSON.stringify(status, null, 2));
+    return 0;
   }
   if (!["ping", "exec", "read"].includes(command)) {
     err(`Unknown computer-use command: ${command} (try --help)`);

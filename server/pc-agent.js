@@ -440,10 +440,7 @@ export async function startPcAgent(options = {}) {
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : firstPort;
   // Automatic pairing: discovery file (host/port/token-file PATH,
-  // never the token) so local tooling and the model prompt find
-  // this server without the owner handing over the token. Removed
-  // on close — via the server "close" event, so every shutdown
-  // path (agent.close, closeServers, Ctrl+C) cleans it up.
+  // never the token); removed on server close (every shutdown path).
   const pairing = buildPairing({
     host, port, tokenPath, tokenFingerprint: tokenFingerprint(token),
   });
@@ -452,6 +449,9 @@ export async function startPcAgent(options = {}) {
   server.once("close", () => {
     removePairing({ port }, options.env, options.home, options.pairingPath);
   });
+  log(`[pc-agent] token cached at ${tokenPath} (fingerprint `
+    + `${tokenFingerprint(token)}); pairing ${pairingPath}; `
+    + "query: computer-use status");
   return {
     server,
     host,
