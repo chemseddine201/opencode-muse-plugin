@@ -53,6 +53,20 @@ OpenAI-compatible endpoint.
 > muse.ai's internal gateway via `muse-cli`, which can change or break
 > at any time.
 
+## Unreleased (branch: turn-completion fix + optional PC-agent)
+
+- **Turn-completion fix**: if your Muse writes an intermediate message
+  while subagents keep working in the background, the editor turn no
+  longer closes on that first message and orphans the final report in
+  the side chat. The plugin now collects every assistant reply in the
+  turn (including push-classified final reports), extends its quiet
+  deadline on watch activity events, and only closes after
+  `subagents.status` reads empty plus a short final quiet — event-driven,
+  no polling loops. Normal turns with no subagents gain no latency.
+  Opt out with `OPENCODE_MUSE_PLUGIN_TURN_COLLECT=off`.
+- **Optional PC-agent server** (opt-in, see below): let your Muse run
+  commands on your own computer over your private network.
+
 ## Quick install
 
 One command installs and links everything (OpenCode, VS Code, Continue,
@@ -445,6 +459,58 @@ instead of growing with the whole history every turn. Replies are still
 buffered (no token streaming). Disable with
 `OPENCODE_MUSE_PLUGIN_DELTA=off` to restore full-history resend.
 
+## Optional PC-agent server (opt-in)
+
+**What it is for.** If you choose to run it, this small server lets
+your Muse — or any tool you give its token to — execute commands on
+your own computer over your private network: DevTools/browser work,
+inspecting files and logs, running your project's tests, the same way
+the authors use it on their own machine. **What you gain** is a Muse
+that can act on your real machine and report back, instead of only
+answering in chat. **It is never mandatory**: install, `serve`, and
+`serve-extend` never start it, and the plugin works fully without it.
+Only run it if you want that access.
+
+```bash
+npx opencode-muse-plugin pc-agent
+```
+
+That binds `127.0.0.1:8790` (loopback only). To reach it from your
+Muse over Tailscale or your LAN, bind that private address explicitly:
+
+```bash
+npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
+```
+
+On first run a per-install token (32 random bytes) is generated and
+stored mode `0600` in `~/.config/opencode-muse-plugin/pc-agent-token`;
+only its fingerprint is printed. Give the token to your Muse through
+a private channel. Clients send it as the `x-token` header:
+
+```bash
+curl -H "x-token: <token>" http://<host>:8790/ping
+curl -H "x-token: <token>" -H "Content-Type: application/json" \
+  -d '{"cmd":"echo hello"}' http://<host>:8790/exec
+```
+
+Endpoints: `GET /ping`, `POST /exec` (`{"cmd": "...", "timeoutMs": 120000}`;
+PowerShell on Windows, `/bin/sh` elsewhere), `POST /rotate` (returns a
+new token over the authenticated channel; the old one dies instantly).
+Stop it with **Ctrl+C**. Rotate any time with `--rotate-token` on
+startup or `POST /rotate`.
+
+**Security model and risks, honestly.** The token is full remote code
+execution as your OS user: anyone who has it and can reach the port
+owns your machine. Therefore the server refuses `0.0.0.0`, public
+IPs, and arbitrary hostnames — loopback, private LAN, and Tailscale
+(CGNAT) addresses only. Never port-forward it; private network/VPN
+only. Token comparison is timing-safe, auth failures are
+rate-limited, body/output/timeout/concurrency are capped, there are
+no CORS headers, and **every command is logged visibly in the server
+terminal** so you always see what ran. If the token may have leaked,
+rotate it and restart. If you do not need machine access, do not run
+it at all — that is the safest option.
+
 ## Doctor
 
 Read-only health checks (Node, muse-cli presence/version/login, OpenCode,
@@ -477,7 +543,11 @@ npx opencode-muse-plugin doctor --subagents-shape
 - **Buffered streaming**: `muse-cli send` returns the complete reply;
   there is no token-by-token streaming. Real progress events (0.9.2: event-driven watch subscription + subagent status changes, no polling; visible text in Antigravity, reasoning deltas in OpenCode) plus heartbeats
   keep the editor connection open until the final reply, including
-  while subagents run. Progress is layered with fallback: rich
+  while subagents run. On this branch the turn also stays open past an
+  intermediate message until subagents finish and the final report
+  is collected (quiet deadline + `subagents.status` guard); if the
+  status shape is unrecognized, a longer quiet fallback applies and
+  the absolute turn timeout still ends the turn with what was collected. Progress is layered with fallback: rich
   structured presentation detail (e.g. browser-task state/site) when
   present, else our own history-based standard progress lines, else
   heartbeat ticks — a changed structure degrades the detail, never
@@ -505,7 +575,10 @@ npx opencode-muse-plugin doctor --subagents-shape
 | `OPENCODE_MUSE_PLUGIN_MUSE_CLI` | `muse-cli` | Path/name of the muse-cli binary |
 | `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `1800` | Per-turn timeout (long subagent turns included) |
 | `OPENCODE_MUSE_PLUGIN_HEARTBEAT_SECONDS` | `15` | Streaming progress heartbeat interval; `0` disables |
-| `OPENCODE_MUSE_PLUGIN_PROGRESS_POLL_SECONDS` | `5` | Poll side-chat history for real progress events (commentary/presentations) during a turn; `0` disables |
+| `OPENCODE_MUSE_PLUGIN_PROGRESS` | on | `off` = no event-driven progress (heartbeat only) |
+| `OPENCODE_MUSE_PLUGIN_TURN_COLLECT` | on | `off` = old first-reply-only behavior (final report can be orphaned) |
+| `OPENCODE_MUSE_PLUGIN_TURN_QUIET_SECONDS` | `10` | Quiet after last activity before turn-completion checks |
+| `OPENCODE_MUSE_PLUGIN_TURN_UNKNOWN_QUIET_SECONDS` | `120` | Quiet required when subagents.status shape is unknown and background work was seen |
 | `OPENCODE_MUSE_PLUGIN_CHUNK_CHARS` | `10000` | Max chars per `muse-cli send` chunk |
 | `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | Reuse a specific muse.ai side-chat id |
 | `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | `1` = use main chat (pollutes it) |
@@ -1089,6 +1162,52 @@ Antigravity / Cline┘        │
 الجلسة، بدل أن ينمو مع السجل بأكمله في كل جولة. وتبقى الردود
 مُجمَّعة (لا يوجد بث للرموز). ويمكن التعطيل بتعيين
 `OPENCODE_MUSE_PLUGIN_DELTA=off` لاستعادة إعادة إرسال السجل الكامل.
+
+## خادم وكيل الحاسوب الاختياري (باختيار صريح)
+
+**الهدف منه.** إذا اخترت تشغيله، يتيح هذا الخادم الصغير لمساعدك Muse —
+أو لأي أداة تعطيها رمزه — تنفيذ الأوامر على حاسوبك عبر شبكتك الخاصة:
+أعمال DevTools والمتصفح، وفحص الملفات والسجلات، وتشغيل اختبارات
+مشروعك، بالطريقة نفسها التي يستعمله بها المؤلفون على أجهزتهم.
+**ما تستفيده** هو مساعد يستطيع العمل على جهازك الحقيقي وإبلاغك
+بالنتائج، بدل الاكتفاء بالرد في المحادثة. **وهو ليس إجباريًا أبدًا**:
+لا يبدأه التثبيت ولا `serve` ولا `serve-extend`، وتعمل الإضافة كاملة
+من دونه. لا تشغّله إلا إذا أردت هذا الوصول.
+
+<div dir="ltr">
+
+```bash
+npx opencode-muse-plugin pc-agent
+npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
+```
+
+</div>
+
+يرتبط افتراضيًا بـ `127.0.0.1:8790` (الجهاز نفسه فقط). وعند أول تشغيل
+يُولَّد رمز خاص بتثبيتك (32 بايت عشوائيًا) ويُحفظ بصلاحيات `0600` في
+`~/.config/opencode-muse-plugin/pc-agent-token`، ولا يُطبع إلا بصمته.
+أعطِ الرمز لمساعدك عبر قناة خاصة، ويُرسَل في ترويسة `x-token`.
+نقاط الوصول: `GET /ping` و`POST /exec` (PowerShell على Windows و
+`/bin/sh` في غيره) و`POST /rotate` لتدوير الرمز وإبطال القديم فورًا.
+أوقفه بـ **Ctrl+C**، ودوّر الرمز عند الحاجة بـ `--rotate-token`.
+
+**نموذج الأمان والمخاطر بصراحة.** الرمز يعني تنفيذًا كاملًا للأوامر
+عن بُعد بصلاحيات مستخدمك: من يملكه ويستطيع الوصول إلى المنفذ يملك
+جهازك. لذلك يرفض الخادم `0.0.0.0` والعناوين العامة وأسماء المضيفين
+العشوائية، ولا يقبل إلا عناوين الجهاز نفسه والشبكة الخاصة وTailscale.
+لا تعرّضه للإنترنت أبدًا (لا إعادة توجيه للمنفذ)؛ شبكة خاصة أو VPN
+فقط. مقارنة الرمز آمنة زمنيًا، ومحاولات المصادقة الفاشلة محدودة
+المعدل، وحجم الطلب والمخرجات والمهلة والتزامن كلها محدودة، ولا توجد
+ترويسات CORS، و**كل أمر يُسجَّل ظاهرًا في نافذة الخادم** لترى دائمًا ما
+نُفِّذ. إذا شككت في تسرب الرمز فدوّره وأعد التشغيل. وإذا لم تحتج
+الوصول إلى الجهاز فلا تشغّله أصلًا، فذلك هو الخيار الأسلم.
+
+وفي هذا الفرع أيضًا إصلاح إكمال الدور: إذا كتب مساعدك رسالة
+وسيطة بينما تواصل الوكلاء الفرعيون العمل في الخلفية، لا يُغلَق دور
+المحرر على تلك الرسالة الأولى ولا يضيع التقرير النهائي في المحادثة
+الجانبية؛ بل تُجمَع كل ردود الدور حتى تفرغ حالة الوكلاء الفرعيين
+ويمر هدوء أخير قصير، بلا حلقات استطلاع. يمكن إيقافه بـ
+`OPENCODE_MUSE_PLUGIN_TURN_COLLECT=off`.
 
 ## الإعداد (متغيرات البيئة)
 
