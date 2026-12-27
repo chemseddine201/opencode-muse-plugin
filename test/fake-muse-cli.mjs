@@ -28,7 +28,17 @@ if (args[0] === "history") {
   console.log(JSON.stringify({ chat_events: limit === 1 ? all.slice(0, 1) : all }));
   process.exit(0);
 }
-if (args[0] === "send") {
+if (args[0] === "watch") {
+  // Live NDJSON rows, flushed per event like real muse-cli watch.
+  console.log(JSON.stringify({ event: "agent.status", seq: 11,
+    activity_text: "Started 2 subagents" }));
+  console.log(JSON.stringify({ event: "delta.text_append", seq: 12,
+    text: "partial reply must not leak" }));
+  setTimeout(() => process.exit(0), 300);
+} else if (args[0] === "raw" && args[1] === "subagents.status") {
+  console.log(JSON.stringify({ running: 2 }));
+  process.exit(0);
+} else if (args[0] === "send") {
   const waitIdx = args.indexOf("--wait");
   const wait = waitIdx !== -1 ? Number(args[waitIdx + 1]) : 0;
   if (mode === "authfail") {

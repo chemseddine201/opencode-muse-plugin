@@ -171,6 +171,11 @@ test("extend proxy: catalog forwarded with OAuth, injected; native passthrough; 
     const text = await ours.text();
     assert.match(text, /^data: /);
     assert.match(text, /from muse/);
+    // 0.9.2: opening frame carries NO finishReason; only final STOP.
+    const frames = text.split("\r\n\r\n").filter((f) => f.startsWith("data: "))
+      .map((f) => JSON.parse(f.slice(6)));
+    assert.equal(frames[0].response.candidates[0].finishReason, undefined);
+    assert.equal(frames.at(-1).response.candidates[0].finishReason, "STOP");
     const localCall = calls.find((c) => c.url.includes("127.0.0.1:8787"));
     assert.equal(localCall.init.headers.authorization, "Bearer tok");
     assert.equal(JSON.parse(localCall.init.body).model, "muse-desktop");

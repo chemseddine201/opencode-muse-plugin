@@ -19,7 +19,7 @@ const slowOptions = {
   threadId: "fake-thread-123",
   timeoutSeconds: 30,
   heartbeatMs: 50,
-  env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "600" },
+  env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "2000" },
 };
 
 async function listen(server) {
@@ -61,7 +61,7 @@ test("proxy stream: first byte + heartbeats long before slow reply, reply intact
       if (firstByteAt === null) firstByteAt = Date.now() - t0;
       text += decoder.decode(value, { stream: true });
     }
-    assert.ok(firstByteAt < 300, `first byte took ${firstByteAt}ms, reply needs ~600ms`);
+    assert.ok(firstByteAt < 1000, `first byte took ${firstByteAt}ms, reply needs ~2000ms`);
     assert.match(text, /: keep-alive/);
     assert.match(text, /slow reply/);
     assert.match(text, /data: \[DONE\]/);
@@ -118,7 +118,7 @@ test("extend stream: heartbeat reaches Antigravity before slow local reply", asy
       if (firstByteAt === null) firstByteAt = Date.now() - t0;
       text += decoder.decode(value, { stream: true });
     }
-    assert.ok(firstByteAt < 300, `first byte took ${firstByteAt}ms, reply needs ~600ms`);
+    assert.ok(firstByteAt < 1000, `first byte took ${firstByteAt}ms, reply needs ~2000ms`);
     assert.match(text, /: keep-alive/);
     assert.match(text, /from muse/);
   } finally {
@@ -142,7 +142,7 @@ test("language model stream: reasoning heartbeat before slow reply", async () =>
   }
   const firstReasoning = parts.findIndex((p) => p.type === "reasoning-delta");
   const firstText = parts.findIndex((p) => p.type === "text-delta");
-  assert.ok(firstReasoning !== -1 && times[firstReasoning] < 300);
+  assert.ok(firstReasoning !== -1 && times[firstReasoning] < 1000);
   assert.ok(parts.filter((p) => p.type === "reasoning-delta").length >= 2);
   assert.ok(firstText > firstReasoning);
   assert.match(parts[firstText].delta, /slow reply/);

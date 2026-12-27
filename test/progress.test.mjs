@@ -27,24 +27,29 @@ test("extract: commentary+presentation only, ordered, deduped, baseline respecte
   assert.equal(elapsedLabel(0, 125_000), "2m 05s");
 });
 
-test("sendToMuse polls history and emits progress during slow turn", async () => {
+test("sendToMuse emits event-driven progress during slow turn (no polling)", async () => {
   _resetThreadCache();
   const events = [];
+  const counters = { watchRows: 0, emitted: 0, statusChecks: 0,
+    statusErrors: 0, watchErrors: 0 };
   const { text } = await sendToMuse("hello", {
     command: fake, threadId: "fake-thread-123", timeoutSeconds: 30,
-    progressPollMs: 50,
-    env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "400" },
+    progressCounters: counters, progressStatusMinGapMs: 0,
+    env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "1500" },
   }, undefined, (ev) => events.push(ev.text));
   assert.equal(text, "slow reply");
-  assert.deepEqual(events, ["Started 2 subagents", "2 subagents running"]);
+  assert.deepEqual([...events].sort(),
+    ["2 subagents running", "Started 2 subagents"]);
+  assert.ok(counters.watchRows >= 2 && counters.emitted === 2);
+  assert.ok(counters.statusChecks >= 1 && counters.statusErrors === 0);
 });
 
 test("OpenCode stream: real progress lines in reasoning part before reply", async () => {
   _resetThreadCache();
   const model = createLanguageModel("muse-desktop", {
     command: fake, threadId: "fake-thread-123", timeoutSeconds: 30,
-    heartbeatMs: 10_000, progressPollMs: 50,
-    env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "400" },
+    heartbeatMs: 10_000, progressStatusMinGapMs: 0,
+    env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "1500" },
   });
   const { stream } = await model.doStream({
     prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
