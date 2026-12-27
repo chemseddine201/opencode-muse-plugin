@@ -8,8 +8,9 @@
 // computer over your private network — e.g. DevTools/browser work,
 // file and log inspection, running your project's tests — the same
 // way the plugin authors use it on their own machine. Nobody is
-// forced to run it: install/serve/serve-extend never start it, and
-// the plugin works fully without it.
+// forced to run it: install never starts it, and serve/serve-extend
+// start it only with the explicit --computer-use flag (same process,
+// one Ctrl+C stops everything). The plugin works fully without it.
 //
 // Security model, honestly: the bearer token IS full remote code
 // execution as your OS user. Anyone who has the token AND can reach

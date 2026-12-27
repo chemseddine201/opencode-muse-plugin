@@ -72,20 +72,76 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
+function logPcAgent(agent) {
+  console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
+    + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
+  console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
+  console.log("WARNING: the token is full remote code execution as your user.");
+  console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
+  console.log("Every command will be logged visibly below.");
+}
+
+/**
+ * Opt-in only: start the pc-agent server in this same process when
+ * --computer-use was given to serve/serve-extend. Without the flag
+ * returns null and starts nothing. Host/port automatic unless
+ * --computer-use-host/--computer-use-port override them.
+ */
+export async function maybeStartComputerUse(opts, overrides = {}) {
+  if (!opts?.computerUse) return null;
+  const startPcAgent = overrides.startPcAgent
+    ?? (await import("./pc-agent.js")).startPcAgent;
+  const agent = await startPcAgent({
+    host: opts.computerUseHost ?? undefined,
+    port: opts.computerUsePort ?? undefined,
+    rotateToken: opts.rotateToken,
+    env: overrides.env,
+    home: overrides.home,
+    log: overrides.log,
+  });
+  if (!overrides.quiet) logPcAgent(agent);
+  return agent;
+}
+
+/** Close HTTP servers (proxy/extend/pc-agent) together. */
+export async function closeServers(servers) {
+  await Promise.all((servers ?? []).filter(Boolean).map((entry) => {
+    const server = entry.server ?? entry;
+    try { server.closeAllConnections?.(); } catch { /* already closed */ }
+    return new Promise((resolve) => {
+      try { server.close(() => resolve()); } catch { resolve(); }
+    });
+  }));
+}
+
+// One Ctrl+C stops the combined process: close every server, then exit.
+function installShutdown(servers) {
+  process.once("SIGINT", async () => {
+    console.log("\nStopping (proxy + pc-agent)...");
+    await closeServers(servers);
+    process.exit(0);
+  });
+}
+
 async function serveMain(opts) {
   const { startProxy } = await import("./proxy.js");
   const { MODEL_ID } = await import("./core.js");
+  let proxy;
   try {
-    const { port, tokenPath } = await startProxy({ port: opts.port ?? undefined });
+    proxy = await startProxy({ port: opts.port ?? undefined });
+    const { port, tokenPath } = proxy;
     console.log(`opencode-muse-plugin proxy listening on http://127.0.0.1:${port}/v1`);
     console.log(`Model: ${MODEL_ID}  |  Auth: Bearer token from ${tokenPath ?? "OPENCODE_MUSE_PLUGIN_TOKEN"}`);
     console.log("Localhost only. Keep the token private; Ctrl+C to stop.");
+    const agent = await maybeStartComputerUse(opts);
+    if (agent) installShutdown([proxy, agent]);
     import("./update.js")
       .then(({ checkForUpdateNotice }) => checkForUpdateNotice({}))
       .catch(() => {});
     return 0; // server keeps the process alive
   } catch (e) {
-    console.error(`Failed to start proxy: ${e.message}`);
+    if (proxy) await closeServers([proxy]);
+    console.error(`Failed to start proxy${opts.computerUse ? " + pc-agent" : ""}: ${e.message}`);
     return 1;
   }
 }
@@ -94,9 +150,11 @@ async function serveExtendMain(opts) {
   const { startProxy } = await import("./proxy.js");
   const { startExtendProxy } = await import("./antigravity-extend.js");
   const { MODEL_ID } = await import("./core.js");
+  let proxy;
+  let extend;
   try {
-    const proxy = await startProxy({ port: opts.port ?? undefined });
-    const extend = await startExtendProxy({
+    proxy = await startProxy({ port: opts.port ?? undefined });
+    extend = await startExtendProxy({
       token: proxy.token, proxyPort: proxy.port, port: opts.extendPort ?? undefined,
     });
     console.log(`opencode-muse-plugin proxy listening on http://127.0.0.1:${proxy.port}/v1`);
@@ -106,12 +164,15 @@ async function serveExtendMain(opts) {
     console.log("Localhost only. Keep this running while Antigravity is open; Ctrl+C to stop.");
     console.log("Safe request logs below: method/path/status/upstream/native count/catalog counts only; no tokens or bodies.");
     console.log("Undo extend mode with: npx opencode-muse-plugin restore-antigravity");
+    const agent = await maybeStartComputerUse(opts);
+    if (agent) installShutdown([proxy, extend, agent]);
     import("./update.js")
       .then(({ checkForUpdateNotice }) => checkForUpdateNotice({}))
       .catch(() => {});
     return 0; // servers keep the process alive
   } catch (e) {
-    console.error(`Failed to start extend proxies: ${e.message}`);
+    await closeServers([proxy, extend]);
+    console.error(`Failed to start extend proxies${opts.computerUse ? " + pc-agent" : ""}: ${e.message}`);
     return 1;
   }
 }
@@ -124,12 +185,7 @@ async function pcAgentMain(opts) {
       port: opts.port ?? undefined,
       rotateToken: opts.rotateToken,
     });
-    console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
-      + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
-    console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
-    console.log("WARNING: the token is full remote code execution as your user.");
-    console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
-    console.log("Every command will be logged visibly below.");
+    logPcAgent(agent);
     return 0; // server keeps the process alive
   } catch (e) {
     console.error(`Failed to start pc-agent: ${e.message}`);

@@ -26,7 +26,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -53,6 +53,11 @@ export function parseArgs(argv) {
     else if (a === "--host") opts.host = args[++i] ?? null;
     else if (a.startsWith("--host=")) opts.host = a.slice("--host=".length);
     else if (a === "--rotate-token") opts.rotateToken = true;
+    else if (a === "--computer-use" || a === "--use-computer") opts.computerUse = true;
+    else if (a === "--computer-use-host") opts.computerUseHost = args[++i] ?? null;
+    else if (a.startsWith("--computer-use-host=")) opts.computerUseHost = a.slice("--computer-use-host=".length);
+    else if (a === "--computer-use-port") opts.computerUsePort = Number(args[++i]);
+    else if (a.startsWith("--computer-use-port=")) opts.computerUsePort = Number(a.slice("--computer-use-port=".length));
     else throw new Error(`Unknown argument: ${a} (try --help)`);
   }
   return opts;
@@ -65,7 +70,8 @@ Usage:
   npx opencode-muse-plugin update [options]
   npx opencode-muse-plugin doctor
   npx opencode-muse-plugin restore-antigravity [options]
-  npx opencode-muse-plugin serve-extend [options]
+  npx opencode-muse-plugin serve-extend [--computer-use] [options]
+  npx opencode-muse-plugin serve [--computer-use] [options]
   npx opencode-muse-plugin pc-agent [options]   (optional, opt-in)
   opencode-muse-plugin [install] [options]
 
@@ -125,19 +131,33 @@ Other commands:
                        it and re-link all editors. If already current,
                        re-runs install to refresh editor links. Accepts the
                        same options as install (forwarded).
-  serve [--port <n>]   Start the local OpenAI-compatible proxy on 127.0.0.1
+  serve [--port <n>] [--computer-use]
+                       Start the local OpenAI-compatible proxy on 127.0.0.1
                        (GET /v1/models, POST /v1/chat/completions).
-  serve-extend         Start BOTH the OpenAI proxy and the Antigravity
+  serve-extend [--computer-use]
+                       Start BOTH the OpenAI proxy and the Antigravity
                        extend proxy (127.0.0.1). Required while Antigravity
                        uses --extend-antigravity. Accepts --port and
                        --extend-port. Prints safe request logs
                        (method/path/status/upstream/native count only).
+  --computer-use       With serve / serve-extend ONLY: also start the
+                       optional pc-agent command server IN THE SAME
+                       process, so one command runs everything and
+                       Ctrl+C stops everything. Alias: --use-computer.
+                       Opt-in: without this flag serve never starts it.
+                       Host/port automatic (Tailscale else 127.0.0.1;
+                       8790 or next free, printed); override only if
+                       needed with --computer-use-host <private-ip> /
+                       --computer-use-port <n>. Same token, same
+                       warnings as pc-agent below: the token is full
+                       remote code execution; private network only.
   pc-agent [--host <ip>] [--port <n>] [--rotate-token]
                        OPTIONAL, opt-in only: start a small authenticated
                        command server on THIS computer so your Muse can
                        run commands here over your private network
                        (DevTools/browser work, files, logs, tests).
-                       Never started by install/serve; the plugin works
+                       Never started by install, nor by serve/serve-extend
+                       without --computer-use; the plugin works
                        fully without it. Host/port automatic by
                        default (Tailscale if present, else 127.0.0.1;
                        port 8790 or next free, printed at startup);
