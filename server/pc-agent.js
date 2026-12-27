@@ -1,21 +1,14 @@
 // Optional PC-agent server (unreleased branch) — OPT-IN ONLY.
-// Standalone: this folder can be downloaded on its own and run with
-// `node index.js` (Node >= 18, zero dependencies). The plugin CLI
-// `opencode-muse-plugin pc-agent` re-exports this same module.
-//
+// Standalone: `node index.js` (Node >= 18, zero dependencies); the
+// plugin CLI `opencode-muse-plugin pc-agent` re-exports this module.
 // Security: token = full RCE as your user. Host/port automatic
-// (Tailscale else loopback, 8790+); explicit --host is private-only,
-// never 0.0.0.0/public. Never port-forward; Tailscale/VPN/LAN only.
-// - Token: 32 random bytes generated per install, stored mode 0600
-//   in the plugin config dir, compared timing-safe (SHA-256 digests).
-//   Only a short fingerprint is ever printed. Rotate with
-//   --rotate-token or POST /rotate if it may have leaked.
-// - Every command is logged visibly in this terminal (timestamp,
-//   remote address, command). Ctrl+C stops the server immediately.
-// - Body/output/timeout/concurrency caps; auth failures are
-//   rate-limited; no CORS headers; JSON only.
-// This is a generic refactor of the authors' private muse-server.js:
-// no personal token, paths, IPs, or hostnames are baked in.
+// (Tailscale else loopback, 8790+); --host private-only, never
+// 0.0.0.0/public. Never port-forward; Tailscale/VPN/LAN only.
+// Token: 32 random bytes per install, mode 0600 in the config dir,
+// timing-safe compare, fingerprint-only printing; rotate with
+// --rotate-token or POST /rotate. Every command is logged visibly;
+// Ctrl+C stops. Body/output/timeout/concurrency caps, auth-failure
+// rate limit, no CORS, JSON only. No personal data baked in.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
@@ -44,9 +37,7 @@ const MAX_CONCURRENT = 4;
 const AUTH_FAIL_LIMIT = 10;
 const AUTH_FAIL_WINDOW_MS = 60_000;
 
-// Same location the plugin has always used, computed locally so this
-// folder has no imports outside itself. Override with the
-// PC_AGENT_TOKEN_FILE env var or the --token-file CLI flag.
+// Plugin config dir, computed locally (no imports outside folder).
 export function appConfigDir(env = process.env, home = homedir()) {
   // Path-independent: a relative XDG_CONFIG_HOME is ignored (per XDG
   // spec) so the token location never depends on the startup cwd.
@@ -92,27 +83,31 @@ function readTokenFile(path) {
   } catch { return null; }
 }
 
-// Legacy token locations (pre-pairing muse-server kept
-// `.pc-agent-token` beside itself / in the config dir). Reused,
-// never silently rotated, so old clients keep working.
-export function legacyTokenPaths(env = process.env, home = homedir()) {
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
-  return [
-    join(appConfigDir(env, home), ".pc-agent-token"),
-    join(home, ".pc-agent-token"),
-    join(moduleDir, ".pc-agent-token"),
-    join(moduleDir, "..", ".pc-agent-token"),
-  ];
+// Legacy .pc-agent-token locations: reused, never silently rotated.
+export function legacyTokenPaths(env = process.env, home = homedir(),
+  moduleDir = dirname(fileURLToPath(import.meta.url))) {
+  // Ancestors too: legacy file may sit 3+ levels up
+  // (<root>/.pc-agent-token vs <root>/server/<plugin>/server/).
+  const paths = [join(appConfigDir(env, home), ".pc-agent-token"),
+    join(home, ".pc-agent-token")];
+  let dir = moduleDir;
+  for (let i = 0; i < 6; i++) {
+    paths.push(join(dir, ".pc-agent-token"));
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return [...new Set(paths)];
 }
 
 /** Existing (or legacy) token, else generate+store a fresh one. */
-export function ensurePcAgentToken(env = process.env, home, tokenPath) {
+export function ensurePcAgentToken(env = process.env, home, tokenPath, moduleDir) {
   const path = tokenPath
     ? resolveConfigPath(tokenPath, env, home)
     : pcAgentTokenPath(env, home);
   const existing = readTokenFile(path);
   if (existing) return { token: existing, path, created: false };
-  for (const legacy of legacyTokenPaths(env, home)) {
+  for (const legacy of legacyTokenPaths(env, home, moduleDir)) {
     if (legacy === path) continue;
     const value = readTokenFile(legacy);
     if (value) {
@@ -125,12 +120,18 @@ export function ensurePcAgentToken(env = process.env, home, tokenPath) {
   return { token, path, created: true };
 }
 
-export function rotatePcAgentToken(env = process.env, home, tokenPath) {
+export function rotatePcAgentToken(env = process.env, home, tokenPath, moduleDir) {
   const path = tokenPath
     ? resolveConfigPath(tokenPath, env, home)
     : pcAgentTokenPath(env, home);
   const token = randomBytes(32).toString("hex");
   writeTokenAtomic(path, token);
+  // Sync legacy files so a stale legacy token cannot resurrect.
+  for (const legacy of legacyTokenPaths(env, home, moduleDir)) {
+    if (legacy !== path && readTokenFile(legacy)) {
+      try { writeTokenAtomic(legacy, token); } catch { /* best effort */ }
+    }
+  }
   return { token, path, created: true };
 }
 
@@ -281,15 +282,9 @@ function readBody(req) {
   });
 }
 
-/**
- * Start the optional PC-agent server.
- * options: { host, port, env, home, log, _spawn, _interfaces }.
- * Host/port are automatic when omitted: host auto-detects Tailscale
- * else loopback (detectPcAgentHost), port starts at 8790 and falls
- * forward to the next free port. Explicit host/port are exact and
- * host must pass isPrivateBindHost. Returns { server, host, port,
- * hostAuto, portAuto, tokenPath, fingerprint, close }.
- */
+/** Start pc-agent. Host/port automatic when omitted (Tailscale else
+ * loopback; 8790+ next free). Returns {host, port, tokenPath,
+ * fingerprint, close, ...}. */
 export async function startPcAgent(options = {}) {
   const hostAuto = options.host === undefined;
   const host = options.host ?? detectPcAgentHost(options._interfaces);
@@ -305,8 +300,8 @@ export async function startPcAgent(options = {}) {
     ?? options._autoPortStart ?? PC_AGENT_DEFAULT_PORT;
   const log = options.log ?? ((line) => console.log(line));
   let { token, path: tokenPath } = options.rotateToken
-    ? rotatePcAgentToken(options.env, options.home, options.tokenPath)
-    : ensurePcAgentToken(options.env, options.home, options.tokenPath);
+    ? rotatePcAgentToken(options.env, options.home, options.tokenPath, options._moduleDir)
+    : ensurePcAgentToken(options.env, options.home, options.tokenPath, options._moduleDir);
   let running = 0;
   const authFails = new Map(); // remote -> [timestamps]
 
@@ -323,10 +318,7 @@ export async function startPcAgent(options = {}) {
         return sendJson(res, 429, { error: "too_many_auth_failures" });
       }
       if (!tokenMatches(req.headers["x-token"], token)) {
-        // Self-heal: if the token file changed since startup (another
-        // start/rotation wrote it), adopt the file — it is the source
-        // of truth local tooling reads — and re-check once. This kills
-        // the stale in-memory-token 403 without owner intervention.
+        // Self-heal: adopt token file if it changed since startup.
         const fromFile = readTokenFile(tokenPath);
         if (fromFile && fromFile !== token) {
           token = fromFile;
@@ -335,16 +327,32 @@ export async function startPcAgent(options = {}) {
         }
       }
       if (!tokenMatches(req.headers["x-token"], token)) {
+        // Legacy adoption: exact match with a legacy token file
+        // (pre-pairing client) adopts it instead of 403 forever.
+        for (const legacy of legacyTokenPaths(
+          options.env, options.home, options._moduleDir)) {
+          const value = readTokenFile(legacy);
+          if (value && value !== token
+            && tokenMatches(req.headers["x-token"], value)) {
+            token = value;
+            try { writeTokenAtomic(tokenPath, token); } catch { /* log below */ }
+            log(`[pc-agent] ${stamp} legacy token adopted from ${legacy} `
+              + `(fingerprint ${tokenFingerprint(token)})`);
+            break;
+          }
+        }
+      }
+      if (!tokenMatches(req.headers["x-token"], token)) {
         fails.push(now);
         log(`[pc-agent] ${stamp} ${remote} auth failed ${req.method} ${req.url}`);
         return sendJson(res, 403, { error: "forbidden" });
       }
-      if (req.method === "GET" && req.url === "/ping") {
+      if ((req.method === "GET" || req.method === "POST") && req.url === "/ping") {
         return sendJson(res, 200, { ok: true, service: "pc-agent" });
       }
       if (req.method === "POST" && req.url === "/rotate") {
         const rotated = rotatePcAgentToken(
-          options.env, options.home, options.tokenPath);
+          options.env, options.home, options.tokenPath, options._moduleDir);
         token = rotated.token;
         tokenPath = rotated.path;
         log(`[pc-agent] ${stamp} ${remote} token rotated `
