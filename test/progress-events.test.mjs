@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  createLineSplitter, subagentStatusLines, watchRowToProgress,
+  createLineSplitter, createProgressRenderer, subagentStatusLines,
+  watchRowToProgress,
 } from "../src/progress-events.js";
 import { geminiProgressFrame } from "../src/antigravity-translation.js";
 
@@ -61,4 +62,34 @@ test("gemini progress frame: visible text, no finishReason", () => {
   const candidate = frame.response.candidates[0];
   assert.equal(candidate.finishReason, undefined);
   assert.deepEqual(candidate.content.parts, [{ text: "hello\n" }]);
+});
+
+test("renderer: list lines, identical progress emitted once", () => {
+  const r = createProgressRenderer({ startedAt: 0 });
+  // Markdown list items render on separate lines in Antigravity;
+  // plain "[29s] text\n" collapsed into one wall of text.
+  assert.equal(r.render({ text: "online" }, 29_000), "- [29s] online\n");
+  assert.equal(r.render({ text: "Running audit tests" }, 35_000),
+    "- [35s] Running audit tests\n");
+  assert.equal(r.render({ text: "Running audit tests" }, 82_000), null);
+  assert.equal(r.render({ text: "running audit tests" }, 84_000), null);
+  assert.equal(r.render({ text: "" }, 90_000), null);
+  assert.equal(r.separator(), "\n"); // blank line before final answer
+  assert.equal(createProgressRenderer({ startedAt: 0 }).separator(), "");
+});
+
+test("renderer: still-working only after long silence, with backoff", () => {
+  const r = createProgressRenderer({ startedAt: 0 });
+  r.render({ text: "Checking workspace files" }, 103_000);
+  // Screenshot case: still-working at +30/+60/+90s was spam.
+  assert.equal(r.stillWorking(135_000), null);
+  assert.equal(r.stillWorking(162_000), null);
+  assert.equal(r.stillWorking(163_000), "- [2m 43s] Still working…\n");
+  assert.equal(r.stillWorking(193_000), null); // next gap is 120s
+  assert.equal(r.stillWorking(283_000), "- [4m 43s] Still working…\n");
+  assert.equal(r.stillWorking(403_000), null); // next gap is 240s cap
+  // Real progress resets the backoff.
+  r.render({ text: "Editing project reference" }, 410_000);
+  assert.equal(r.stillWorking(469_000), null);
+  assert.equal(r.stillWorking(470_000), "- [7m 50s] Still working…\n");
 });
