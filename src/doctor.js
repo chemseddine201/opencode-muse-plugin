@@ -11,7 +11,7 @@ import { museCliInstallCommand } from "./installer-cli.js";
 import {
   antigravitySettingsCandidates, readExtendSetting,
 } from "./antigravity-extend.js";
-import { antigravityConfigPath } from "./editors.js";
+import { antigravityConfigPath, stripBom } from "./editors.js";
 
 function defaultRunner(file, args) {
   const res = spawnSync(file, args, {
@@ -51,7 +51,7 @@ export function antigravityMode({
   const gatewayPath = antigravityConfigPath(home);
   if (existsSync(gatewayPath)) {
     try {
-      const parsed = JSON.parse(readFileSync(gatewayPath, "utf8"));
+      const parsed = JSON.parse(stripBom(readFileSync(gatewayPath, "utf8")));
       if (parsed && typeof parsed === "object" && "gateway" in parsed) {
         return { mode: "gateway", detail: "gateway section present" };
       }

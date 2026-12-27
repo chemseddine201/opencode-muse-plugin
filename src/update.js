@@ -137,9 +137,17 @@ export async function runUpdate(opts = {}, seams = {}) {
     log(`✓ Updated to ${latest} and re-linked editors. Restart OpenCode/VS Code/Antigravity.`);
     return { updated: true, current, latest };
   }
-  log(latest
-    ? `✓ Already up to date (${current}). Re-running install to refresh editor links…`
-    : `! Could not reach the npm registry; assuming ${current} is current. Re-linking editors…`);
+  // Never downgrade: when the running package is ahead of npm latest
+  // (e.g. an unpublished 0.9.0 while npm still serves 0.8.10), installing
+  // "latest" would silently replace it with the older release. Re-link
+  // with the running version's own installer instead.
+  const ahead = latest !== null && compareVersions(current, latest) > 0;
+  log(ahead
+    ? `✓ Already up to date — running ${current} is ahead of npm latest ${latest}; ` +
+      `not downgrading. Re-linking editors with ${current}…`
+    : latest
+      ? `✓ Already up to date (${current}). Re-running install to refresh editor links…`
+      : `! Could not reach the npm registry; assuming ${current} is current. Re-linking editors…`);
   if (installFn) installFn(opts);
-  return { updated: false, current, latest, relinked: Boolean(installFn) };
+  return { updated: false, current, latest, ahead, relinked: Boolean(installFn) };
 }

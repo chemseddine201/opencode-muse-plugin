@@ -73,9 +73,16 @@ export function vscodeGroup({ token, port, models = discoverModels() }) {
   };
 }
 
+/** Strip a UTF-8 BOM (Windows editors/Antigravity write one; JSON.parse rejects it). */
+export function stripBom(text) {
+  return typeof text === "string" && text.charCodeAt(0) === 0xfeff
+    ? text.slice(1) : text;
+}
+
 /** Merge our group into chatLanguageModels.json text. Throws on bad JSON. */
 export function mergeVsCodeConfig(text, { token, port, models }) {
-  const groups = text && text.trim() ? JSON.parse(text) : [];
+  const clean = stripBom(text);
+  const groups = clean && clean.trim() ? JSON.parse(clean) : [];
   if (!Array.isArray(groups)) throw new Error("chatLanguageModels.json is not a JSON array");
   const group = vscodeGroup({ token, port, models });
   const idx = groups.findIndex((g) => g && g.vendor === "customendpoint" && g.name === MODEL_NAME);
@@ -141,7 +148,8 @@ export function antigravityGateway({ token, port, models = discoverModels() }) {
 }
 
 function parseAntigravityConfig(text) {
-  const config = text && text.trim() ? JSON.parse(text) : {};
+  const clean = stripBom(text);
+  const config = clean && clean.trim() ? JSON.parse(clean) : {};
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     throw new Error("Antigravity config.json is not a JSON object");
   }

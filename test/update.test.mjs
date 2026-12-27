@@ -117,3 +117,32 @@ test("--no-antigravity opts out even when detected", () => {
   assert.equal(summary.editors.antigravity, "snippet-only");
   assert.equal(existsSync(join(home, ".gemini", "config", "config.json")), false);
 });
+
+test("runUpdate never downgrades when running ahead of npm latest", async () => {
+  let relinked = false;
+  const lines = [];
+  const result = await runUpdate({}, {
+    fetchImpl: fakeFetch("0.8.10"), current: "0.9.0",
+    log: (l) => lines.push(l),
+    npxRunner: () => { throw new Error("must not install older latest"); },
+    installFn: () => { relinked = true; },
+  });
+  assert.equal(result.updated, false);
+  assert.equal(result.ahead, true);
+  assert.equal(relinked, true);
+  assert.match(lines.join("\n"), /ahead of npm latest 0\.8\.10; not downgrading/);
+});
+
+test("Antigravity config with UTF-8 BOM parses (merge + cleanup path)", async () => {
+  const { mergeAntigravityConfig, removeAntigravityOurs, stripBom } =
+    await import("../src/editors.js");
+  const bom = "\uFEFF" + JSON.stringify({
+    models: { defaultModelId: "gemini-x", list: [{ modelId: "gemini-x" }] },
+  });
+  assert.equal(stripBom(bom).charCodeAt(0), "{".charCodeAt(0));
+  const merged = JSON.parse(mergeAntigravityConfig(bom, { token: "t", port: 8787 }).text);
+  assert.equal(merged.models.defaultModelId, "gemini-x");
+  assert.ok(merged.models.list.some((m) => m.modelId === "gemini-x"));
+  const cleaned = removeAntigravityOurs(bom, { token: "t", port: 8787 });
+  assert.equal(cleaned.changed, false);
+});

@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { appConfigDir, proxyPort, readToken } from "./local-config.js";
 import { MODEL_ID } from "./core.js";
-import { antigravityConfigPath, removeAntigravityOurs } from "./editors.js";
+import { antigravityConfigPath, removeAntigravityOurs, stripBom } from "./editors.js";
 import {
   antigravitySettingsPath, extendBaseUrl, extendPort, mergeExtendSetting,
   removeExtendSetting,
@@ -33,7 +33,7 @@ export function antigravityBackupDefault(configPath) {
   }
   for (const name of names) {
     try {
-      const parsed = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      const parsed = JSON.parse(stripBom(readFileSync(join(dir, name), "utf8")));
       const d = parsed?.models?.defaultModelId;
       if (typeof d === "string" && d && d !== MODEL_ID) {
         return { defaultModelId: d, backupPath: join(dir, name) };
