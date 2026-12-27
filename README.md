@@ -486,11 +486,14 @@ npx opencode-muse-plugin pc-agent
 Full standalone guide: [`server/README.md`](server/README.md)
 (Arabic: [`server/README.ar.md`](server/README.ar.md)).
 
-That binds `127.0.0.1:8790` (loopback only). To reach it from your
-Muse over Tailscale or your LAN, bind that private address explicitly:
+**Host and port are automatic — specify nothing.** It binds your
+Tailscale address when one exists, else `127.0.0.1`, on port `8790`
+(or the next free one) and prints exactly where it listens; give
+that address to your Muse. Only to force a specific address (e.g.
+a LAN IP) override explicitly — an explicit `--port` is exact:
 
 ```bash
-npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
+npx opencode-muse-plugin pc-agent --host <your-lan-ip> --port 8790
 ```
 
 On first run a per-install token (32 random bytes) is generated and
@@ -1198,12 +1201,15 @@ Antigravity / Cline┘        │
 node index.js            # inside the downloaded server/ folder
 node server/index.js     # from a repository checkout
 npx opencode-muse-plugin pc-agent
-npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
+npx opencode-muse-plugin pc-agent --host <your-lan-ip> --port 8790
 ```
 
 </div>
 
-يرتبط افتراضيًا بـ `127.0.0.1:8790` (الجهاز نفسه فقط). وعند أول تشغيل
+**العنوان والمنفذ تلقائيان — لا تُحدِّد شيئًا:** يرتبط بعنوان
+Tailscale إن وُجد وإلا بـ `127.0.0.1`، على المنفذ `8790` أو التالي
+الخالي، ويطبع بالضبط أين يستمع؛ أعطِ ذلك العنوان لمساعدك. والتحديد
+الصريح فقط لفرض عنوان معيّن، والمنفذ الصريح دقيق. وعند أول تشغيل
 يُولَّد رمز خاص بتثبيتك (32 بايت عشوائيًا) ويُحفظ بصلاحيات `0600` في
 `~/.config/opencode-muse-plugin/pc-agent-token`، ولا يُطبع إلا بصمته.
 أعطِ الرمز لمساعدك عبر قناة خاصة، ويُرسَل في ترويسة `x-token`.

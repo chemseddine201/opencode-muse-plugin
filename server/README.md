@@ -29,26 +29,33 @@ dependencies and nothing to install.
    node index.js
    ```
 
-   That binds `127.0.0.1:8790` — reachable only from the same
-   machine. (`npm start` in the folder does the same thing, and
-   `node server/index.js` works from the repository root.)
-3. To reach it from your Muse over Tailscale or your LAN, bind that
-   private address explicitly:
+   **Host and port are automatic — you specify nothing.** If the
+   machine has a Tailscale address, it binds that; otherwise it
+   binds `127.0.0.1` (same machine only). The port is `8790`, or
+   the next free one (`8791`, …) if that is busy. It prints exactly
+   where it listens, e.g. `pc-agent listening on
+   http://100.x.y.z:8790 [host/port automatic]` — give that address
+   to your Muse. (`npm start` in the folder does the same thing,
+   and `node server/index.js` works from the repository root.)
+3. Only if you want a specific address (for example a LAN IP
+   instead of Tailscale), override explicitly:
 
    ```bash
-   node index.js --host <your-tailscale-or-lan-ip> --port 8790
+   node index.js --host <your-lan-ip> --port 8790
    ```
 
-   `--host` accepts only loopback, private LAN (RFC1918/link-local),
-   and Tailscale (CGNAT `100.64.0.0/10`) addresses. `0.0.0.0`,
-   public IPs, and hostnames are refused on purpose.
+   An explicit `--port` is exact (no fallback if busy). `--host`
+   accepts only loopback, private LAN (RFC1918/link-local), and
+   Tailscale (CGNAT `100.64.0.0/10`) addresses. `0.0.0.0`, public
+   IPs, and hostnames are refused on purpose; automatic mode never
+   selects a public or LAN address.
 4. Stop it any time with **Ctrl+C** in its terminal. Closing the
    terminal also stops it. It does not install a service, does not
    start at boot, and leaves nothing running behind.
 
 If you use the plugin, the same server is also available as
-`npx opencode-muse-plugin pc-agent [--host <ip>] [--port <n>]` —
-identical code, identical token file.
+`npx opencode-muse-plugin pc-agent` — identical code, identical
+token file, same automatic host/port.
 
 ## Token
 
