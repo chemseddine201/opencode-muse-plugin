@@ -25,7 +25,15 @@ export function quoteWindowsArg(arg) {
   return '"' + s.replace(/"/g, '""').replace(/%/g, "%%") + '"';
 }
 
-function spawnSpec(command, args, platform = process.platform) {
+export function spawnSpec(command, args, platform = process.platform) {
+  // A JS entry point is not directly executable on Windows (spawn
+  // EFTYPE for .mjs/.js/.cjs) and may lack the exec bit elsewhere;
+  // always run it through the current Node binary. This is what the
+  // test fake (test/fake-muse-cli.mjs) needs on Windows, and it also
+  // lets users point MUSE_CLI at a JS script.
+  if (/\.(mjs|cjs|js)$/i.test(command)) {
+    return { file: process.execPath, args: [command, ...args] };
+  }
   if (platform === "win32" && /\.(cmd|bat)$/i.test(command)) {
     const line = [command, ...args].map(quoteWindowsArg).join(" ");
     return { file: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", line] };
