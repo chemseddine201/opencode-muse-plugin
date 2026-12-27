@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  isPrivateBindHost, parsePcAgentArgs, pcAgentTokenPath, startPcAgent,
-  tokenFingerprint,
+  detectPcAgentHost, isPrivateBindHost, parsePcAgentArgs,
+  pcAgentTokenPath, startPcAgent, tokenFingerprint,
 } from "../server/pc-agent.js";
 import * as wrapper from "../src/pc-agent.js";
 import { parseArgs } from "../src/installer-cli.js";
@@ -211,4 +211,65 @@ test("pc-agent: standalone server/index.js runs on its own", async () => {
     assert.equal(res.status, 200);
     assert.equal((await res.json()).ok, true);
   } finally { child.kill(); }
+});
+
+test("pc-agent: auto host prefers Tailscale, else loopback, public ignored", () => {
+  const v4 = (address, internal = false) =>
+    ({ address, family: "IPv4", internal });
+  // Tailscale wins even when listed after LAN/public entries.
+  assert.equal(detectPcAgentHost({
+    eth0: [v4("192.168.1.10"), v4("8.8.8.8")],
+    tailscale0: [v4("100.79.240.78")],
+  }), "100.79.240.78");
+  // No Tailscale: LAN/public are never auto-selected.
+  assert.equal(detectPcAgentHost({
+    eth0: [v4("192.168.1.10"), v4("203.0.113.5")],
+  }), "127.0.0.1");
+  // Internal / IPv6 / empty shapes fall back to loopback.
+  assert.equal(detectPcAgentHost({
+    lo: [v4("100.100.1.1", true)],
+    eth0: [{ address: "fd00::1", family: "IPv6", internal: false }],
+  }), "127.0.0.1");
+  assert.equal(detectPcAgentHost({}), "127.0.0.1");
+  assert.equal(detectPcAgentHost(null), "127.0.0.1");
+  // CGNAT edges: 100.64..100.127 only.
+  assert.equal(detectPcAgentHost({ t: [v4("100.128.0.1")] }), "127.0.0.1");
+  assert.equal(detectPcAgentHost({ t: [v4("100.127.0.1")] }), "100.127.0.1");
+});
+
+test("pc-agent: automatic port falls forward when busy; explicit is exact", async () => {
+  const home = tempHome();
+  const logs = [];
+  const first = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  try {
+    // Automatic: starts at the busy port, lands on the next free one.
+    const auto = await startPcAgent({
+      host: "127.0.0.1", home, env: {}, log: (l) => logs.push(l),
+      _autoPortStart: first.port,
+    });
+    try {
+      assert.equal(auto.portAuto, true);
+      assert.ok(auto.port > first.port, `${auto.port} > ${first.port}`);
+      assert.ok(logs.some((l) => l.includes(`port ${first.port} busy`)));
+      const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+      assert.equal((await call(auto, "/ping", { token })).status, 200);
+    } finally { await auto.close(); }
+    // Explicit busy port: exact, error surfaces, no silent fallback.
+    await assert.rejects(
+      startPcAgent({ host: "127.0.0.1", port: first.port, home, env: {} }),
+      (e) => e?.code === "EADDRINUSE");
+  } finally { await first.close(); }
+});
+
+test("pc-agent: omitted host auto-detects (loopback without Tailscale)", async () => {
+  const agent = await startPcAgent({
+    port: 0, home: tempHome(), env: {}, log: () => {}, _interfaces: {},
+  });
+  try {
+    assert.equal(agent.host, "127.0.0.1");
+    assert.equal(agent.hostAuto, true);
+    assert.equal(agent.portAuto, false);
+  } finally { await agent.close(); }
 });
