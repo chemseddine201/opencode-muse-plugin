@@ -191,9 +191,13 @@ test("pc-agent: standalone server/index.js runs on its own", async () => {
       });
       child.stderr.on("data", (d) => { err += d; });
       child.on("error", (e) => { clearTimeout(timer); reject(e); });
-      child.on("exit", (code) => {
+      // "close", not "exit": exit can fire before stdout/stderr pipes
+      // flush on Windows, yielding an empty failure message.
+      child.on("close", (code, signal) => {
         clearTimeout(timer);
-        reject(new Error(`exited ${code}: ${buf} ${err}`));
+        reject(new Error(
+          `exited code=${code} signal=${signal}\nstdout: ${buf}\nstderr: ${err}`,
+        ));
       });
     });
     const port = Number(out.match(/127\.0\.0\.1:(\d+)/)[1]);
