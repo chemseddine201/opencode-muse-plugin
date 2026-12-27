@@ -1,0 +1,122 @@
+// Optional PC-agent server (unreleased branch): opt-in, private-bind only,
+// token auth (timing-safe), visible logging, rotation, caps.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  isPrivateBindHost, pcAgentTokenPath, startPcAgent, tokenFingerprint,
+} from "../src/pc-agent.js";
+import { parseArgs } from "../src/installer-cli.js";
+
+function tempHome() {
+  return mkdtempSync(join(tmpdir(), "pc-agent-test-"));
+}
+
+async function call(agent, path, { token, method = "GET", body } = {}) {
+  const res = await fetch(`http://127.0.0.1:${agent.port}${path}`, {
+    method,
+    headers: {
+      ...(token ? { "x-token": token } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+
+test("isPrivateBindHost: loopback/private/Tailscale only", () => {
+  for (const ok of ["127.0.0.1", "localhost", "::1", "10.0.0.5",
+    "172.16.1.2", "172.31.255.1", "192.168.1.10", "100.79.240.78",
+    "169.254.1.1", "fe80::1", "fd00::1"]) {
+    assert.equal(isPrivateBindHost(ok), true, ok);
+  }
+  for (const bad of ["0.0.0.0", "::", "8.8.8.8", "172.32.0.1",
+    "100.128.0.1", "example.com", "", "1.2.3.4"]) {
+    assert.equal(isPrivateBindHost(bad), false, bad);
+  }
+});
+
+test("pc-agent: auth, ping, exec, logging, token file", async () => {
+  const home = tempHome();
+  const logs = [];
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: (l) => logs.push(l),
+  });
+  try {
+    const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    assert.ok(token.length >= 64);
+    assert.equal(agent.fingerprint, tokenFingerprint(token));
+    assert.ok(!logs.join("\n").includes(token));
+    if (process.platform !== "win32") {
+      assert.equal(statSync(pcAgentTokenPath({}, home)).mode & 0o777, 0o600);
+    }
+    assert.equal((await call(agent, "/ping")).status, 403);
+    assert.equal((await call(agent, "/ping", { token: "wrong" })).status, 403);
+    const ping = await call(agent, "/ping", { token });
+    assert.equal(ping.status, 200);
+    assert.equal(ping.json.ok, true);
+    const exec = await call(agent, "/exec", {
+      token, method: "POST", body: { cmd: "echo pc-agent-ok" },
+    });
+    assert.equal(exec.status, 200);
+    assert.equal(exec.json.code, 0);
+    assert.match(exec.json.stdout, /pc-agent-ok/);
+    // Command visibly logged; token never logged.
+    assert.ok(logs.some((l) => l.includes("exec: echo pc-agent-ok")));
+    assert.ok(!logs.join("\n").includes(token));
+    assert.equal((await call(agent, "/nope", { token })).status, 404);
+    const noCmd = await call(agent, "/exec", {
+      token, method: "POST", body: {},
+    });
+    assert.equal(noCmd.status, 400);
+  } finally { await agent.close(); }
+});
+
+test("pc-agent: rotate invalidates old token immediately", async () => {
+  const home = tempHome();
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  try {
+    const oldToken = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    const rotated = await call(agent, "/rotate", { token: oldToken, method: "POST" });
+    assert.equal(rotated.status, 200);
+    assert.ok(rotated.json.token && rotated.json.token !== oldToken);
+    assert.equal((await call(agent, "/ping", { token: oldToken })).status, 403);
+    assert.equal(
+      (await call(agent, "/ping", { token: rotated.json.token })).status, 200);
+    assert.equal(
+      readFileSync(pcAgentTokenPath({}, home), "utf8").trim(),
+      rotated.json.token);
+  } finally { await agent.close(); }
+});
+
+test("pc-agent: refuses public bind; CLI parses pc-agent options", async () => {
+  await assert.rejects(
+    startPcAgent({ host: "0.0.0.0", port: 0, home: tempHome(), env: {} }),
+    /Refusing to bind/);
+  await assert.rejects(
+    startPcAgent({ host: "8.8.8.8", port: 0, home: tempHome(), env: {} }),
+    /Refusing to bind/);
+  const opts = parseArgs(["pc-agent", "--host", "100.79.240.78",
+    "--port", "8790", "--rotate-token"]);
+  assert.equal(opts.command, "pc-agent");
+  assert.equal(opts.host, "100.79.240.78");
+  assert.equal(opts.port, 8790);
+  assert.equal(opts.rotateToken, true);
+});
+
+test("pc-agent: auth failures rate-limited", async () => {
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home: tempHome(), env: {}, log: () => {},
+  });
+  try {
+    let last;
+    for (let i = 0; i < 11; i++) {
+      last = await call(agent, "/ping", { token: "wrong" });
+    }
+    assert.equal(last.status, 429);
+  } finally { await agent.close(); }
+});
