@@ -14,6 +14,7 @@
 //   node client.js read "<path>"
 // Same through the plugin: npx opencode-muse-plugin computer-use ...
 // Exit codes: 0 ok, 1 request/command failed, 2 usage/no pairing.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isPrivateBindHost } from "./pc-agent.js";
@@ -69,46 +70,72 @@ export async function runComputerUse(argv = [], overrides = {}) {
     err(`computer-use ${command} requires ${command === "exec" ? "a command" : "a path"}`);
     return 2;
   }
-  const pairing = readPairing(env, overrides.home, overrides.pairingPath);
-  if (!pairing) {
+  const fetchImpl = overrides.fetchImpl ?? fetch;
+  // One attempt = fresh pairing + token read. On 403 we re-read both
+  // and retry once automatically: a restarted/rotated server writes
+  // new files, so the owner never has to hand over a token.
+  const attempt = async () => {
+    const pairing = readPairing(env, overrides.home, overrides.pairingPath);
+    if (!pairing) return { error: "no-pairing" };
+    if (!isPrivateBindHost(pairing.host)) return { error: "bad-host", pairing };
+    let token;
+    try { token = readFileSync(pairing.tokenFile, "utf8").trim(); }
+    catch { return { error: "no-token-file", pairing }; }
+    if (!token) return { error: "empty-token", pairing };
+    const fingerprint = createHash("sha256").update(token)
+      .digest("hex").slice(0, 12);
+    const stalePairing = pairing.tokenFingerprint
+      && pairing.tokenFingerprint !== fingerprint;
+    try {
+      const result = command === "ping"
+        ? await request(pairing, token, "/ping", undefined, fetchImpl)
+        : command === "exec"
+          ? await request(pairing, token, "/exec", { cmd: arg }, fetchImpl)
+          : await request(pairing, token, "/read", { path: arg }, fetchImpl);
+      return { pairing, stalePairing, ...result };
+    } catch (e) {
+      return { error: "unreachable", pairing, cause: e };
+    }
+  };
+  let result = await attempt();
+  if (result.status === 403) result = await attempt(); // fresh files, once
+  if (result.error === "no-pairing") {
     err("No pc-agent pairing file found at "
       + `${overrides.pairingPath || pcAgentPairingPath(env, overrides.home)}. `
       + "Start it first: npx opencode-muse-plugin serve-extend --computer-use");
     return 2;
   }
-  if (!isPrivateBindHost(pairing.host)) {
-    err(`Refusing pairing endpoint ${pairing.endpoint}: host is not `
+  if (result.error === "bad-host") {
+    err(`Refusing pairing endpoint ${result.pairing.endpoint}: host is not `
       + "loopback/private/Tailscale. Restart pc-agent to rewrite pairing.");
     return 2;
   }
-  let token;
-  try {
-    token = readFileSync(pairing.tokenFile, "utf8").trim();
-  } catch {
-    err(`Cannot read token file ${pairing.tokenFile}. `
-      + "Restart pc-agent so pairing and token are written together.");
+  if (result.error === "no-token-file" || result.error === "empty-token") {
+    err(`Token file ${result.pairing.tokenFile} `
+      + (result.error === "empty-token" ? "is empty" : "cannot be read")
+      + ". Restart pc-agent so pairing and token are written together.");
     return 2;
   }
-  if (!token) {
-    err(`Token file ${pairing.tokenFile} is empty. Restart pc-agent.`);
-    return 2;
-  }
-  const fetchImpl = overrides.fetchImpl ?? fetch;
-  let result;
-  try {
-    result = command === "ping"
-      ? await request(pairing, token, "/ping", undefined, fetchImpl)
-      : command === "exec"
-        ? await request(pairing, token, "/exec", { cmd: arg }, fetchImpl)
-        : await request(pairing, token, "/read", { path: arg }, fetchImpl);
-  } catch (e) {
-    err(`Cannot reach pc-agent at ${pairing.endpoint} (${e?.message ?? e}). `
-      + "Is serve --computer-use still running?");
+  if (result.error === "unreachable") {
+    err(`Pairing points to ${result.pairing.endpoint} `
+      + `(pid ${result.pairing.pid ?? "?"}, started `
+      + `${result.pairing.startedAt ?? "?"}) but nothing answers there `
+      + `(${result.cause?.message ?? result.cause}): stale pairing / `
+      + "server stopped. Restart serve --computer-use; pairing rewrites itself.");
     return 1;
   }
+  const pairing = result.pairing;
   if (result.status !== 200) {
     err(`pc-agent ${command} failed: HTTP ${result.status} `
-      + `${JSON.stringify(result.json ?? {})}`);
+      + `${JSON.stringify(result.json ?? {})}`
+      + (result.status === 403
+        ? (result.stalePairing
+          ? " — pairing fingerprint does not match the token file: a "
+            + "different/older pc-agent is answering on that port. Stop it "
+            + "or restart serve --computer-use (no token to copy)."
+          : " — token file and server still disagree after a fresh "
+            + "re-read; restart serve --computer-use (no token to copy).")
+        : ""));
     return 1;
   }
   if (command === "ping") {

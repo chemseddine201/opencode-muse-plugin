@@ -3,24 +3,9 @@
 // `node index.js` (Node >= 18, zero dependencies). The plugin CLI
 // `opencode-muse-plugin pc-agent` re-exports this same module.
 //
-// What it is for: if you run it on your own computer, your Muse
-// (or any tool you give the token to) can execute commands on that
-// computer over your private network — e.g. DevTools/browser work,
-// file and log inspection, running your project's tests — the same
-// way the plugin authors use it on their own machine. Nobody is
-// forced to run it: install never starts it, and serve/serve-extend
-// start it only with the explicit --computer-use flag (same process,
-// one Ctrl+C stops everything). The plugin works fully without it.
-//
-// Security model, honestly: the bearer token IS full remote code
-// execution as your OS user. Anyone who has the token AND can reach
-// the port owns your machine. Therefore:
-// - Host/port are automatic: plain `node index.js` binds your
-//   Tailscale address when one exists, else loopback, on port 8790
-//   (next free port if busy) and prints where it listens. Explicit
-//   --host accepts only loopback / private / Tailscale (CGNAT)
-//   addresses, never 0.0.0.0 or a public IP. Never port-forward
-//   it; use Tailscale/VPN/LAN only.
+// Security: token = full RCE as your user. Host/port automatic
+// (Tailscale else loopback, 8790+); explicit --host is private-only,
+// never 0.0.0.0/public. Never port-forward; Tailscale/VPN/LAN only.
 // - Token: 32 random bytes generated per install, stored mode 0600
 //   in the plugin config dir, compared timing-safe (SHA-256 digests).
 //   Only a short fingerprint is ever printed. Rotate with
@@ -40,7 +25,8 @@ import {
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { homedir, networkInterfaces } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildPairing, removePairing, writePairing } from "./pairing.js";
 
 export {
@@ -62,12 +48,23 @@ const AUTH_FAIL_WINDOW_MS = 60_000;
 // folder has no imports outside itself. Override with the
 // PC_AGENT_TOKEN_FILE env var or the --token-file CLI flag.
 export function appConfigDir(env = process.env, home = homedir()) {
-  const base = env.XDG_CONFIG_HOME || join(home, ".config");
+  // Path-independent: a relative XDG_CONFIG_HOME is ignored (per XDG
+  // spec) so the token location never depends on the startup cwd.
+  const xdg = env.XDG_CONFIG_HOME;
+  const base = xdg && isAbsolute(xdg) ? xdg : join(home, ".config");
   return join(base, "opencode-muse-plugin");
 }
 
+// Relative overrides resolve against the per-user config dir, never
+// the cwd: starting from any folder finds the same token/pairing.
+export function resolveConfigPath(path, env = process.env, home) {
+  return isAbsolute(path) ? path : join(appConfigDir(env, home), path);
+}
+
 export function pcAgentTokenPath(env = process.env, home) {
-  if (env.PC_AGENT_TOKEN_FILE) return env.PC_AGENT_TOKEN_FILE;
+  if (env.PC_AGENT_TOKEN_FILE) {
+    return resolveConfigPath(env.PC_AGENT_TOKEN_FILE, env, home);
+  }
   return join(appConfigDir(env, home), "pc-agent-token");
 }
 
@@ -88,12 +85,40 @@ function writeTokenAtomic(path, token) {
   try { chmodSync(path, 0o600); } catch { /* Windows: best effort */ }
 }
 
-/** Existing token, or generate+store a fresh per-install one. */
-export function ensurePcAgentToken(env = process.env, home, tokenPath) {
-  const path = tokenPath || pcAgentTokenPath(env, home);
-  if (existsSync(path)) {
+function readTokenFile(path) {
+  try {
     const value = readFileSync(path, "utf8").trim();
-    if (value.length >= 32) return { token: value, path, created: false };
+    return value.length >= 32 ? value : null;
+  } catch { return null; }
+}
+
+// Legacy token locations (pre-pairing muse-server kept
+// `.pc-agent-token` beside itself / in the config dir). Reused,
+// never silently rotated, so old clients keep working.
+export function legacyTokenPaths(env = process.env, home = homedir()) {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  return [
+    join(appConfigDir(env, home), ".pc-agent-token"),
+    join(home, ".pc-agent-token"),
+    join(moduleDir, ".pc-agent-token"),
+    join(moduleDir, "..", ".pc-agent-token"),
+  ];
+}
+
+/** Existing (or legacy) token, else generate+store a fresh one. */
+export function ensurePcAgentToken(env = process.env, home, tokenPath) {
+  const path = tokenPath
+    ? resolveConfigPath(tokenPath, env, home)
+    : pcAgentTokenPath(env, home);
+  const existing = readTokenFile(path);
+  if (existing) return { token: existing, path, created: false };
+  for (const legacy of legacyTokenPaths(env, home)) {
+    if (legacy === path) continue;
+    const value = readTokenFile(legacy);
+    if (value) {
+      writeTokenAtomic(path, value); // migrate: same token, new home
+      return { token: value, path, created: false, migratedFrom: legacy };
+    }
   }
   const token = randomBytes(32).toString("hex");
   writeTokenAtomic(path, token);
@@ -101,7 +126,9 @@ export function ensurePcAgentToken(env = process.env, home, tokenPath) {
 }
 
 export function rotatePcAgentToken(env = process.env, home, tokenPath) {
-  const path = tokenPath || pcAgentTokenPath(env, home);
+  const path = tokenPath
+    ? resolveConfigPath(tokenPath, env, home)
+    : pcAgentTokenPath(env, home);
   const token = randomBytes(32).toString("hex");
   writeTokenAtomic(path, token);
   return { token, path, created: true };
@@ -296,6 +323,18 @@ export async function startPcAgent(options = {}) {
         return sendJson(res, 429, { error: "too_many_auth_failures" });
       }
       if (!tokenMatches(req.headers["x-token"], token)) {
+        // Self-heal: if the token file changed since startup (another
+        // start/rotation wrote it), adopt the file — it is the source
+        // of truth local tooling reads — and re-check once. This kills
+        // the stale in-memory-token 403 without owner intervention.
+        const fromFile = readTokenFile(tokenPath);
+        if (fromFile && fromFile !== token) {
+          token = fromFile;
+          log(`[pc-agent] ${stamp} token reloaded from file `
+            + `(fingerprint ${tokenFingerprint(token)})`);
+        }
+      }
+      if (!tokenMatches(req.headers["x-token"], token)) {
         fails.push(now);
         log(`[pc-agent] ${stamp} ${remote} auth failed ${req.method} ${req.url}`);
         return sendJson(res, 403, { error: "forbidden" });
@@ -397,7 +436,9 @@ export async function startPcAgent(options = {}) {
   // this server without the owner handing over the token. Removed
   // on close — via the server "close" event, so every shutdown
   // path (agent.close, closeServers, Ctrl+C) cleans it up.
-  const pairing = buildPairing({ host, port, tokenPath });
+  const pairing = buildPairing({
+    host, port, tokenPath, tokenFingerprint: tokenFingerprint(token),
+  });
   const pairingPath = writePairing(
     pairing, options.env, options.home, options.pairingPath);
   server.once("close", () => {

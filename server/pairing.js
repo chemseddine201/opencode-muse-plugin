@@ -21,17 +21,23 @@ import {
   unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 // Same config-dir rule as pc-agent.js, computed locally so this
 // folder stays standalone with zero imports outside itself.
 export function pairingConfigDir(env = process.env, home = homedir()) {
-  const base = env.XDG_CONFIG_HOME || join(home, ".config");
+  const xdg = env.XDG_CONFIG_HOME;
+  const base = xdg && isAbsolute(xdg) ? xdg : join(home, ".config");
   return join(base, "opencode-muse-plugin");
 }
 
 export function pcAgentPairingPath(env = process.env, home) {
-  if (env.PC_AGENT_PAIRING_FILE) return env.PC_AGENT_PAIRING_FILE;
+  if (env.PC_AGENT_PAIRING_FILE) {
+    // Relative override = relative to config dir, never the cwd.
+    return isAbsolute(env.PC_AGENT_PAIRING_FILE)
+      ? env.PC_AGENT_PAIRING_FILE
+      : join(pairingConfigDir(env, home), env.PC_AGENT_PAIRING_FILE);
+  }
   return join(pairingConfigDir(env, home), "pc-agent-pairing.json");
 }
 
@@ -42,7 +48,7 @@ function endpointFor(host, port) {
 }
 
 /** Pairing record: discovery data only, NEVER the token value. */
-export function buildPairing({ host, port, tokenPath }) {
+export function buildPairing({ host, port, tokenPath, tokenFingerprint }) {
   return {
     version: 1,
     service: "pc-agent",
@@ -50,6 +56,8 @@ export function buildPairing({ host, port, tokenPath }) {
     port,
     endpoint: endpointFor(host, port),
     tokenFile: tokenPath,
+    // Non-secret: lets the helper detect a stale pairing precisely.
+    tokenFingerprint: tokenFingerprint ?? null,
     pid: process.pid,
     startedAt: new Date().toISOString(),
   };
