@@ -36,7 +36,7 @@ import {
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const PC_AGENT_DEFAULT_PORT = 8790;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -61,10 +61,19 @@ export function pcAgentTokenPath(env = process.env, home) {
 }
 
 function writeTokenAtomic(path, token) {
-  mkdirSync(join(path, ".."), { recursive: true });
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, token + "\n", { mode: 0o600 });
-  renameSync(tmp, path);
+  try {
+    // dirname, not join(path, ".."): correct for bare/relative token
+    // paths and Windows drive paths alike.
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, token + "\n", { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (e) {
+    throw new Error(
+      `Cannot write pc-agent token file "${path}": ${e?.message ?? e}. `
+      + "Check the folder exists and is writable, or pass --token-file <path>.",
+    );
+  }
   try { chmodSync(path, 0o600); } catch { /* Windows: best effort */ }
 }
 

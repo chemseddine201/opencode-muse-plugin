@@ -34,6 +34,8 @@ try {
   console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
   console.log("Every command and file read will be logged visibly below.");
 } catch (e) {
-  console.error(`Failed to start pc-agent: ${e.message}`);
+  // Always a clear fatal on stderr (never a silent exit 1).
+  console.error(`Failed to start pc-agent: ${e?.message ?? e}`);
+  if (e?.code) console.error(`Error code: ${e.code}`);
   process.exit(1);
 }
