@@ -26,7 +26,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -50,6 +50,9 @@ export function parseArgs(argv) {
     else if (a.startsWith("--extend-port=")) opts.extendPort = Number(a.slice("--extend-port=".length));
     else if (a === "--no-antigravity") opts.noAntigravity = true;
     else if (a === "--subagents-shape") opts.subagentsShape = true;
+    else if (a === "--host") opts.host = args[++i] ?? null;
+    else if (a.startsWith("--host=")) opts.host = a.slice("--host=".length);
+    else if (a === "--rotate-token") opts.rotateToken = true;
     else throw new Error(`Unknown argument: ${a} (try --help)`);
   }
   return opts;
@@ -63,6 +66,7 @@ Usage:
   npx opencode-muse-plugin doctor
   npx opencode-muse-plugin restore-antigravity [options]
   npx opencode-muse-plugin serve-extend [options]
+  npx opencode-muse-plugin pc-agent [options]   (optional, opt-in)
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -128,6 +132,20 @@ Other commands:
                        uses --extend-antigravity. Accepts --port and
                        --extend-port. Prints safe request logs
                        (method/path/status/upstream/native count only).
+  pc-agent [--host <ip>] [--port <n>] [--rotate-token]
+                       OPTIONAL, opt-in only: start a small authenticated
+                       command server on THIS computer so your Muse can
+                       run commands here over your private network
+                       (DevTools/browser work, files, logs, tests).
+                       Never started by install/serve; the plugin works
+                       fully without it. Binds 127.0.0.1:8790 by default;
+                       --host accepts only loopback/private/Tailscale
+                       addresses, never 0.0.0.0 or a public IP. The
+                       per-install token (config dir, mode 0600) is full
+                       remote code execution: keep it private, never
+                       port-forward, Ctrl+C stops. Every command is
+                       logged visibly in this terminal. See README
+                       "Optional PC-agent server" for the full guide.
   restore-antigravity  Undo BOTH Antigravity modes: remove this plugin's
                        extend setting (jetski.cloudCodeUrl, restoring any
                        previous value) and its gateway section/model entries

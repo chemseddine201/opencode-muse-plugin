@@ -29,6 +29,9 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(formatDoctorReport(report));
     return report.ok ? 0 : 1;
   }
+  if (opts.command === "pc-agent") {
+    return pcAgentMain(opts);
+  }
   if (opts.command === "serve") {
     return serveMain(opts);
   }
@@ -57,7 +60,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, restore-antigravity; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, pc-agent, restore-antigravity; try --help)`);
     return 2;
   }
   try {
@@ -109,6 +112,26 @@ async function serveExtendMain(opts) {
     return 0; // servers keep the process alive
   } catch (e) {
     console.error(`Failed to start extend proxies: ${e.message}`);
+    return 1;
+  }
+}
+
+async function pcAgentMain(opts) {
+  const { startPcAgent } = await import("./pc-agent.js");
+  try {
+    const agent = await startPcAgent({
+      host: opts.host ?? undefined,
+      port: opts.port ?? undefined,
+      rotateToken: opts.rotateToken,
+    });
+    console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`);
+    console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
+    console.log("WARNING: the token is full remote code execution as your user.");
+    console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
+    console.log("Every command will be logged visibly below.");
+    return 0; // server keeps the process alive
+  } catch (e) {
+    console.error(`Failed to start pc-agent: ${e.message}`);
     return 1;
   }
 }
