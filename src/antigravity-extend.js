@@ -268,7 +268,13 @@ export function createExtendServer(options = {}) {
         let completion = null;
         let streamError = null;
         try {
-          completion = await readOpenAiCompletion(local);
+          completion = await readOpenAiCompletion(local, wantsStream ? (text) => {
+            if (res.writableEnded) return;
+            const frame = { response: { candidates: [{ content: {
+              role: "model", parts: [{ text, thought: true }],
+            }, index: 0 }] } };
+            res.write(`data: ${JSON.stringify(frame)}\r\n\r\n`);
+          } : undefined);
         } catch (e) {
           streamError = e;
         }

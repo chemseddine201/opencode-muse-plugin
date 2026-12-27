@@ -178,3 +178,21 @@ test("hub env commands per platform; read parses only the value", () => {
   });
   assert.equal(value, "http://127.0.0.1:8788");
 });
+
+test("doctor --subagents-shape: redacted keys/types only, no values", async () => {
+  const { shapeOf, runSubagentsShape } = await import("../src/doctor.js");
+  assert.equal(shapeOf({ a: [1, 2], b: "secret-name" }),
+    "object{a:array(2)[number], b:string(11)}");
+  const runner = (file, args) => {
+    assert.deepEqual(args.slice(0, 1), ["raw"]);
+    return { status: 0, stderr: "", stdout: JSON.stringify(
+      args[1] === "subagents.list"
+        ? { agents: [{ id: "SECRETID", label: "Backend Worker" }] }
+        : { running: 2 }) };
+  };
+  const { ok, text } = runSubagentsShape({ runner, env: {} });
+  assert.equal(ok, true);
+  assert.match(text, /subagents\.list: ok object\{agents:array\(1\)/);
+  assert.match(text, /subagents\.status: ok object\{running:number\}/);
+  assert.doesNotMatch(text, /SECRETID|Backend Worker/);
+});

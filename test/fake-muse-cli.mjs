@@ -13,6 +13,21 @@ if (args[0] === "session-start") {
   console.log(JSON.stringify({ session_id: "fake-thread-123", title: args[2] ?? "" }));
   process.exit(0);
 }
+if (args[0] === "history") {
+  // Raw history: baseline seq 10, then commentary + presentation events.
+  const limit = Number(args[args.indexOf("--limit") + 1]) || 10;
+  const all = [
+    { seq: 10, event_name: "message.user", payload: { display_text: "old" } },
+    { seq: 11, event_name: "message.assistant", payload: {
+      display_text: "Started 2 subagents", metadata: { message_kind: "commentary" } } },
+    { seq: 12, event_name: "delta.presentation", payload: {
+      display_text: "2 subagents running" } },
+    { seq: 13, event_name: "message.assistant", payload: {
+      display_text: "final answer", status: "completed" } },
+  ];
+  console.log(JSON.stringify({ chat_events: limit === 1 ? all.slice(0, 1) : all }));
+  process.exit(0);
+}
 if (args[0] === "send") {
   const waitIdx = args.indexOf("--wait");
   const wait = waitIdx !== -1 ? Number(args[waitIdx + 1]) : 0;

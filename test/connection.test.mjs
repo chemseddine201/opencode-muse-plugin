@@ -1,4 +1,4 @@
-// Long-turn connection tests (0.8.10): every leg must emit bytes
+// Long-turn connection tests (0.9.0): every leg must emit bytes
 // immediately and heartbeat while a slow Muse turn runs, then still
 // deliver the final reply intact. Regression for the lost-reply bug
 // where fully buffered legs were killed by idle/header timeouts while

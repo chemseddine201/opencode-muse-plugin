@@ -20,6 +20,7 @@ import {
   UNSUPPORTED_ATTACHMENT_MESSAGE,
 } from "./core.js";
 import { resolveOptions, startHeartbeat } from "./muse-cli.js";
+import { elapsedLabel } from "./progress.js";
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
@@ -113,7 +114,7 @@ function requestedModel(body, env) {
   return discovered.find((m) => m.id === body?.model) ?? discovered[0];
 }
 
-async function complete(body, providerOptions, abortSignal) {
+async function complete(body, providerOptions, abortSignal, onProgress) {
   const opts = resolveOptions(providerOptions);
   const tools = convertTools(body.tools);
   const { text, promptText } = await sendWithDelta({
@@ -123,6 +124,7 @@ async function complete(body, providerOptions, abortSignal) {
     toolChoice: convertToolChoice(body.tool_choice),
     modelId: requestedModel(body, providerOptions.env).id,
     abortSignal,
+    onProgress,
   });
   const parsed = parseReply(text, opts.toolCallsEnabled ? tools : []);
   logRawReply({ source: "proxy", rawText: text, parsed, promptText });
@@ -193,7 +195,10 @@ async function streamCompletion(res, body, providerOptions, abortSignal) {
     resolveOptions(providerOptions).heartbeatMs,
   );
   try {
-    const result = await complete(body, providerOptions, abortSignal);
+    const startedAt = Date.now();
+    const result = await complete(body, providerOptions, abortSignal, (ev) => {
+      send({ reasoning_content: `[${elapsedLabel(startedAt)}] ${ev.text}\n` });
+    });
     const choice = completionObject(body, result, providerOptions.env).choices[0];
     if (choice.message.tool_calls) {
       send({

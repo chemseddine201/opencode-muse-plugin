@@ -4,6 +4,7 @@
 // - Never reads, prints, or handles cookies/tokens; auth is muse-cli's job.
 import { spawn } from "node:child_process";
 import { chunkText, extractReplyText, extractSessionId } from "./core.js";
+import { extractProgressEvents, historyBaseline } from "./progress.js";
 
 export class MuseCliError extends Error {
   constructor(message, code) {
@@ -151,6 +152,11 @@ export function resolveOptions(options = {}, env = process.env) {
       ?? (Number.isFinite(heartbeatSeconds) && heartbeatSeconds >= 0
         ? heartbeatSeconds * 1000
         : 15_000),
+    // Real-progress polling of side-chat history during a turn (see
+    // progress.js); 0 disables. Default 5s.
+    progressPollMs: options.progressPollMs
+      ?? (() => { const v = Number(pick("PROGRESS_POLL_SECONDS"));
+        return Number.isFinite(v) && v >= 0 ? v * 1000 : 5_000; })(),
     chunkChars: num(options.chunkChars ?? pick("CHUNK_CHARS"), 10000),
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
@@ -206,13 +212,46 @@ async function ensureThread(opts, abortSignal) {
   return threadPromise;
 }
 
+async function readHistoryRaw(opts, threadId, limit, abortSignal) {
+  const res = await runOnce({
+    command: opts.command,
+    args: ["history", ...(threadId ? ["--thread", threadId] : []),
+      "--limit", String(limit), "--raw"],
+    timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
+  });
+  return parseJsonOutput(res, "history");
+}
+
+/**
+ * Poll side-chat history while the final send waits, emitting real
+ * commentary/presentation events via onProgress({seq,kind,text}).
+ * Best-effort: any failure just means heartbeat-only progress.
+ */
+function startProgressPoller(opts, threadId, baseline, onProgress, abortSignal) {
+  if (!onProgress || !opts.progressPollMs) return () => {};
+  const seen = new Set();
+  let stopped = false;
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      const raw = await readHistoryRaw(opts, threadId, 20, abortSignal);
+      for (const ev of extractProgressEvents(raw, baseline, seen)) {
+        try { onProgress(ev); } catch { /* progress never breaks a turn */ }
+      }
+    } catch { /* older muse-cli without --raw, transient errors: silent */ }
+  };
+  const timer = setInterval(tick, opts.progressPollMs);
+  timer.unref?.();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
 /**
  * Send one (possibly long) prompt to your Muse and return the reply text.
  * Long prompts are chunked across sequential messages in the same side chat
  * because `muse-cli send` takes the text as a command-line argument
  * (Windows command lines are limited to ~32k characters; there is no stdin).
  */
-export async function sendToMuse(promptText, options = {}, abortSignal) {
+export async function sendToMuse(promptText, options = {}, abortSignal, onProgress) {
   const opts = resolveOptions(options);
   const deadline = Date.now() + opts.timeoutSeconds * 1000;
   const remaining = () => Math.max(1000, deadline - Date.now());
@@ -239,14 +278,26 @@ export async function sendToMuse(promptText, options = {}, abortSignal) {
     ? `[OpenCode request part ${chunks.length}/${chunks.length} — now act on the complete request assembled from all parts.]\n\n${chunks[chunks.length - 1]}`
     : chunks[0];
   const waitSeconds = Math.max(10, Math.floor(remaining() / 1000) - 5);
-  const res = await runOnce({
-    command: opts.command,
-    args: ["send", last, ...threadArgs, "--wait", String(waitSeconds)],
-    timeoutMs: remaining(),
-    abortSignal,
-    env: opts.env,
-    spawnImpl: opts._spawn,
-  });
+  // Baseline before the final send so only this turn's events surface.
+  let baseline = null;
+  if (onProgress && opts.progressPollMs) {
+    try { baseline = historyBaseline(await readHistoryRaw(opts, threadId, 1, abortSignal)); }
+    catch { baseline = null; /* no baseline: never replay old events */ }
+  }
+  const stopPoller = baseline === null
+    ? () => {}
+    : startProgressPoller(opts, threadId, baseline, onProgress, abortSignal);
+  let res;
+  try {
+    res = await runOnce({
+      command: opts.command,
+      args: ["send", last, ...threadArgs, "--wait", String(waitSeconds)],
+      timeoutMs: remaining(),
+      abortSignal,
+      env: opts.env,
+      spawnImpl: opts._spawn,
+    });
+  } finally { stopPoller(); }
   const json = parseJsonOutput(res, "send");
   const reply = extractReplyText(json);
   if (reply == null) {

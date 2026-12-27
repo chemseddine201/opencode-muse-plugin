@@ -26,7 +26,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -49,6 +49,7 @@ export function parseArgs(argv) {
     else if (a === "--extend-port") opts.extendPort = Number(args[++i]);
     else if (a.startsWith("--extend-port=")) opts.extendPort = Number(a.slice("--extend-port=".length));
     else if (a === "--no-antigravity") opts.noAntigravity = true;
+    else if (a === "--subagents-shape") opts.subagentsShape = true;
     else throw new Error(`Unknown argument: ${a} (try --help)`);
   }
   return opts;
@@ -107,6 +108,10 @@ Options:
   --help, -h           Show this help.
 
 Other commands:
+  doctor --subagents-shape
+                       Print only the redacted shape (keys/types/lengths,
+                       no values) of the raw subagents.list/status
+                       routes. Run while a subagent turn runs.
   doctor               Read-only health checks: Node, muse-cli presence/
                        version/login, OpenCode, discovered models, and
                        Antigravity mode (untouched/extend/gateway), each

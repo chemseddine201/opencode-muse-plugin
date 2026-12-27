@@ -110,6 +110,7 @@ export async function sendWithDelta({
   toolChoice,
   modelId,
   abortSignal,
+  onProgress,
 }) {
   const opts = resolveOptions(providerOptions);
   const key = deltaKey(opts);
@@ -132,7 +133,7 @@ export async function sendWithDelta({
       priorCount: plan.priorCount,
       includeToolSchemas: plan.includeToolSchemas,
     });
-    const { text } = await sendToMuse(promptText, providerOptions, abortSignal);
+    const { text } = await sendToMuse(promptText, providerOptions, abortSignal, onProgress);
     plan.commit();
     return { text, promptText, mode: plan.mode };
   });

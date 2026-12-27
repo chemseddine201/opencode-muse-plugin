@@ -8,9 +8,10 @@ import {
 } from "./core.js";
 import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
+import { elapsedLabel } from "./progress.js";
 import { logRawReply } from "./debug.js";
 
-async function generate(modelId, options, providerOptions) {
+async function generate(modelId, options, providerOptions, onProgress) {
   if (findUnsupportedAttachments(options.prompt).length > 0) {
     throw new Error(UNSUPPORTED_ATTACHMENT_MESSAGE);
   }
@@ -22,6 +23,7 @@ async function generate(modelId, options, providerOptions) {
     toolChoice: options.toolChoice,
     modelId,
     abortSignal: options.abortSignal,
+    onProgress,
   });
   const parsed = parseReply(text, opts.toolCallsEnabled ? options.tools : []);
   logRawReply({ source: "opencode", rawText: text, parsed, promptText });
@@ -87,11 +89,16 @@ export function createLanguageModel(modelId = "muse-desktop", providerOptions = 
             const seconds = Math.round((Date.now() - startedAt) / 1000);
             controller.enqueue({
               type: "reasoning-delta", id: reasoningId,
-              delta: `Still working (${seconds}s)…\n`,
+              delta: `Still working (${elapsedLabel(startedAt)})…\n`,
             });
           }, resolveOptions(providerOptions).heartbeatMs);
           try {
-            const result = await generate(modelId, options, providerOptions);
+            const result = await generate(modelId, options, providerOptions, (ev) => {
+              controller.enqueue({
+                type: "reasoning-delta", id: reasoningId,
+                delta: `[${elapsedLabel(startedAt)}] ${ev.text}\n`,
+              });
+            });
             stopHeartbeat();
             if (reasoningOpen) {
               controller.enqueue({ type: "reasoning-end", id: reasoningId });

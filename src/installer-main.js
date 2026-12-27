@@ -18,7 +18,13 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (opts.command === "doctor") {
-    const { runDoctor, formatDoctorReport } = await import("./doctor.js");
+    const { runDoctor, formatDoctorReport, runSubagentsShape } =
+      await import("./doctor.js");
+    if (opts.subagentsShape) {
+      const shape = runSubagentsShape({});
+      console.log(shape.text);
+      return shape.ok ? 0 : 1;
+    }
     const report = runDoctor({});
     console.log(formatDoctorReport(report));
     return report.ok ? 0 : 1;

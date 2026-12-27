@@ -142,6 +142,54 @@ export function runDoctor({
   return { ok: !checks.some((c) => c.status === "fail"), checks, totalMs };
 }
 
+/**
+ * Redacted structural shape of a JSON value: keys, types, array
+ * lengths and string lengths only — never values. Used to verify the
+ * undocumented subagents.list/status response shape on the owner's
+ * machine without leaking names, ids, or account data.
+ */
+export function shapeOf(value, depth = 0) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) {
+    return value.length
+      ? `array(${value.length})[${shapeOf(value[0], depth + 1)}]`
+      : "array(0)";
+  }
+  const t = typeof value;
+  if (t === "string") return `string(${value.length})`;
+  if (t !== "object") return t;
+  if (depth >= 4) return "object{…}";
+  const keys = Object.keys(value).slice(0, 40);
+  return `object{${keys.map((k) => `${k}:${shapeOf(value[k], depth + 1)}`).join(", ")}}`;
+}
+
+/**
+ * `doctor --subagents-shape`: call the raw subagents.list/status
+ * gateway routes (GET, no body — routes.json in muse-cli) and print
+ * only their redacted shapes. Run it WHILE a subagent turn runs so
+ * the shape includes live workers. Read-only; prints no values.
+ */
+export function runSubagentsShape({ runner = defaultRunner, env = process.env } = {}) {
+  const museCli = resolveOptions({}, env).command;
+  const lines = ["subagents raw-route shapes (values redacted)"];
+  let ok = true;
+  for (const method of ["subagents.list", "subagents.status"]) {
+    const res = runner(museCli, ["raw", method]);
+    let shape = null;
+    try { shape = shapeOf(JSON.parse(res.stdout)); } catch { /* not JSON */ }
+    if (res.status === 0 && shape) {
+      lines.push(`${method}: ok ${shape}`);
+    } else {
+      ok = false;
+      lines.push(`${method}: failed (exit ${res.status ?? 1})`
+        + (shape ? ` ${shape}` : " non-JSON output"));
+    }
+  }
+  lines.push("Share these two lines (no values in them) so subagent"
+    + " names/status can be wired precisely.");
+  return { ok, text: lines.join("\n") };
+}
+
 export function formatDoctorReport(report) {
   const mark = { ok: "✓", warn: "!", fail: "✗" };
   const lines = ["opencode-muse-plugin doctor (read-only)"];

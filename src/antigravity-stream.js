@@ -20,7 +20,7 @@ function emptyCompletion() {
   };
 }
 
-function applyChunk(completion, chunk) {
+function applyChunk(completion, chunk, onProgress) {
   if (chunk?.error) {
     throw new Error(chunk.error.message ?? "Muse Desktop local proxy error.");
   }
@@ -29,6 +29,9 @@ function applyChunk(completion, chunk) {
   const message = completion.choices[0].message;
   const delta = choice.delta ?? choice.message ?? {};
   if (typeof delta.content === "string") message.content += delta.content;
+  if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+    try { onProgress?.(delta.reasoning_content); } catch { /* best-effort */ }
+  }
   for (const call of delta.tool_calls ?? []) {
     message.tool_calls ??= [];
     const index = call.index ?? message.tool_calls.length;
@@ -53,14 +56,14 @@ function applyChunk(completion, chunk) {
  * Returns a chat-completion object, or null when the body is unusable.
  * Throws only for an explicit SSE error frame from the proxy.
  */
-export async function readOpenAiCompletion(response) {
+export async function readOpenAiCompletion(response, onProgress) {
   const contentType = response.headers?.get?.("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
     return response.json().catch(() => null);
   }
   if (!response.body?.getReader) {
     const text = await response.text().catch(() => "");
-    return parseSseText(text);
+    return parseSseText(text, onProgress);
   }
   const completion = emptyCompletion();
   const reader = response.body.getReader();
@@ -74,27 +77,27 @@ export async function readOpenAiCompletion(response) {
     while ((split = buffer.indexOf("\n\n")) !== -1) {
       const frame = buffer.slice(0, split);
       buffer = buffer.slice(split + 2);
-      applyFrame(completion, frame);
+      applyFrame(completion, frame, onProgress);
     }
   }
   buffer += decoder.decode();
-  if (buffer.trim()) applyFrame(completion, buffer);
+  if (buffer.trim()) applyFrame(completion, buffer, onProgress);
   return completion;
 }
 
-function parseSseText(text) {
+function parseSseText(text, onProgress) {
   const completion = emptyCompletion();
-  for (const frame of String(text ?? "").split("\n\n")) applyFrame(completion, frame);
+  for (const frame of String(text ?? "").split("\n\n")) applyFrame(completion, frame, onProgress);
   return completion;
 }
 
-function applyFrame(completion, frame) {
+function applyFrame(completion, frame, onProgress) {
   for (const line of String(frame).split(/\r?\n/)) {
     if (!line.startsWith("data:")) continue; // heartbeat comments etc.
     const data = line.slice(5).trim();
     if (!data || data === "[DONE]") continue;
     let chunk = null;
     try { chunk = JSON.parse(data); } catch { continue; }
-    applyChunk(completion, chunk);
+    applyChunk(completion, chunk, onProgress);
   }
 }
