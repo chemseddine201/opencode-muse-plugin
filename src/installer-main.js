@@ -32,6 +32,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (opts.command === "pc-agent") {
     return pcAgentMain(opts);
   }
+  if (opts.command === "computer-use") {
+    const { runComputerUse } = await import("../server/client.js");
+    return runComputerUse(opts.computerUseArgs ?? []);
+  }
   if (opts.command === "serve") {
     return serveMain(opts);
   }
@@ -60,7 +64,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, pc-agent, restore-antigravity; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, pc-agent, computer-use, restore-antigravity; try --help)`);
     return 2;
   }
   try {
@@ -76,6 +80,10 @@ function logPcAgent(agent) {
   console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
     + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
   console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
+  if (agent.pairingPath) {
+    console.log(`Pairing file: ${agent.pairingPath} (automatic; endpoint + token-file path only, no token)`);
+    console.log("Assistant pairs automatically via: npx opencode-muse-plugin computer-use ping");
+  }
   console.log("WARNING: the token is full remote code execution as your user.");
   console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
   console.log("Every command will be logged visibly below.");
@@ -117,7 +125,7 @@ export async function closeServers(servers) {
 // One Ctrl+C stops the combined process: close every server, then exit.
 function installShutdown(servers) {
   process.once("SIGINT", async () => {
-    console.log("\nStopping (proxy + pc-agent)...");
+    console.log("\nStopping...");
     await closeServers(servers);
     process.exit(0);
   });
@@ -186,6 +194,7 @@ async function pcAgentMain(opts) {
       rotateToken: opts.rotateToken,
     });
     logPcAgent(agent);
+    installShutdown([agent]); // Ctrl+C closes + removes pairing file
     return 0; // server keeps the process alive
   } catch (e) {
     console.error(`Failed to start pc-agent: ${e.message}`);

@@ -82,7 +82,7 @@ export function serializeTools(tools) {
  * The OpenCode conversation snapshot is authoritative; the side chat's own
  * history is explicitly deprioritized so resending history stays coherent.
  */
-export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true, modelId = MODEL_ID, env, delta = false, priorCount = 0, includeToolSchemas = true }) {
+export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true, modelId = MODEL_ID, env, delta = false, priorCount = 0, includeToolSchemas = true, computerUse = null }) {
   const selectedModel = resolveModel(modelId, env);
   const toolList = toolCallsEnabled ? serializeTools(tools) : [];
   const lines = delta
@@ -104,6 +104,12 @@ export function buildPrompt({ prompt, tools, toolChoice, toolCallsEnabled = true
         "- The conversation snapshot below is authoritative. Ignore earlier messages in this side chat except as background.",
         "",
       ];
+  // Automatic computer-use pairing (opt-in server running): endpoint
+  // + token-file PATH only, never the token value. The model calls
+  // the local helper, which reads the token file on this machine.
+  if (typeof computerUse === "string" && computerUse.trim()) {
+    lines.push(computerUse.trim(), "");
+  }
   if (toolList.length > 0) {
     lines.push(
       "RESPONSE PROTOCOL (strict): reply with ONE JSON object and nothing else — no prose outside it, no markdown fence.",

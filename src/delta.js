@@ -21,6 +21,27 @@
 import { createHash } from "node:crypto";
 import { buildPrompt, serializePrompt, serializeTools } from "./core.js";
 import { sendToMuse, resolveOptions } from "./muse-cli.js";
+import { computerUseInstruction, readPairing } from "../server/pairing.js";
+
+/**
+ * Computer-use instruction for this turn, or null. Present only
+ * when the opt-in pc-agent pairing file exists (serve
+ * --computer-use running); contains endpoint + token-file path,
+ * never the token. Disable with
+ * OPENCODE_MUSE_PLUGIN_COMPUTER_USE=off. Never throws.
+ */
+export function computerUseForPrompt(providerOptions = {}) {
+  try {
+    const env = providerOptions.env ?? process.env;
+    if (env.OPENCODE_MUSE_PLUGIN_COMPUTER_USE === "off") return null;
+    if (providerOptions.computerUse === false) return null;
+    const pairing = providerOptions.computerUsePairing
+      ?? readPairing(env, providerOptions.home);
+    return computerUseInstruction(pairing);
+  } catch {
+    return null;
+  }
+}
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -132,6 +153,7 @@ export async function sendWithDelta({
       delta: plan.mode === "delta",
       priorCount: plan.priorCount,
       includeToolSchemas: plan.includeToolSchemas,
+      computerUse: computerUseForPrompt(providerOptions),
     });
     const { text } = await sendToMuse(promptText, providerOptions, abortSignal, onProgress);
     plan.commit();

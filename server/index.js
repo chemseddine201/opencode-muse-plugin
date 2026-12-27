@@ -33,9 +33,19 @@ try {
   console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
     + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
   console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
+  console.log(`Pairing file: ${agent.pairingPath} (automatic; endpoint + token-file path only, no token)`);
+  console.log("Assistant pairs automatically via: node client.js ping");
   console.log("WARNING: the token is full remote code execution as your user.");
   console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
   console.log("Every command and file read will be logged visibly below.");
+  // Ctrl+C / SIGTERM: close cleanly so the pairing file is removed.
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, async () => {
+      console.log("\nStopping pc-agent...");
+      await agent.close();
+      process.exit(0);
+    });
+  }
 } catch (e) {
   // Always a clear fatal on stderr (never a silent exit 1).
   console.error(`Failed to start pc-agent: ${e?.message ?? e}`);

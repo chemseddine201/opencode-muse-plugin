@@ -41,6 +41,12 @@ import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
+import { buildPairing, removePairing, writePairing } from "./pairing.js";
+
+export {
+  buildPairing, computerUseInstruction, pcAgentPairingPath, readPairing,
+  removePairing, writePairing,
+} from "./pairing.js";
 
 export const PC_AGENT_DEFAULT_PORT = 8790;
 export const PC_AGENT_PORT_ATTEMPTS = 10; // 8790..8799 when automatic
@@ -385,13 +391,27 @@ export async function startPcAgent(options = {}) {
   }
   if (lastError) throw lastError;
   const address = server.address();
+  const port = typeof address === "object" && address ? address.port : firstPort;
+  // Automatic pairing: discovery file (host/port/token-file PATH,
+  // never the token) so local tooling and the model prompt find
+  // this server without the owner handing over the token. Removed
+  // on close — via the server "close" event, so every shutdown
+  // path (agent.close, closeServers, Ctrl+C) cleans it up.
+  const pairing = buildPairing({ host, port, tokenPath });
+  const pairingPath = writePairing(
+    pairing, options.env, options.home, options.pairingPath);
+  server.once("close", () => {
+    removePairing({ port }, options.env, options.home, options.pairingPath);
+  });
   return {
     server,
     host,
     hostAuto,
     portAuto,
-    port: typeof address === "object" && address ? address.port : firstPort,
+    port,
     tokenPath,
+    pairing,
+    pairingPath,
     fingerprint: tokenFingerprint(token),
     close: () => new Promise((resolve) => server.close(resolve)),
   };

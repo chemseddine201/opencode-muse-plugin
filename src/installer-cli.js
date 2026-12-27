@@ -26,10 +26,17 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null, computerUseArgs: [] };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
+  }
+  // computer-use helper: everything after the command is its own
+  // argv (ping | exec "<cmd>" | read "<path>"), passed through raw
+  // so commands containing flags survive untouched.
+  if (opts.command === "computer-use") {
+    opts.computerUseArgs = args;
+    return opts;
   }
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -73,6 +80,7 @@ Usage:
   npx opencode-muse-plugin serve-extend [--computer-use] [options]
   npx opencode-muse-plugin serve [--computer-use] [options]
   npx opencode-muse-plugin pc-agent [options]   (optional, opt-in)
+  npx opencode-muse-plugin computer-use <ping|exec|read> [args]
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -168,6 +176,21 @@ Other commands:
                        port-forward, Ctrl+C stops. Every command is
                        logged visibly in this terminal. See README
                        "Optional PC-agent server" for the full guide.
+  computer-use <ping|exec|read> [args]
+                       Local helper for the paired pc-agent above.
+                       Pairing is automatic: starting pc-agent (or
+                       serve --computer-use) writes a discovery file
+                       (host/port/token-file path, never the token)
+                       in the config dir, and the model prompt is
+                       told the endpoint + helper automatically.
+                       This helper reads pairing + token files on
+                       THIS machine and makes the authenticated
+                       request — the assistant/model only calls it
+                       and never sees or handles the raw token, and
+                       the owner never hands the token over.
+                         computer-use ping
+                         computer-use exec "<command>"
+                         computer-use read "<path>"
   restore-antigravity  Undo BOTH Antigravity modes: remove this plugin's
                        extend setting (jetski.cloudCodeUrl, restoring any
                        previous value) and its gateway section/model entries
