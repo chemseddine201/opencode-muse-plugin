@@ -124,7 +124,7 @@ function safeToken(value, fallback = "-") {
  */
 export function formatExtendLog({
   method, path, status, upstream, upstreamUrl, nativeModels, injected,
-  errorClass, catalog, diagnostics, requestedModel, route,
+  errorClass, catalog, diagnostics, requestedModel, route, progressFrames,
 } = {}) {
   const parts = [
     "[antigravity-extend]",
@@ -182,6 +182,9 @@ export function formatExtendLog({
     if (/^[A-Za-z][A-Za-z0-9_,]*$/.test(diagnostics.entryFields ?? "")) {
       parts.push(`entryFields=${diagnostics.entryFields}`);
     }
+  }
+  if (Number.isInteger(progressFrames)) {
+    parts.push(`progressFrames=${progressFrames}`);
   }
   if (errorClass) parts.push(`error=${safeToken(errorClass, "Error")}`);
   return parts.join(" ");

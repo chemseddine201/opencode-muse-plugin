@@ -119,6 +119,18 @@ export function geminiToOpenAi(body, modelId = MODEL_ID) {
   return { model: modelId, messages, ...(tools.length ? { tools } : {}), stream: false };
 }
 
+/**
+ * Opening/progress frame (0.9.2): visible text, NO finishReason.
+ * A stream that just opened must not declare STOP — the hub may treat
+ * it as generation-complete and stop painting later frames live.
+ * Only the final frame (openAiToGemini) carries finishReason.
+ */
+export function geminiProgressFrame(text) {
+  return { response: { candidates: [{ content: {
+    role: "model", parts: [{ text: String(text ?? "") }],
+  }, index: 0 }] } };
+}
+
 /** OpenAI chat-completion -> Cloud Code/Gemini generation response. */
 export function openAiToGemini(completion) {
   const message = completion?.choices?.[0]?.message ?? {};

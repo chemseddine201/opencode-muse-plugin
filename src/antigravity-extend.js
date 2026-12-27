@@ -48,8 +48,8 @@ import {
   readPlaceholderStates, upstreamEndpoints, writePlaceholderState,
 } from "./antigravity-extend-routing.js";
 import {
-  geminiToOpenAi, hasUnsupportedAttachment, isOurGeneration,
-  openAiToGemini, requestedModelLabel,
+  geminiProgressFrame, geminiToOpenAi, hasUnsupportedAttachment,
+  isOurGeneration, openAiToGemini, requestedModelLabel,
 } from "./antigravity-translation.js";
 import { catalogDiagnostics, catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
 import { readOpenAiCompletion } from "./antigravity-stream.js";
@@ -57,8 +57,8 @@ import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { extendPort } from "./antigravity-settings.js";
 
 export {
-  geminiToOpenAi, hasUnsupportedAttachment, isOurGeneration,
-  openAiToGemini, requestedModelLabel,
+  geminiProgressFrame, geminiToOpenAi, hasUnsupportedAttachment,
+  isOurGeneration, openAiToGemini, requestedModelLabel,
 };
 export { catalogDiagnostics, catalogStructure, injectExtendModel };
 export {
@@ -208,6 +208,7 @@ export function createExtendServer(options = {}) {
         // so idle/header timeouts killed long turns and the finished
         // reply never reached the UI.
         const wantsStream = url.pathname.endsWith(":streamGenerateContent");
+        let framesWritten = 0;
         let stopHeartbeat = () => {};
         let emitProgress = () => {};
         if (wantsStream) {
@@ -217,12 +218,13 @@ export function createExtendServer(options = {}) {
             connection: "keep-alive",
             "x-accel-buffering": "no",
           });
+          res.flushHeaders();
           // First frame is a valid (empty) Gemini candidate so strict
           // SSE parsers see data immediately; heartbeats follow.
-          const opening = openAiToGemini({ choices: [{ message: {
-            role: "assistant", content: "",
-          } }] });
-          res.write(`data: ${JSON.stringify(opening)}\r\n\r\n`);
+          // No finishReason here (0.9.2): STOP on the opening frame
+          // may make the hub stop painting progress frames live.
+          res.write(`data: ${JSON.stringify(geminiProgressFrame(""))}\r\n\r\n`);
+          framesWritten++;
           // Owner-verified 2026-12-27: Antigravity does not render
           // thought:true parts from this model, and SSE comments are
           // invisible — progress must be visible text or it is lost.
@@ -230,10 +232,8 @@ export function createExtendServer(options = {}) {
           let lastProgressAt = startedAt;
           const visible = (text) => {
             if (res.writableEnded) return;
-            const frame = { response: { candidates: [{ content: {
-              role: "model", parts: [{ text }],
-            }, index: 0 }] } };
-            res.write(`data: ${JSON.stringify(frame)}\r\n\r\n`);
+            res.write(`data: ${JSON.stringify(geminiProgressFrame(text))}\r\n\r\n`);
+            framesWritten++;
           };
           emitProgress = (text) => { lastProgressAt = Date.now(); visible(text); };
           stopHeartbeat = startHeartbeat(
@@ -301,7 +301,8 @@ export function createExtendServer(options = {}) {
               "Is `npx opencode-muse-plugin serve-extend` running and muse-cli logged in?");
         }
         stopHeartbeat();
-        log({ method: req.method, path: url.pathname, status: 200, upstream: "local" });
+        log({ method: req.method, path: url.pathname, status: 200,
+          upstream: "local", progressFrames: framesWritten });
         const gemini = openAiToGemini(completion);
         if (wantsStream) {
           if (!res.writableEnded) {
