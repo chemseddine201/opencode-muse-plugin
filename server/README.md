@@ -124,6 +124,8 @@ refuses non-private endpoints. Disable prompt injection with
 hard, a stale pairing file may remain; the helper then honestly
 fails to connect, and the next start overwrites it.
 
+Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale.
+
 ## Endpoints
 
 All requests need the header `x-token: <your-token>`. POST bodies are

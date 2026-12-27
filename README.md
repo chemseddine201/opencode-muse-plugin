@@ -542,6 +542,8 @@ which reads pairing + token files on this machine and makes the
 authenticated request; the model never sees or handles the raw
 token:
 
+Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale.
+
 ```bash
 npx opencode-muse-plugin computer-use ping
 npx opencode-muse-plugin computer-use exec "<command>"
@@ -1283,6 +1285,8 @@ Tailscale إن وُجد وإلا بـ `127.0.0.1`، على المنفذ `8790` �
 بالعنوان والمساعد المحلي تلقائيًا (عنوان ومسارات فقط). يستدعي
 المساعدُ الأداةَ المحلية فتقرأ ملفي الاقتران والرمز على هذا الجهاز
 وتنفذ الطلب المصادق؛ فلا يرى النموذج الرمز الخام ولا يتعامل معه:
+
+التعامل مع الـ token تلقائي ويصلح نفسه بنفسه — لا تنسخه أبدًا لأي مكان. مسارات الـ token والاقتران ثابتة في مجلد إعدادات المستخدم، مستقلة عن المجلد الذي تبدأ منه؛ وملف `.pc-agent-token` القديم يُعاد استعماله ولا يُبدَّل بصمت. إذا تغيّر ملف الـ token أثناء عمل الخادم، يعتمد الخادم الملف في الطلب التالي، والمساعد المحلي يعيد قراءة الاقتران والـ token ويحاول مرة ثانية عند 403 — فلا تحتاج أبدًا أن تعطي الـ token بنفسك بعد إعادة تشغيل أو تدوير. والاقتران الذي يشير لخادم متوقف يُبلَّغ عنه كاقتران قديم.
 
 <div dir="ltr">
 
