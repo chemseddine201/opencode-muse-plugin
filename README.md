@@ -471,9 +471,20 @@ answering in chat. **It is never mandatory**: install, `serve`, and
 `serve-extend` never start it, and the plugin works fully without it.
 Only run it if you want that access.
 
+It lives in the independent top-level **`server/` folder**: download
+that folder on its own, put it anywhere on your machine, and run it
+standalone with Node ≥ 18 (zero dependencies, nothing to install):
+
 ```bash
+node index.js            # inside the downloaded server/ folder
+# or, from a repository checkout:
+node server/index.js
+# or via the plugin (identical code, identical token file):
 npx opencode-muse-plugin pc-agent
 ```
+
+Full standalone guide: [`server/README.md`](server/README.md)
+(Arabic: [`server/README.ar.md`](server/README.ar.md)).
 
 That binds `127.0.0.1:8790` (loopback only). To reach it from your
 Muse over Tailscale or your LAN, bind that private address explicitly:
@@ -494,7 +505,8 @@ curl -H "x-token: <token>" -H "Content-Type: application/json" \
 ```
 
 Endpoints: `GET /ping`, `POST /exec` (`{"cmd": "...", "timeoutMs": 120000}`;
-PowerShell on Windows, `/bin/sh` elsewhere), `POST /rotate` (returns a
+PowerShell on Windows, `/bin/sh` elsewhere), `POST /read`
+(`{"path": "/absolute/path"}` → UTF-8 content, 1 MiB cap), `POST /rotate` (returns a
 new token over the authenticated channel; the old one dies instantly).
 Stop it with **Ctrl+C**. Rotate any time with `--rotate-token` on
 startup or `POST /rotate`.
@@ -1174,9 +1186,17 @@ Antigravity / Cline┘        │
 لا يبدأه التثبيت ولا `serve` ولا `serve-extend`، وتعمل الإضافة كاملة
 من دونه. لا تشغّله إلا إذا أردت هذا الوصول.
 
+يعيش الخادم في مجلد مستقل في الأعلى اسمه **`server/`**: نزّل ذلك
+المجلد وحده، وضعه في أي مكان على جهازك، وشغّله مستقلًا بـ Node 18
+أو أحدث (بلا تبعيات وبلا تثبيت). الدليل الكامل للمجلد المستقل في
+[`server/README.ar.md`](server/README.ar.md)
+(والإنجليزية في [`server/README.md`](server/README.md)).
+
 <div dir="ltr">
 
 ```bash
+node index.js            # inside the downloaded server/ folder
+node server/index.js     # from a repository checkout
 npx opencode-muse-plugin pc-agent
 npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
 ```
@@ -1188,7 +1208,8 @@ npx opencode-muse-plugin pc-agent --host <your-tailscale-or-lan-ip> --port 8790
 `~/.config/opencode-muse-plugin/pc-agent-token`، ولا يُطبع إلا بصمته.
 أعطِ الرمز لمساعدك عبر قناة خاصة، ويُرسَل في ترويسة `x-token`.
 نقاط الوصول: `GET /ping` و`POST /exec` (PowerShell على Windows و
-`/bin/sh` في غيره) و`POST /rotate` لتدوير الرمز وإبطال القديم فورًا.
+`/bin/sh` في غيره) و`POST /read` لقراءة ملف نصي حتى 1 MiB
+و`POST /rotate` لتدوير الرمز وإبطال القديم فورًا.
 أوقفه بـ **Ctrl+C**، ودوّر الرمز عند الحاجة بـ `--rotate-token`.
 
 **نموذج الأمان والمخاطر بصراحة.** الرمز يعني تنفيذًا كاملًا للأوامر

@@ -1,0 +1,149 @@
+# PC-agent server (optional, opt-in)
+
+A small standalone server you run **on your own computer** so your
+Muse — or any tool you deliberately give its token to — can execute
+commands on that computer over your private network: DevTools/browser
+work, inspecting files and logs, running your project's tests. What
+you gain is an assistant that can act on your real machine and report
+back, instead of only answering in chat.
+
+**It is never mandatory.** Nothing starts it except you, explicitly.
+The `opencode-muse-plugin` works fully without it; `install`,
+`serve`, and `serve-extend` never start it. If you do not need
+machine access, do not run it at all — that is the safest option.
+
+## Download and run (standalone)
+
+You only need this `server/` folder and Node.js ≥ 18. There are zero
+dependencies and nothing to install.
+
+1. Download the folder. Either clone the repository and use its
+   `server/` folder, or download just that folder from GitHub
+   (open the repository, open `server/`, or use any
+   "download a single folder" tool you trust) and put it anywhere on
+   your machine, for example `D:\Muse\server` on Windows or
+   `~/server` on macOS/Linux.
+2. Open a terminal in that folder and run:
+
+   ```bash
+   node index.js
+   ```
+
+   That binds `127.0.0.1:8790` — reachable only from the same
+   machine. (`npm start` in the folder does the same thing, and
+   `node server/index.js` works from the repository root.)
+3. To reach it from your Muse over Tailscale or your LAN, bind that
+   private address explicitly:
+
+   ```bash
+   node index.js --host <your-tailscale-or-lan-ip> --port 8790
+   ```
+
+   `--host` accepts only loopback, private LAN (RFC1918/link-local),
+   and Tailscale (CGNAT `100.64.0.0/10`) addresses. `0.0.0.0`,
+   public IPs, and hostnames are refused on purpose.
+4. Stop it any time with **Ctrl+C** in its terminal. Closing the
+   terminal also stops it. It does not install a service, does not
+   start at boot, and leaves nothing running behind.
+
+If you use the plugin, the same server is also available as
+`npx opencode-muse-plugin pc-agent [--host <ip>] [--port <n>]` —
+identical code, identical token file.
+
+## Token
+
+On first run a per-install token (32 random bytes, hex) is generated
+and stored with mode `0600` in
+`~/.config/opencode-muse-plugin/pc-agent-token`
+(on Windows: `%USERPROFILE%\.config\opencode-muse-plugin\pc-agent-token`).
+Only a short fingerprint is printed at startup — never the token
+itself. Read the token from that file and give it to your Muse
+through a private channel only.
+
+Options:
+
+- `--token-file <path>` — store/read the token at a path you choose
+  (for example next to the downloaded folder). The
+  `PC_AGENT_TOKEN_FILE` environment variable does the same.
+- `--rotate-token` — generate a fresh token at startup; the old one
+  stops working immediately.
+- `POST /rotate` (authenticated) — rotate while running; the new
+  token is returned only over that authenticated request and the old
+  one dies instantly.
+
+Rotate immediately if the token may have leaked, and restart the
+server if you are unsure who has it.
+
+## Endpoints
+
+All requests need the header `x-token: <your-token>`. POST bodies are
+JSON (`Content-Type: application/json`). Wrong or missing token →
+`403`; repeated auth failures from one address → `429`.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /ping` | — | `{"ok":true,"service":"pc-agent"}` |
+| `POST /exec` | `{"cmd":"...","timeoutMs":120000}` | `{"code":0,"stdout":"...","stderr":"..."}` |
+| `POST /read` | `{"path":"/absolute/path/to/file"}` | `{"path":"...","size":123,"content":"..."}` |
+| `POST /rotate` | — | `{"ok":true,"token":"<new-token>"}` |
+
+`/exec` runs through PowerShell on Windows and `/bin/sh` elsewhere.
+`timeoutMs` defaults to 120000 and is capped at 600000; a timed-out
+command returns code `124` and its process tree is killed. `/read`
+returns UTF-8 text files up to 1 MiB; larger files return `413`.
+
+Examples (replace `<host>` and `<your-token>`):
+
+```bash
+curl -H "x-token: <your-token>" http://<host>:8790/ping
+
+curl -H "x-token: <your-token>" -H "Content-Type: application/json" \
+  -d '{"cmd":"echo hello"}' http://<host>:8790/exec
+
+curl -H "x-token: <your-token>" -H "Content-Type: application/json" \
+  -d '{"path":"/path/to/file.txt"}' http://<host>:8790/read
+
+curl -X POST -H "x-token: <your-token>" http://<host>:8790/rotate
+```
+
+On Windows PowerShell, quote the JSON carefully or use
+`curl.exe` with a body file; the server itself does not care which
+client you use.
+
+## Security model — read this before running it
+
+**The token is full remote code execution as your OS user.** Anyone
+who has the token *and* can reach the port owns your machine: they
+can run any command, read any file you can read, and change anything
+you can change. There is no sandbox and no per-command approval.
+Treat the token like the password to your computer.
+
+What the server does to limit the blast radius:
+
+- Binds loopback by default; `--host` refuses `0.0.0.0`, public IPs,
+  and hostnames, so it cannot be exposed to the internet by a typo.
+  **Never port-forward it.** Private network / Tailscale / VPN only.
+- Token comparison is timing-safe (SHA-256 digests); the token is
+  never printed, only its fingerprint.
+- Auth failures are rate-limited per remote address (10 per minute).
+- Request body (64 KiB), output/file size (1 MiB), command timeout,
+  and concurrency (4 commands) are capped. No CORS headers; JSON
+  only.
+- **Every command and every file read is logged visibly in the
+  server terminal** with timestamp and remote address, so you always
+  see what ran. If you see something you did not ask for, press
+  Ctrl+C first and rotate the token before starting it again.
+
+What it does **not** do: TLS (traffic is plain HTTP — another reason
+to stay on a private network/VPN such as Tailscale, which encrypts
+the tunnel), user accounts, command allowlists, or auditing beyond
+the terminal log. If that trade-off is not acceptable for your
+machine, do not run it.
+
+## Files in this folder
+
+- `index.js` — standalone entry point (`node index.js [--help]`).
+- `pc-agent.js` — the server itself; no imports outside this folder.
+- `package.json` — marks the folder as an ES module so it runs when
+  downloaded on its own; `npm start` works, nothing to install.
+- `README.md` / `README.ar.md` — this guide, English and Arabic.
