@@ -2,12 +2,15 @@
 // token auth (timing-safe), visible logging, rotation, caps.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  isPrivateBindHost, pcAgentTokenPath, startPcAgent, tokenFingerprint,
-} from "../src/pc-agent.js";
+  isPrivateBindHost, parsePcAgentArgs, pcAgentTokenPath, startPcAgent,
+  tokenFingerprint,
+} from "../server/pc-agent.js";
+import * as wrapper from "../src/pc-agent.js";
 import { parseArgs } from "../src/installer-cli.js";
 
 function tempHome() {
@@ -119,4 +122,78 @@ test("pc-agent: auth failures rate-limited", async () => {
     }
     assert.equal(last.status, 429);
   } finally { await agent.close(); }
+});
+
+test("pc-agent: /read returns file content, caps and errors honestly", async () => {
+  const home = tempHome();
+  const logs = [];
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: (l) => logs.push(l),
+  });
+  try {
+    const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    const file = join(home, "note.txt");
+    writeFileSync(file, "hello-read");
+    assert.equal((await call(agent, "/read", {
+      method: "POST", body: { path: file },
+    })).status, 403);
+    const read = await call(agent, "/read", {
+      token, method: "POST", body: { path: file },
+    });
+    assert.equal(read.status, 200);
+    assert.equal(read.json.content, "hello-read");
+    assert.equal(read.json.size, 10);
+    assert.ok(logs.some((l) => l.includes(`read: ${file}`)));
+    assert.equal((await call(agent, "/read", {
+      token, method: "POST", body: {},
+    })).status, 400);
+    assert.equal((await call(agent, "/read", {
+      token, method: "POST", body: { path: join(home, "missing.txt") },
+    })).status, 404);
+    assert.equal((await call(agent, "/read", {
+      token, method: "POST", body: { path: home },
+    })).status, 400);
+  } finally { await agent.close(); }
+});
+
+test("pc-agent: src wrapper re-exports server module; standalone args parse", () => {
+  assert.equal(wrapper.startPcAgent, startPcAgent);
+  assert.equal(wrapper.isPrivateBindHost, isPrivateBindHost);
+  const opts = parsePcAgentArgs(["--host", "192.168.1.10", "--port", "8791",
+    "--rotate-token", "--token-file", "/tmp/tok"]);
+  assert.deepEqual(opts, { host: "192.168.1.10", port: 8791,
+    rotateToken: true, tokenPath: "/tmp/tok", help: false });
+  assert.equal(parsePcAgentArgs(["--help"]).help, true);
+  assert.throws(() => parsePcAgentArgs(["--nope"]), /Unknown option/);
+  assert.throws(() => parsePcAgentArgs(["--port", "99999"]), /--port/);
+});
+
+test("pc-agent: standalone server/index.js runs on its own", async () => {
+  const home = tempHome();
+  const entry = new URL("../server/index.js", import.meta.url).pathname;
+  const child = spawn(process.execPath,
+    [entry, "--host", "127.0.0.1", "--port", "0"],
+    { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config") },
+      stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    const out = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("no startup line: " + buf)), 10000);
+      child.stdout.on("data", (d) => {
+        buf += d;
+        if (buf.includes("pc-agent listening")) { clearTimeout(timer); resolve(buf); }
+      });
+      child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`exited ${code}: ${buf}`)); });
+    });
+    const port = Number(out.match(/127\.0\.0\.1:(\d+)/)[1]);
+    assert.ok(port > 0);
+    const token = readFileSync(
+      join(home, ".config", "opencode-muse-plugin", "pc-agent-token"),
+      "utf8").trim();
+    assert.ok(!out.includes(token));
+    const res = await fetch(`http://127.0.0.1:${port}/ping`,
+      { headers: { "x-token": token } });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).ok, true);
+  } finally { child.kill("SIGTERM"); }
 });
