@@ -8,6 +8,8 @@ import {
   createLineSplitter, newProgressCounters, subagentStatusLines,
   watchRowToProgress,
 } from "./progress-events.js";
+import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
+import { historyBaseline } from "./progress.js";
 
 export class MuseCliError extends Error {
   constructor(message, code) {
@@ -162,6 +164,24 @@ export function resolveOptions(options = {}, env = process.env) {
       ?? (pick("PROGRESS") !== "off"),
     // Minimum gap between event-triggered subagents.status checks.
     progressStatusMinGapMs: options.progressStatusMinGapMs ?? 10_000,
+    // Turn-completion collection (unreleased branch, see turn-completion.js):
+    // after muse-cli send returns the FIRST reply, keep collecting
+    // later replies (intermediate message + background subagents +
+    // final report) until quiet + subagents.status say the turn is
+    // done. OPENCODE_MUSE_PLUGIN_TURN_COLLECT=off restores the old
+    // first-reply-only behavior. Quiet values in seconds via env.
+    turnCollectEnabled: options.turnCollectEnabled
+      ?? (pick("TURN_COLLECT") !== "off"),
+    turnQuietMs: options.turnQuietMs
+      ?? (pick("TURN_QUIET_SECONDS") !== undefined
+        && Number.isFinite(Number(pick("TURN_QUIET_SECONDS")))
+        && Number(pick("TURN_QUIET_SECONDS")) >= 0
+        ? Number(pick("TURN_QUIET_SECONDS")) * 1000
+        : 10_000),
+    turnFinalQuietMs: options.turnFinalQuietMs ?? 10_000,
+    turnUnknownQuietMs: options.turnUnknownQuietMs
+      ?? num(pick("TURN_UNKNOWN_QUIET_SECONDS"), 120) * 1000,
+    turnRunningRecheckMs: options.turnRunningRecheckMs ?? 30_000,
     chunkChars: num(options.chunkChars ?? pick("CHUNK_CHARS"), 10000),
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
@@ -229,36 +249,80 @@ async function ensureThread(opts, abortSignal) {
  */
 function startProgressEvents(opts, threadId, onProgress, abortSignal) {
   const counters = opts.progressCounters ?? newProgressCounters();
-  if (!onProgress || !opts.progressEnabled) return () => {};
   const seen = new Set();
   const agentState = new Map();
   let stopped = false;
-  let statusInFlight = false;
+  let statusInFlight = null;
+  let statusRecheckPending = false;
   let lastStatusAt = 0;
+  let lastActivityAt = 0;
+  let backgroundEvidence = false;
+  let collecting = false;
+  const activityListeners = new Set();
   const emit = (ev) => {
+    if (!onProgress || !opts.progressEnabled) return;
+    // During turn collection, subagent-status lines are internal
+    // completion checks, not progress; watch activity still emits.
+    if (collecting && ev.kind === "subagent") return;
     counters.emitted++;
     try { onProgress(ev); } catch { /* progress never breaks a turn */ }
   };
-  const checkSubagents = async () => {
-    if (stopped || statusInFlight) return;
-    if (Date.now() - lastStatusAt < opts.progressStatusMinGapMs) return;
-    statusInFlight = true;
+  // One in-flight status call shared by progress + turn collection.
+  // force=true (collector expiry checks) bypasses the progress
+  // throttle but still joins an in-flight call. Returns the parsed
+  // {known, running} state; unknown on any failure.
+  const checkSubagents = (force = false) => {
+    if (stopped) return Promise.resolve({ known: false, running: 0 });
+    if (statusInFlight) {
+      // A watch row arrived during this check: its result may
+      // predate the row, so queue one trailing recheck.
+      if (!force) statusRecheckPending = true;
+      return statusInFlight;
+    }
+    if (!force && Date.now() - lastStatusAt < opts.progressStatusMinGapMs) {
+      return Promise.resolve({ known: false, running: 0 });
+    }
     lastStatusAt = Date.now();
     counters.statusChecks++;
-    try {
-      const res = await runOnce({
-        command: opts.command, args: ["raw", "subagents.status"],
-        timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
-      });
-      const json = parseJsonOutput(res, "subagents.status");
-      for (const ev of subagentStatusLines(json, agentState)) emit(ev);
-    } catch { counters.statusErrors++; /* shape/route unverified: silent */ }
-    finally { statusInFlight = false; }
+    statusInFlight = (async () => {
+      try {
+        const res = await runOnce({
+          command: opts.command, args: ["raw", "subagents.status"],
+          timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
+        });
+        const json = parseJsonOutput(res, "subagents.status");
+        const state = subagentRunningState(json);
+        if (state.known && state.running > 0) backgroundEvidence = true;
+        // Collector expiry checks (force) are internal completion
+        // checks, not a progress source; event-triggered checks emit.
+        if (!force) {
+          for (const ev of subagentStatusLines(json, agentState)) emit(ev);
+        }
+        return state;
+      } catch {
+        counters.statusErrors++; /* shape/route unverified: silent */
+        return { known: false, running: 0 };
+      } finally {
+        statusInFlight = null;
+        if (statusRecheckPending && !stopped) {
+          statusRecheckPending = false;
+          void checkSubagents();
+        }
+      }
+    })();
+    return statusInFlight;
   };
   const splitter = createLineSplitter((line) => {
     counters.watchRows++;
+    lastActivityAt = Date.now();
+    for (const fn of activityListeners) {
+      try { fn(); } catch { /* activity never breaks a turn */ }
+    }
     const ev = watchRowToProgress(line, seen);
     if (ev) emit(ev);
+    // Generic watch activity extends quiet but is not subagent
+    // evidence; only status-running / subagent progress lines are.
+    // (emit() above sets evidence for kind==="subagent" via status.)
     void checkSubagents(); // event-triggered, throttled above
   });
   let child = null;
@@ -278,11 +342,38 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
     child.on("error", () => { counters.watchErrors++; });
     child.on("close", () => { splitter.flush(); });
   } catch { counters.watchErrors++; }
-  void checkSubagents(); // initial state, triggered by turn start
-  return () => {
-    stopped = true;
-    try { child?.kill(); } catch { /* already gone */ }
+  return {
+    counters,
+    checkSubagents: () => checkSubagents(true),
+    activity: {
+      lastAt: () => lastActivityAt,
+      subscribe: (fn) => {
+        activityListeners.add(fn);
+        return () => activityListeners.delete(fn);
+      },
+    },
+    backgroundEvidence: () => backgroundEvidence,
+    beginCollection: () => { collecting = true; },
+    stop: () => {
+      stopped = true;
+      try { child?.kill(); } catch { /* already gone */ }
+    },
   };
+}
+
+/** Raw side-chat history JSON, or null. Best-effort, never throws. */
+async function fetchRawHistory(opts, threadId, abortSignal) {
+  try {
+    const res = await runOnce({
+      command: opts.command,
+      args: ["history", ...(threadId ? ["--thread", threadId] : []),
+        "--raw", "--limit", "100"],
+      timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
+    });
+    return parseJsonOutput(res, "history");
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -318,11 +409,19 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
     ? `[OpenCode request part ${chunks.length}/${chunks.length} — now act on the complete request assembled from all parts.]\n\n${chunks[chunks.length - 1]}`
     : chunks[0];
   const waitSeconds = Math.max(10, Math.floor(remaining() / 1000) - 5);
+  // Baseline seq before the final send, so turn collection only
+  // counts replies written by THIS turn. Best-effort: on failure
+  // collection is skipped rather than risking stale replies.
+  const baselineRaw = opts.turnCollectEnabled
+    ? await fetchRawHistory(opts, threadId, abortSignal)
+    : null;
+  const baselineSeq = baselineRaw ? historyBaseline(baselineRaw) : null;
   // Subscribe before the final send so this turn's events are caught.
-  const stopEvents = startProgressEvents(opts, threadId, onProgress, abortSignal);
-  let res;
+  // The subscription now lives through collection: watch
+  // activity extends the quiet deadline after the first reply.
+  const events = startProgressEvents(opts, threadId, onProgress, abortSignal);
   try {
-    res = await runOnce({
+    const res = await runOnce({
       command: opts.command,
       args: ["send", last, ...threadArgs, "--wait", String(waitSeconds)],
       timeoutMs: remaining(),
@@ -330,14 +429,36 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
       env: opts.env,
       spawnImpl: opts._spawn,
     });
-  } finally { stopEvents(); }
-  const json = parseJsonOutput(res, "send");
-  const reply = extractReplyText(json);
-  if (reply == null) {
-    throw new MuseCliError(
-      `Your Muse did not reply within ${opts.timeoutSeconds}s (muse-cli returned no reply text). The request was delivered${threadId ? ` to side chat ${threadId}` : " to the main chat"} and may still complete there; check muse.ai / \`muse-cli history${threadId ? ` --thread ${threadId}` : ""}\` before retrying.`,
-      "no_reply",
-    );
-  }
-  return { text: reply, threadId };
+    const json = parseJsonOutput(res, "send");
+    const reply = extractReplyText(json);
+    if (reply == null) {
+      throw new MuseCliError(
+        `Your Muse did not reply within ${opts.timeoutSeconds}s (muse-cli returned no reply text). The request was delivered${threadId ? ` to side chat ${threadId}` : " to the main chat"} and may still complete there; check muse.ai / \`muse-cli history${threadId ? ` --thread ${threadId}` : ""}\` before retrying.`,
+        "no_reply",
+      );
+    }
+    if (!opts.turnCollectEnabled || baselineSeq === null) {
+      return { text: reply, threadId };
+    }
+    // muse-cli send returns the FIRST reply; if subagents are still
+    // working, the final report is a later message. Collect it.
+    events.beginCollection();
+    const collected = await collectTurnReplies({
+      firstReply: reply,
+      baselineSeq,
+      fetchHistory: () => fetchRawHistory(opts, threadId, abortSignal),
+      checkSubagents: events.checkSubagents,
+      activity: events.activity,
+      backgroundEvidence: events.backgroundEvidence(),
+      quietMs: opts.turnQuietMs,
+      finalQuietMs: opts.turnFinalQuietMs,
+      unknownQuietMs: opts.turnUnknownQuietMs,
+      runningRecheckMs: opts.turnRunningRecheckMs,
+      deadlineMs: deadline,
+      abortSignal,
+    });
+    events.counters.collectedReplies =
+      (events.counters.collectedReplies ?? 0) + collected.replies.length;
+    return { text: collected.text, threadId };
+  } finally { events.stop(); }
 }

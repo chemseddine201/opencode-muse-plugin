@@ -131,7 +131,11 @@ export function subagentStatusLines(json, state = new Map()) {
     // Count-only shape, e.g. {running: 2}: report changes in the count.
     const running = json?.running ?? json?.running_count ?? json?.active;
     if (Number.isInteger(running) && state.get("__running") !== running) {
+      const firstObservation = !state.has("__running");
       state.set("__running", running);
+      // A first observation of zero is not progress (nothing ran yet
+      // in this turn); only transitions to zero after running count.
+      if (firstObservation && running === 0) return out;
       out.push({ seq: 0, kind: "subagent", layer: 1,
         text: running === 1 ? "1 subagent running" : `${running} subagents running` });
     }
@@ -142,12 +146,12 @@ export function subagentStatusLines(json, state = new Map()) {
 /** Safe per-turn counters (numbers only, no bodies/tokens). */
 export function newProgressCounters() {
   return { watchRows: 0, emitted: 0, statusChecks: 0,
-    statusErrors: 0, watchErrors: 0 };
+    statusErrors: 0, watchErrors: 0, collectedReplies: 0 };
 }
 
 export function formatProgressCounters(c) {
   if (!c) return "";
   return `progressWatchRows=${c.watchRows} progressEmitted=${c.emitted} `
     + `subagentChecks=${c.statusChecks} subagentErrors=${c.statusErrors} `
-    + `watchErrors=${c.watchErrors}`;
+    + `watchErrors=${c.watchErrors} collectedReplies=${c.collectedReplies ?? 0}`;
 }
