@@ -566,3 +566,35 @@ test("rotate syncs legacy files; old legacy token cannot resurrect", async () =>
       { token: rotated.json.token })).status, 200);
   } finally { await agent.close(); }
 });
+
+test("computer-use status/token-path: canonical cached path, fingerprint only, works stopped", async () => {
+  const { runComputerUse, computerUseStatus } =
+    await import("../server/client.js");
+  const home = tempHome();
+  // Before first start: fixed path reported, token not yet generated.
+  let out = [];
+  const io = { home, env: {}, stdout: (l) => out.push(l), stderr: () => {} };
+  assert.equal(await runComputerUse(["token-path"], io), 0);
+  assert.equal(out[0], pcAgentTokenPath({}, home));
+  assert.equal(computerUseStatus({}, home).tokenExists, false);
+  const agent = await startPcAgent({
+    host: "127.0.0.1", port: 0, home, env: {}, log: () => {},
+  });
+  const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+  try {
+    out = [];
+    assert.equal(await runComputerUse(["status"], io), 0);
+    const status = JSON.parse(out.join("\n"));
+    assert.equal(status.tokenPath, pcAgentTokenPath({}, home));
+    assert.equal(status.tokenExists, true);
+    assert.equal(status.tokenFingerprint, tokenFingerprint(token));
+    assert.equal(status.pairing.endpoint, `http://127.0.0.1:${agent.port}`);
+    assert.equal(status.pairing.fingerprintMatches, true);
+    assert.ok(!out.join("\n").includes(token));
+  } finally { await agent.close(); }
+  // Stopped: pairing gone, token still cached at the same fixed path.
+  const stopped = computerUseStatus({}, home);
+  assert.equal(stopped.pairing, null);
+  assert.equal(stopped.tokenExists, true);
+  assert.equal(stopped.tokenFingerprint, tokenFingerprint(token));
+});
