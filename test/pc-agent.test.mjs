@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   isPrivateBindHost, parsePcAgentArgs, pcAgentTokenPath, startPcAgent,
   tokenFingerprint,
@@ -170,20 +171,30 @@ test("pc-agent: src wrapper re-exports server module; standalone args parse", ()
 
 test("pc-agent: standalone server/index.js runs on its own", async () => {
   const home = tempHome();
-  const entry = new URL("../server/index.js", import.meta.url).pathname;
+  // fileURLToPath, not URL.pathname: on Windows pathname is
+  // "/D:/..." which node cannot open (child exited 1, no output).
+  const entry = fileURLToPath(new URL("../server/index.js", import.meta.url));
   const child = spawn(process.execPath,
     [entry, "--host", "127.0.0.1", "--port", "0"],
-    { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config") },
-      stdio: ["ignore", "pipe", "pipe"] });
+    { env: { ...process.env, HOME: home, USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"), PC_AGENT_TOKEN_FILE: "" },
+      stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   try {
     const out = await new Promise((resolve, reject) => {
       let buf = "";
-      const timer = setTimeout(() => reject(new Error("no startup line: " + buf)), 10000);
+      let err = "";
+      const timer = setTimeout(
+        () => reject(new Error(`no startup line: ${buf} ${err}`)), 10000);
       child.stdout.on("data", (d) => {
         buf += d;
         if (buf.includes("pc-agent listening")) { clearTimeout(timer); resolve(buf); }
       });
-      child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`exited ${code}: ${buf}`)); });
+      child.stderr.on("data", (d) => { err += d; });
+      child.on("error", (e) => { clearTimeout(timer); reject(e); });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`exited ${code}: ${buf} ${err}`));
+      });
     });
     const port = Number(out.match(/127\.0\.0\.1:(\d+)/)[1]);
     assert.ok(port > 0);
@@ -195,5 +206,5 @@ test("pc-agent: standalone server/index.js runs on its own", async () => {
       { headers: { "x-token": token } });
     assert.equal(res.status, 200);
     assert.equal((await res.json()).ok, true);
-  } finally { child.kill("SIGTERM"); }
+  } finally { child.kill(); }
 });

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createLanguageModel } from "../src/language-model.js";
 import { createMusePluginProvider } from "../src/provider.js";
 import plugin from "../src/plugin-v2.js";
-import { _resetThreadCache, quoteWindowsArg } from "../src/muse-cli.js";
+import { _resetThreadCache, quoteWindowsArg, spawnSpec } from "../src/muse-cli.js";
 
 const fake = join(dirname(fileURLToPath(import.meta.url)), "fake-muse-cli.mjs");
 function model(mode, extra = {}) {
@@ -132,8 +132,26 @@ test("provider factory and V2 plugin registration shape", async () => {
   assert.equal(input.sdk.languageModel("some-manual-model").modelId, "some-manual-model");
 });
 
-test("windows arg quoting", () => {
+test("windows arg quoting; JS entry points spawn via node (no EFTYPE)", () => {
   assert.equal(quoteWindowsArg("plain"), "plain");
   assert.equal(quoteWindowsArg('a "b" c'), '"a ""b"" c"');
   assert.equal(quoteWindowsArg("100%"), '"100%%"');
+  // Regression: on Windows a .mjs command cannot be spawned directly
+  // (spawn EFTYPE) — the fake muse-cli in tests is exactly that.
+  for (const platform of ["win32", "linux", "darwin"]) {
+    assert.deepEqual(
+      spawnSpec("C:\\x\\fake-muse-cli.mjs", ["send", "hi"], platform),
+      { file: process.execPath, args: ["C:\\x\\fake-muse-cli.mjs", "send", "hi"] });
+    assert.deepEqual(
+      spawnSpec("/x/cli.js", ["status"], platform),
+      { file: process.execPath, args: ["/x/cli.js", "status"] });
+  }
+  // Real binaries and Windows shims keep their existing handling.
+  assert.deepEqual(spawnSpec("muse-cli.exe", ["status"], "win32"),
+    { file: "muse-cli.exe", args: ["status"] });
+  assert.deepEqual(spawnSpec("muse-cli", ["status"], "linux"),
+    { file: "muse-cli", args: ["status"] });
+  const cmd = spawnSpec("muse-cli.cmd", ["send", "a b"], "win32");
+  assert.match(cmd.file, /cmd\.exe$/i);
+  assert.deepEqual(cmd.args.slice(0, 3), ["/d", "/s", "/c"]);
 });
