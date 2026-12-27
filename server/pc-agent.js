@@ -14,9 +14,12 @@
 // Security model, honestly: the bearer token IS full remote code
 // execution as your OS user. Anyone who has the token AND can reach
 // the port owns your machine. Therefore:
-// - Binds loopback by default; --host accepts only loopback /
-//   private / Tailscale (CGNAT) addresses, never 0.0.0.0 or a
-//   public IP. Never port-forward it; use Tailscale/VPN/LAN only.
+// - Host/port are automatic: plain `node index.js` binds your
+//   Tailscale address when one exists, else loopback, on port 8790
+//   (next free port if busy) and prints where it listens. Explicit
+//   --host accepts only loopback / private / Tailscale (CGNAT)
+//   addresses, never 0.0.0.0 or a public IP. Never port-forward
+//   it; use Tailscale/VPN/LAN only.
 // - Token: 32 random bytes generated per install, stored mode 0600
 //   in the plugin config dir, compared timing-safe (SHA-256 digests).
 //   Only a short fingerprint is ever printed. Rotate with
@@ -35,10 +38,11 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 
 export const PC_AGENT_DEFAULT_PORT = 8790;
+export const PC_AGENT_PORT_ATTEMPTS = 10; // 8790..8799 when automatic
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -128,6 +132,24 @@ export function isPrivateBindHost(host) {
   if (a === 169 && b === 254) return true;
   if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale CGNAT
   return false;
+}
+
+/**
+ * Automatic bind host for plain `node index.js`: prefer a Tailscale
+ * CGNAT address (100.64.0.0/10) so the Muse on your private network
+ * can reach it with zero flags; otherwise loopback. Public and LAN
+ * addresses are never auto-selected. Explicit --host still overrides.
+ */
+export function detectPcAgentHost(interfaces = networkInterfaces()) {
+  for (const entries of Object.values(interfaces ?? {})) {
+    for (const entry of entries ?? []) {
+      if (!entry || entry.internal) continue;
+      if (entry.family !== "IPv4" && entry.family !== 4) continue;
+      const [a, b] = String(entry.address).split(".").map(Number);
+      if (a === 100 && b >= 64 && b <= 127) return entry.address;
+    }
+  }
+  return "127.0.0.1";
 }
 
 function shellSpec(cmd, platform = process.platform) {
@@ -227,20 +249,26 @@ function readBody(req) {
 
 /**
  * Start the optional PC-agent server.
- * options: { host, port, env, home, log, _spawn } — host defaults to
- * 127.0.0.1 and must pass isPrivateBindHost. Returns
- * { server, host, port, tokenPath, fingerprint, close }.
+ * options: { host, port, env, home, log, _spawn, _interfaces }.
+ * Host/port are automatic when omitted: host auto-detects Tailscale
+ * else loopback (detectPcAgentHost), port starts at 8790 and falls
+ * forward to the next free port. Explicit host/port are exact and
+ * host must pass isPrivateBindHost. Returns { server, host, port,
+ * hostAuto, portAuto, tokenPath, fingerprint, close }.
  */
 export async function startPcAgent(options = {}) {
-  const host = options.host ?? "127.0.0.1";
+  const hostAuto = options.host === undefined;
+  const host = options.host ?? detectPcAgentHost(options._interfaces);
   if (!isPrivateBindHost(host)) {
     throw new Error(
       `Refusing to bind pc-agent to "${host}": only loopback, private LAN, `
       + "or Tailscale addresses are allowed (never 0.0.0.0 or a public IP). "
-      + "Use --host 127.0.0.1 (default) or your Tailscale IP.",
+      + "Omit --host for automatic Tailscale/loopback, or pass a private IP.",
     );
   }
-  const port = options.port ?? PC_AGENT_DEFAULT_PORT;
+  const portAuto = options.port === undefined;
+  const firstPort = options.port
+    ?? options._autoPortStart ?? PC_AGENT_DEFAULT_PORT;
   const log = options.log ?? ((line) => console.log(line));
   let { token, path: tokenPath } = options.rotateToken
     ? rotatePcAgentToken(options.env, options.home, options.tokenPath)
@@ -248,7 +276,7 @@ export async function startPcAgent(options = {}) {
   let running = 0;
   const authFails = new Map(); // remote -> [timestamps]
 
-  const server = createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const remote = req.socket?.remoteAddress ?? "?";
     const stamp = new Date().toISOString();
     try {
@@ -330,17 +358,38 @@ export async function startPcAgent(options = {}) {
       log(`[pc-agent] ${stamp} ${remote} error: ${e?.message ?? e}`);
       if (!res.headersSent) sendJson(res, 500, { error: "internal" });
     }
-  });
-  server.requestTimeout = MAX_TIMEOUT_MS + 30_000;
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, resolve);
-  });
+  };
+  // Automatic port: 8790, then 8791... if busy. An explicit --port
+  // (including 0 = ephemeral) is exact: one attempt, error surfaces.
+  const attempts = portAuto ? PC_AGENT_PORT_ATTEMPTS : 1;
+  let server;
+  let lastError;
+  for (let i = 0; i < attempts; i++) {
+    server = createServer(handler);
+    server.requestTimeout = MAX_TIMEOUT_MS + 30_000;
+    try {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(firstPort + i, host, resolve);
+      });
+      lastError = undefined;
+      break;
+    } catch (e) {
+      lastError = e;
+      if (!portAuto || e?.code !== "EADDRINUSE") throw e;
+      if (i + 1 < attempts) {
+        log(`[pc-agent] port ${firstPort + i} busy, trying ${firstPort + i + 1}`);
+      }
+    }
+  }
+  if (lastError) throw lastError;
   const address = server.address();
   return {
     server,
     host,
-    port: typeof address === "object" && address ? address.port : port,
+    hostAuto,
+    portAuto,
+    port: typeof address === "object" && address ? address.port : firstPort,
     tokenPath,
     fingerprint: tokenFingerprint(token),
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -349,7 +398,9 @@ export async function startPcAgent(options = {}) {
 
 export const PC_AGENT_HELP = `Usage: node index.js [--host <ip>] [--port <n>] [--rotate-token] [--token-file <path>]
 
-Optional, opt-in PC-agent server. Binds 127.0.0.1:8790 by default;
+Optional, opt-in PC-agent server. Just run it: host and port are
+automatic (Tailscale address if present, else 127.0.0.1; port 8790
+or the next free one) and it prints where it listens. Explicit
 --host accepts only loopback / private LAN / Tailscale addresses.
 The token is generated on first run (see server/README.md).
 WARNING: the token is full remote code execution as your user.

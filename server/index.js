@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Standalone entry point for the optional PC-agent server.
 // Download this `server/` folder on its own and run:
-//   node index.js [--host <ip>] [--port <n>] [--rotate-token]
-//                 [--token-file <path>]
+//   node index.js
+// Host/port are automatic (Tailscale if present, else loopback;
+// port 8790 or next free) and printed at startup. Optional flags:
+//   [--host <ip>] [--port <n>] [--rotate-token] [--token-file <path>]
 // Node >= 18, zero dependencies. See README.md in this folder.
 // WARNING: the token is full remote code execution as your user.
 // Opt-in only: nothing starts this server except you, explicitly.
@@ -28,7 +30,8 @@ try {
     rotateToken: opts.rotateToken,
     tokenPath: opts.tokenPath,
   });
-  console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`);
+  console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
+    + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
   console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
   console.log("WARNING: the token is full remote code execution as your user.");
   console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");

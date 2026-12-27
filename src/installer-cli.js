@@ -138,7 +138,9 @@ Other commands:
                        run commands here over your private network
                        (DevTools/browser work, files, logs, tests).
                        Never started by install/serve; the plugin works
-                       fully without it. Binds 127.0.0.1:8790 by default;
+                       fully without it. Host/port automatic by
+                       default (Tailscale if present, else 127.0.0.1;
+                       port 8790 or next free, printed at startup);
                        --host accepts only loopback/private/Tailscale
                        addresses, never 0.0.0.0 or a public IP. The
                        per-install token (config dir, mode 0600) is full

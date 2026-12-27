@@ -124,7 +124,8 @@ async function pcAgentMain(opts) {
       port: opts.port ?? undefined,
       rotateToken: opts.rotateToken,
     });
-    console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`);
+    console.log(`pc-agent listening on http://${agent.host}:${agent.port} (optional, opt-in)`
+      + `${agent.hostAuto || agent.portAuto ? " [host/port automatic]" : ""}`);
     console.log(`Token file: ${agent.tokenPath} (fingerprint ${agent.fingerprint}; keep the token private)`);
     console.log("WARNING: the token is full remote code execution as your user.");
     console.log("Private network only (loopback/LAN/Tailscale); never port-forward. Ctrl+C to stop.");
