@@ -20,8 +20,9 @@ import {
   UNSUPPORTED_ATTACHMENT_MESSAGE,
 } from "./core.js";
 import { resolveOptions, startHeartbeat } from "./muse-cli.js";
-import { elapsedLabel } from "./progress.js";
-import { formatProgressCounters, newProgressCounters } from "./progress-events.js";
+import {
+  createProgressRenderer, formatProgressCounters, newProgressCounters,
+} from "./progress-events.js";
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
@@ -192,16 +193,26 @@ async function streamCompletion(res, body, providerOptions, abortSignal) {
     }
   };
   send({ role: "assistant", content: "" });
+  // One renderer per turn: list-formatted, deduped progress lines and
+  // backed-off still-working (see progress-events.js). The extend leg
+  // forwards reasoning_content as visible Antigravity text, so this
+  // is the single source — extend adds no still-working of its own.
+  const renderer = createProgressRenderer();
   const stopHeartbeat = startHeartbeat(
-    () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
+    () => {
+      if (res.writableEnded) return;
+      res.write(": keep-alive\n\n");
+      const still = renderer.stillWorking();
+      if (still) send({ reasoning_content: still });
+    },
     resolveOptions(providerOptions).heartbeatMs,
   );
   const counters = newProgressCounters();
   try {
-    const startedAt = Date.now();
     const result = await complete(body,
       { ...providerOptions, progressCounters: counters }, abortSignal, (ev) => {
-        send({ reasoning_content: `[${elapsedLabel(startedAt)}] ${ev.text}\n` });
+        const rendered = renderer.render(ev);
+        if (rendered) send({ reasoning_content: rendered });
       });
     const choice = completionObject(body, result, providerOptions.env).choices[0];
     if (choice.message.tool_calls) {

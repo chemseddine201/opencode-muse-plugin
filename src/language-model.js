@@ -8,7 +8,7 @@ import {
 } from "./core.js";
 import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
-import { elapsedLabel } from "./progress.js";
+import { createProgressRenderer } from "./progress-events.js";
 import { logRawReply } from "./debug.js";
 
 async function generate(modelId, options, providerOptions, onProgress) {
@@ -75,29 +75,35 @@ export function createLanguageModel(modelId = "muse-desktop", providerOptions = 
           // editor UI shows work in progress instead of a silent stream
           // that idle timeouts can kill before the reply lands.
           const reasoningId = "opencode-muse-plugin-progress";
-          const startedAt = Date.now();
+          // Same renderer as Antigravity: list lines, deduped text,
+          // still-working only after 60s silence with backoff —
+          // not a tick every heartbeat (15s) as before.
+          const renderer = createProgressRenderer();
           let reasoningOpen = false;
           try {
             controller.enqueue({ type: "reasoning-start", id: reasoningId });
             reasoningOpen = true;
             controller.enqueue({
               type: "reasoning-delta", id: reasoningId,
-              delta: "Muse is working…\n",
+              delta: "- Muse is working…\n",
             });
           } catch { /* progress is best-effort */ }
           const stopHeartbeat = startHeartbeat(() => {
-            const seconds = Math.round((Date.now() - startedAt) / 1000);
-            controller.enqueue({
-              type: "reasoning-delta", id: reasoningId,
-              delta: `Still working (${elapsedLabel(startedAt)})…\n`,
-            });
+            const still = renderer.stillWorking();
+            if (still) {
+              controller.enqueue({
+                type: "reasoning-delta", id: reasoningId, delta: still,
+              });
+            }
           }, resolveOptions(providerOptions).heartbeatMs);
           try {
             const result = await generate(modelId, options, providerOptions, (ev) => {
-              controller.enqueue({
-                type: "reasoning-delta", id: reasoningId,
-                delta: `[${elapsedLabel(startedAt)}] ${ev.text}\n`,
-              });
+              const rendered = renderer.render(ev);
+              if (rendered) {
+                controller.enqueue({
+                  type: "reasoning-delta", id: reasoningId, delta: rendered,
+                });
+              }
             });
             stopHeartbeat();
             if (reasoningOpen) {

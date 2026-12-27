@@ -26,6 +26,8 @@
 //
 // Nothing here invents progress: no event, no line.
 
+import { elapsedLabel } from "./progress.js";
+
 const MAX_TEXT = 300;
 
 function clean(text) {
@@ -141,6 +143,52 @@ export function subagentStatusLines(json, state = new Map()) {
     }
   } catch { /* malformed shape: no lines, heartbeat stays truth */ }
   return out;
+}
+
+/**
+ * Shared progress renderer for Antigravity (visible text) and
+ * OpenCode/VS Code (reasoning deltas). Owner-verified 2026-12-28:
+ * plain "[29s] text\n" lines render as ONE wall of text in
+ * Antigravity because markdown collapses single newlines, identical
+ * lines repeat ("Running audit tests" x3), and "Still working…"
+ * every 30s spams the turn. So: each line is a markdown list item
+ * (renders on its own line), identical text is emitted once per
+ * turn, and still-working appears only after 60s of silence, then
+ * backs off (120s, 240s cap). Driven by existing events/heartbeat
+ * ticks only — no new timers or polling.
+ */
+export function createProgressRenderer({ startedAt = Date.now(),
+  stillWorkingAfterMs = 60_000 } = {}) {
+  const seen = new Set();
+  let lastLineAt = startedAt;
+  let stillCount = 0;
+  let emitted = 0;
+  const line = (text, now) => {
+    lastLineAt = now;
+    emitted++;
+    return `- [${elapsedLabel(startedAt, now)}] ${text}\n`;
+  };
+  return {
+    /** Progress event -> rendered line, or null when duplicate/empty. */
+    render(ev, now = Date.now()) {
+      const text = clean(typeof ev === "string" ? ev : ev?.text);
+      if (!text || seen.has(text.toLowerCase())) return null;
+      seen.add(text.toLowerCase());
+      stillCount = 0; // real progress resets the still-working backoff
+      return line(text, now);
+    },
+    /** Silence tick -> throttled still-working line, or null. */
+    stillWorking(now = Date.now()) {
+      const interval = Math.min(
+        stillWorkingAfterMs * 2 ** stillCount, 240_000);
+      if (now - lastLineAt < interval) return null;
+      stillCount++;
+      return line("Still working…", now);
+    },
+    /** Blank line separating the progress list from the final answer. */
+    separator() { return emitted ? "\n" : ""; },
+    get emittedCount() { return emitted; },
+  };
 }
 
 /** Safe per-turn counters (numbers only, no bodies/tokens). */

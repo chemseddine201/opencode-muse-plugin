@@ -211,6 +211,7 @@ export function createExtendServer(options = {}) {
         let framesWritten = 0;
         let stopHeartbeat = () => {};
         let emitProgress = () => {};
+        let separateFinal = () => {};
         if (wantsStream) {
           res.writeHead(200, {
             "content-type": "text/event-stream",
@@ -228,25 +229,25 @@ export function createExtendServer(options = {}) {
           // Owner-verified 2026-12-27: Antigravity does not render
           // thought:true parts from this model, and SSE comments are
           // invisible — progress must be visible text or it is lost.
-          const startedAt = Date.now();
-          let lastProgressAt = startedAt;
+          let progressVisible = 0;
           const visible = (text) => {
             if (res.writableEnded) return;
             res.write(`data: ${JSON.stringify(geminiProgressFrame(text))}\r\n\r\n`);
             framesWritten++;
+            progressVisible++;
           };
-          emitProgress = (text) => { lastProgressAt = Date.now(); visible(text); };
+          emitProgress = visible;
+          // Keep-alive comments only: progress lines (including the
+          // throttled still-working) come from the proxy renderer via
+          // reasoning_content — a second still-working here spammed
+          // the turn every 30s (owner screenshot, 2026-12-28).
           stopHeartbeat = startHeartbeat(
-            () => {
-              if (res.writableEnded) return;
-              res.write(": keep-alive\n\n");
-              if (Date.now() - lastProgressAt >= 30000) {
-                lastProgressAt = Date.now();
-                visible(`[${Math.round((Date.now() - startedAt) / 1000)}s] Still working…\n`);
-              }
-            },
+            () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
             resolveOptions(options.providerOptions ?? {}).heartbeatMs,
           );
+          // Blank line between the progress list and the final answer
+          // so the report does not run into the last progress line.
+          separateFinal = () => { if (progressVisible) visible("\n"); };
         }
         const failLocal = (status, message) => {
           stopHeartbeat();
@@ -257,6 +258,7 @@ export function createExtendServer(options = {}) {
               role: "assistant", content: `Muse Desktop error: ${message}`,
             } }] });
             if (!res.writableEnded) {
+              separateFinal();
               res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
               res.end();
             }
@@ -306,6 +308,7 @@ export function createExtendServer(options = {}) {
         const gemini = openAiToGemini(completion);
         if (wantsStream) {
           if (!res.writableEnded) {
+            separateFinal();
             res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
             res.end();
           }
