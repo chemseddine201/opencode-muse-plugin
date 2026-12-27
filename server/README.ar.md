@@ -117,6 +117,7 @@ npx opencode-muse-plugin serve --computer-use
 <div dir="ltr">
 
 ```bash
+npx opencode-muse-plugin computer-use status   # المسار الثابت + البصمة فقط
 npx opencode-muse-plugin computer-use ping
 npx opencode-muse-plugin computer-use exec "<command>"
 npx opencode-muse-plugin computer-use read "<path>"
