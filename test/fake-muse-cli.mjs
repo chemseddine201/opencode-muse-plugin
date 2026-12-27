@@ -29,7 +29,8 @@ if (args[0] === "send") {
     process.exit(0);
   }
   if (mode === "slow") {
-    setTimeout(() => console.log(JSON.stringify({ sent: true, reply: { text: "slow reply" } })), 5000);
+    const delay = Number(process.env.FAKE_MUSE_DELAY_MS) || 5000;
+    setTimeout(() => console.log(JSON.stringify({ sent: true, reply: { text: "slow reply" } })), delay);
   } else if (mode === "noreply") {
     console.log(JSON.stringify({ sent: true }));
   } else if (mode === "tool") {

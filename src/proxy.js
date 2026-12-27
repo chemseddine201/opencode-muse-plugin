@@ -19,7 +19,7 @@ import {
   parseReply, estimateTokens, MODEL_ID, discoverModels,
   UNSUPPORTED_ATTACHMENT_MESSAGE,
 } from "./core.js";
-import { resolveOptions } from "./muse-cli.js";
+import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
@@ -159,41 +159,71 @@ function completionObject(body, { parsed, promptText, rawText }, env) {
   };
 }
 
-function streamCompletion(res, body, result, env) {
-  const completion = completionObject(body, result, env);
-  const choice = completion.choices[0];
+/**
+ * Streaming completion with the connection held open from the first byte:
+ * headers + role chunk go out immediately, SSE comment heartbeats follow
+ * while the Muse turn (subagents included) runs, then the real chunks.
+ * Previously nothing was written until the whole reply landed, so client
+ * idle/header timeouts killed long turns and the reply was lost.
+ */
+async function streamCompletion(res, body, providerOptions, abortSignal) {
   const base = {
-    id: completion.id, object: "chat.completion.chunk",
-    created: completion.created, model: completion.model,
+    id: `chatcmpl-${randomUUID().replace(/-/g, "").slice(0, 24)}`,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: requestedModel(body, providerOptions.env).id,
   };
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
     connection: "keep-alive",
+    "x-accel-buffering": "no",
   });
   const send = (delta, finishReason = null) => {
-    res.write(`data: ${JSON.stringify({
-      ...base,
-      choices: [{ index: 0, delta, finish_reason: finishReason }],
-    })}\n\n`);
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({
+        ...base,
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+      })}\n\n`);
+    }
   };
   send({ role: "assistant", content: "" });
-  if (choice.message.tool_calls) {
-    send({
-      tool_calls: choice.message.tool_calls.map((c, index) => ({
-        index, id: c.id, type: "function",
-        function: { name: c.function.name, arguments: c.function.arguments },
-      })),
-    });
-  } else {
-    const text = choice.message.content ?? "";
-    for (let i = 0; i < text.length; i += 2000) {
-      send({ content: text.slice(i, i + 2000) });
+  const stopHeartbeat = startHeartbeat(
+    () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
+    resolveOptions(providerOptions).heartbeatMs,
+  );
+  try {
+    const result = await complete(body, providerOptions, abortSignal);
+    const choice = completionObject(body, result, providerOptions.env).choices[0];
+    if (choice.message.tool_calls) {
+      send({
+        tool_calls: choice.message.tool_calls.map((c, index) => ({
+          index, id: c.id, type: "function",
+          function: { name: c.function.name, arguments: c.function.arguments },
+        })),
+      });
+    } else {
+      const text = choice.message.content ?? "";
+      for (let i = 0; i < text.length; i += 2000) {
+        send({ content: text.slice(i, i + 2000) });
+      }
+    }
+    send({}, choice.finish_reason);
+  } catch (e) {
+    // Headers are already sent: report as an SSE error frame, never a
+    // silent close the client cannot distinguish from a lost reply.
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({
+        error: { message: e?.message ?? String(e), type: "upstream_error", code: 502 },
+      })}\n\n`);
+    }
+  } finally {
+    stopHeartbeat();
+    if (!res.writableEnded) {
+      res.write("data: [DONE]\n\n");
+      res.end();
     }
   }
-  send({}, choice.finish_reason);
-  res.write("data: [DONE]\n\n");
-  res.end();
 }
 
 function readBody(req) {
@@ -221,7 +251,7 @@ function readBody(req) {
 export function createProxyServer(options = {}) {
   const { token, providerOptions = {} } = options;
   if (!token) throw new Error("createProxyServer requires a bearer token");
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/health") {
@@ -255,9 +285,9 @@ export function createProxyServer(options = {}) {
           return openAiError(res, 400, "`messages` must be a non-empty array");
         }
         const ac = new AbortController();
-        req.on("close", () => { if (!res.writableEnded) ac.abort(); });
+        res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+        if (body.stream) return streamCompletion(res, body, providerOptions, ac.signal);
         const result = await complete(body, providerOptions, ac.signal);
-        if (body.stream) return streamCompletion(res, body, result, providerOptions.env);
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify(completionObject(body, result, providerOptions.env)));
       }
@@ -270,6 +300,12 @@ export function createProxyServer(options = {}) {
       }
     }
   });
+  // Long Muse turns (subagents) outlive Node's 300s requestTimeout and
+  // socket inactivity defaults; the muse-cli per-turn timeout is the one
+  // explicit limit, heartbeats keep streaming clients alive meanwhile.
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  return server;
 }
 
 /** Start listening on 127.0.0.1. Returns { server, port, token, tokenPath }. */

@@ -139,9 +139,18 @@ export function resolveOptions(options = {}, env = process.env) {
   // OPENCODE_MUSE_PLUGIN_* is current; CHEMSEDDINE201_* and ROMANOV_* are
   // legacy fallbacks from earlier names, kept so existing setups keep working.
   const pick = (name) => env[`OPENCODE_MUSE_PLUGIN_${name}`] ?? env[`CHEMSEDDINE201_${name}`] ?? env[`ROMANOV_${name}`];
+  const heartbeatSeconds = Number(options.heartbeatSeconds ?? pick("HEARTBEAT_SECONDS"));
   return {
     command: options.command ?? options.museCliPath ?? pick("MUSE_CLI") ?? "muse-cli",
-    timeoutSeconds: num(options.timeoutSeconds ?? pick("TIMEOUT_SECONDS"), 600),
+    // 30 min default: long subagent turns must not be killed at 10 min
+    // while the work still completes in the side chat. Heartbeats (see
+    // proxy/language-model/extend) keep editor connections alive meanwhile.
+    timeoutSeconds: num(options.timeoutSeconds ?? pick("TIMEOUT_SECONDS"), 1800),
+    // Progress heartbeat cadence for streaming legs; 0 disables.
+    heartbeatMs: options.heartbeatMs
+      ?? (Number.isFinite(heartbeatSeconds) && heartbeatSeconds >= 0
+        ? heartbeatSeconds * 1000
+        : 15_000),
     chunkChars: num(options.chunkChars ?? pick("CHUNK_CHARS"), 10000),
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
@@ -152,6 +161,18 @@ export function resolveOptions(options = {}, env = process.env) {
     env: options.env,
     _spawn: options._spawn, // test seam
   };
+}
+
+/**
+ * Periodic progress heartbeat while a turn runs (subagents included).
+ * Streaming legs use it so editor/client idle and header timeouts never
+ * kill a silent-but-alive connection. Returns a stop function.
+ */
+export function startHeartbeat(fn, ms) {
+  if (!ms || ms <= 0) return () => {};
+  const timer = setInterval(() => { try { fn(); } catch { /* heartbeat never breaks a turn */ } }, ms);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 // One dedicated side chat per plugin process, created lazily.

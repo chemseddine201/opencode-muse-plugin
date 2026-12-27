@@ -6,7 +6,7 @@ import {
   parseReply, estimateTokens, PROVIDER_ID,
   findUnsupportedAttachments, UNSUPPORTED_ATTACHMENT_MESSAGE,
 } from "./core.js";
-import { resolveOptions } from "./muse-cli.js";
+import { resolveOptions, startHeartbeat } from "./muse-cli.js";
 import { sendWithDelta } from "./delta.js";
 import { logRawReply } from "./debug.js";
 
@@ -68,8 +68,35 @@ export function createLanguageModel(modelId = "muse-desktop", providerOptions = 
       const stream = new ReadableStream({
         async start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
+          // Progress heartbeat: a reasoning part opens immediately and
+          // ticks while the Muse turn (subagents included) runs, so the
+          // editor UI shows work in progress instead of a silent stream
+          // that idle timeouts can kill before the reply lands.
+          const reasoningId = "opencode-muse-plugin-progress";
+          const startedAt = Date.now();
+          let reasoningOpen = false;
+          try {
+            controller.enqueue({ type: "reasoning-start", id: reasoningId });
+            reasoningOpen = true;
+            controller.enqueue({
+              type: "reasoning-delta", id: reasoningId,
+              delta: "Muse is working…\n",
+            });
+          } catch { /* progress is best-effort */ }
+          const stopHeartbeat = startHeartbeat(() => {
+            const seconds = Math.round((Date.now() - startedAt) / 1000);
+            controller.enqueue({
+              type: "reasoning-delta", id: reasoningId,
+              delta: `Still working (${seconds}s)…\n`,
+            });
+          }, resolveOptions(providerOptions).heartbeatMs);
           try {
             const result = await generate(modelId, options, providerOptions);
+            stopHeartbeat();
+            if (reasoningOpen) {
+              controller.enqueue({ type: "reasoning-end", id: reasoningId });
+              reasoningOpen = false;
+            }
             for (const part of result.content) {
               if (part.type === "text") {
                 const id = "opencode-muse-plugin-text";
@@ -101,6 +128,10 @@ export function createLanguageModel(modelId = "muse-desktop", providerOptions = 
               usage: result.usage,
             });
           } catch (error) {
+            stopHeartbeat();
+            if (reasoningOpen) {
+              try { controller.enqueue({ type: "reasoning-end", id: reasoningId }); } catch {}
+            }
             controller.enqueue({ type: "error", error });
           } finally {
             controller.close();

@@ -27,19 +27,19 @@ OpenAI-compatible endpoint.
 |---|---|---|
 | Account | Your personal muse.ai agent | Muse Code subscription |
 | Transport | Community `muse-cli` text send | Official Muse CLI / Meta API |
-| Streaming | Buffered (full reply, then emitted) | Native token streaming |
+| Streaming | Buffered reply with progress heartbeats (since 0.8.10) | Native token streaming |
 | Tool calls | Strict-JSON text envelope, editor executes | Native structured tool calls |
 | Model catalog | Muse Desktop only (no discovery source yet) | Account catalog with variants |
 | Editors | OpenCode, VS Code, Antigravity, Continue, Cline | Mostly OpenCode |
 
 > [!CAUTION]
-> **Do not use versions up to 0.6.0 — use 0.8.9.** Previous versions
+> **Do not use versions up to 0.6.0 — use 0.8.10.** Previous versions
 > contain a serious Antigravity bug: installing could enable Antigravity
 > gateway mode and replace its default model, making your existing
 > Antigravity models disappear. Version 0.7.0 fixed this (a default
 > install never writes to Antigravity's config; gateway mode is explicit
 > opt-in only) and automatically cleans up damage left by older
-> versions. If you already hit the bug, install/update to 0.8.9, or run
+> versions. If you already hit the bug, install/update to 0.8.10, or run
 > `npx opencode-muse-plugin restore-antigravity`, or recover manually:
 > open `~/.gemini/config/config.json` (Windows:
 > `C:\Users\<you>\.gemini\config\config.json`), remove the `"gateway"`
@@ -422,7 +422,10 @@ Antigravity / Cline┘        │
 - Long prompts are chunked (Windows command-line limits; `muse-cli send`
   is argument-only).
 - **No token streaming**: replies are buffered — latency equals one full
-  remote agent turn. Attachments/images are rejected with a clear error
+  remote agent turn. Since 0.8.10 the connection is held open with
+  progress heartbeats on every leg (OpenCode reasoning progress, proxy
+  and Antigravity SSE keep-alives), so long subagent turns are not
+  killed by idle/header timeouts before the reply lands. Attachments/images are rejected with a clear error
   before sending, never silently omitted.
 
 ### Performance (delta context)
@@ -463,7 +466,9 @@ npx opencode-muse-plugin doctor
 ## Limitations (honest)
 
 - **Buffered streaming**: `muse-cli send` returns the complete reply;
-  there is no token-by-token streaming.
+  there is no token-by-token streaming. Progress heartbeats (0.8.10)
+  keep the editor connection open until the final reply, including
+  while subagents run.
 - **Text-envelope tool calls**: tools are serialized into the prompt and
   the reply must be a strict-JSON envelope; invalid calls degrade to text.
 - **No attachments**: images/files are rejected with a clear error before
@@ -482,7 +487,8 @@ npx opencode-muse-plugin doctor
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPENCODE_MUSE_PLUGIN_MUSE_CLI` | `muse-cli` | Path/name of the muse-cli binary |
-| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `600` | Per-turn timeout |
+| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `1800` | Per-turn timeout (long subagent turns included) |
+| `OPENCODE_MUSE_PLUGIN_HEARTBEAT_SECONDS` | `15` | Streaming progress heartbeat interval; `0` disables |
 | `OPENCODE_MUSE_PLUGIN_CHUNK_CHARS` | `10000` | Max chars per `muse-cli send` chunk |
 | `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | Reuse a specific muse.ai side-chat id |
 | `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | `1` = use main chat (pollutes it) |
@@ -541,14 +547,14 @@ MIT © chemseddine201
 # النسخة العربية
 
 > [!CAUTION]
-> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.9.** تحتوي
+> **لا تستخدم الإصدارات حتى 0.6.0 — استخدم الإصدار 0.8.10.** تحتوي
 > الإصدارات السابقة على خطأ خطير خاص بـ Antigravity: فقد يؤدي التثبيت
 > إلى تفعيل وضع البوابة (Gateway) في Antigravity واستبدال النموذج
 > الافتراضي، فتختفي نماذج Antigravity الموجودة لديك. ويصلح الإصدار
 > 0.7.0 هذا الخطأ (إذ لا يكتب التثبيت الافتراضي في إعدادات Antigravity
 > أبدًا، ولا يُفعَّل وضع البوابة إلا باختيار صريح منك)، كما ينظّف
 > تلقائيًا الضرر الذي تركته الإصدارات السابقة. وإذا كنت قد واجهت هذا
-> الخطأ أصلًا، فثبّت الإصدار 0.8.9 أو حدّث إليه، أو نفّذ الأمر
+> الخطأ أصلًا، فثبّت الإصدار 0.8.10 أو حدّث إليه، أو نفّذ الأمر
 > `npx opencode-muse-plugin restore-antigravity`، أو استرد يدويًا:
 > افتح ملف `~/.gemini/config/config.json` (في Windows:
 > `C:\Users\<you>\.gemini\config\config.json`)، واحذف قسم `"gateway"`
@@ -1074,7 +1080,8 @@ Antigravity / Cline┘        │
 | المتغير | القيمة الافتراضية | المعنى |
 |---|---|---|
 | `OPENCODE_MUSE_PLUGIN_MUSE_CLI` | `muse-cli` | مسار ملف muse-cli التنفيذي أو اسمه |
-| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `600` | مهلة كل جولة بالثواني |
+| `OPENCODE_MUSE_PLUGIN_TIMEOUT_SECONDS` | `1800` | مهلة كل جولة بالثواني (تشمل جولات الوكلاء الفرعيين الطويلة) |
+| `OPENCODE_MUSE_PLUGIN_HEARTBEAT_SECONDS` | `15` | فاصل نبض التقدم أثناء البث؛ `0` يعطّله |
 | `OPENCODE_MUSE_PLUGIN_CHUNK_CHARS` | `10000` | الحد الأقصى للأحرف في كل جزء من `muse-cli send` |
 | `OPENCODE_MUSE_PLUGIN_THREAD_ID` | — | إعادة استخدام معرّف محادثة جانبية محددة على muse.ai |
 | `OPENCODE_MUSE_PLUGIN_USE_MAIN_CHAT` | — | القيمة `1` تعني استخدام المحادثة الرئيسة (وتلويثها) |

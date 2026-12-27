@@ -39,9 +39,6 @@
 // once the setting is removed with restore-antigravity).
 //
 import { createServer } from "node:http";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { MODEL_ID } from "./core.js";
 import {
   DAILY_UPSTREAM, ExtendRouteState, PRODUCTION_UPSTREAM, allocatePlaceholder,
@@ -55,111 +52,22 @@ import {
   openAiToGemini, requestedModelLabel,
 } from "./antigravity-translation.js";
 import { catalogDiagnostics, catalogStructure, injectExtendModel } from "./antigravity-catalog.js";
+import { readOpenAiCompletion } from "./antigravity-stream.js";
+import { resolveOptions, startHeartbeat } from "./muse-cli.js";
+import { extendPort } from "./antigravity-settings.js";
 
 export {
   geminiToOpenAi, hasUnsupportedAttachment, isOurGeneration,
   openAiToGemini, requestedModelLabel,
 };
 export { catalogDiagnostics, catalogStructure, injectExtendModel };
-export const DEFAULT_EXTEND_PORT = 8788;
+export {
+  DEFAULT_EXTEND_PORT, EXTEND_SETTING_KEY, extendPort, extendBaseUrl,
+  antigravitySettingsCandidates, antigravitySettingsPath,
+  readExtendSetting, mergeExtendSetting, removeExtendSetting,
+} from "./antigravity-settings.js";
 export const DEFAULT_UPSTREAM = PRODUCTION_UPSTREAM;
 export { DAILY_UPSTREAM, PRODUCTION_UPSTREAM };
-export const EXTEND_SETTING_KEY = "jetski.cloudCodeUrl";
-
-export function extendPort(env = process.env, override) {
-  const n = Number(override ?? env.OPENCODE_MUSE_PLUGIN_EXTEND_PORT ?? DEFAULT_EXTEND_PORT);
-  return Number.isInteger(n) && n > 0 && n < 65536 ? n : DEFAULT_EXTEND_PORT;
-}
-
-export function extendBaseUrl(port) {
-  return `http://127.0.0.1:${port}`;
-}
-
-/** Candidate Antigravity IDE user-settings locations, most specific first. */
-export function antigravitySettingsCandidates(platform = process.platform, env = process.env, home = homedir()) {
-  const roots = platform === "win32"
-    ? [env.APPDATA || join(home, "AppData", "Roaming")]
-    : platform === "darwin"
-      ? [join(home, "Library", "Application Support")]
-      : [env.XDG_CONFIG_HOME || join(home, ".config")];
-  const out = [];
-  for (const root of roots) {
-    out.push(join(root, "Antigravity IDE", "User", "settings.json"));
-    out.push(join(root, "Antigravity", "User", "settings.json"));
-  }
-  return out;
-}
-
-/** First existing settings.json, else the preferred (IDE) candidate. */
-export function antigravitySettingsPath(platform, env, home) {
-  const candidates = antigravitySettingsCandidates(platform, env, home);
-  return candidates.find((p) => existsSync(p)) ?? candidates[0];
-}
-
-// --- settings.json merge/remove (JSONC-tolerant, surgical) ---------------
-
-const SETTING_RE = new RegExp(
-  `("${EXTEND_SETTING_KEY.replace(".", "\\.")}"\\s*:\\s*)("(?:[^"\\\\]|\\\\.)*"|[^,}\\n]+)`);
-
-export function readExtendSetting(text) {
-  const m = SETTING_RE.exec(text ?? "");
-  if (!m) return null;
-  try { return JSON.parse(m[2].trim()); } catch { return m[2].trim(); }
-}
-
-/**
- * Set jetski.cloudCodeUrl to our extend proxy URL, preserving everything
- * else in settings.json (including comments). Returns
- * { text, changed, previousValue }.
- */
-export function mergeExtendSetting(text, url) {
-  const src = typeof text === "string" ? text : "";
-  const previousValue = readExtendSetting(src);
-  if (previousValue === url) return { text: src, changed: false, previousValue };
-  if (!src.trim()) {
-    return {
-      text: `{\n  "${EXTEND_SETTING_KEY}": ${JSON.stringify(url)}\n}\n`,
-      changed: true, previousValue,
-    };
-  }
-  if (SETTING_RE.test(src)) {
-    return {
-      text: src.replace(SETTING_RE, `$1${JSON.stringify(url)}`),
-      changed: true, previousValue,
-    };
-  }
-  const close = src.lastIndexOf("}");
-  if (close === -1) throw new Error("Antigravity settings.json does not look like a JSON object; edit it manually.");
-  const before = src.slice(0, close).replace(/\s+$/, "");
-  const needsComma = !before.endsWith("{") && !before.endsWith(",");
-  const insertion = `${needsComma ? "," : ""}\n  "${EXTEND_SETTING_KEY}": ${JSON.stringify(url)}\n`;
-  return { text: before + insertion + src.slice(close), changed: true, previousValue };
-}
-
-/**
- * Undo mergeExtendSetting: restore the previous value when one is known,
- * otherwise remove the key — but ONLY when the current value is our URL.
- * A value the user set themselves is never touched.
- */
-export function removeExtendSetting(text, { url, previousValue = null } = {}) {
-  const src = typeof text === "string" ? text : "";
-  const current = readExtendSetting(src);
-  if (current === null || current !== url) {
-    return { text: src, changed: false, action: null, currentValue: current };
-  }
-  if (previousValue != null && previousValue !== url) {
-    return {
-      text: src.replace(SETTING_RE, `$1${JSON.stringify(previousValue)}`),
-      changed: true, action: "restored-previous", currentValue: current,
-    };
-  }
-  // Remove the whole "key": "url" entry plus one adjacent comma.
-  let out = src.replace(
-    new RegExp(`\\s*"${EXTEND_SETTING_KEY.replace(".", "\\.")}"\\s*:\\s*"(?:[^"\\\\]|\\\\.)*"\\s*,?`), "\n");
-  out = out.replace(/,(\s*})/, "$1"); // trailing comma left behind
-  return { text: out, changed: out !== src, action: "removed", currentValue: current };
-}
-
 // --- Extend proxy server ---------------------------------------------------
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -260,7 +168,7 @@ export function createExtendServer(options = {}) {
       headers: responseHeaders(upstreamRes), body };
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     let url;
     try {
       url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -294,6 +202,49 @@ export function createExtendServer(options = {}) {
             "muse-cli send, so nothing was sent. Describe the " +
             "attachment or paste its text instead." } });
         }
+        // Hold the Antigravity connection open from the first byte and
+        // heartbeat while the Muse turn (subagents included) runs.
+        // Previously nothing was written until the whole reply landed,
+        // so idle/header timeouts killed long turns and the finished
+        // reply never reached the UI.
+        const wantsStream = url.pathname.endsWith(":streamGenerateContent");
+        let stopHeartbeat = () => {};
+        if (wantsStream) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+            "x-accel-buffering": "no",
+          });
+          // First frame is a valid (empty) Gemini candidate so strict
+          // SSE parsers see data immediately; heartbeats follow.
+          const opening = openAiToGemini({ choices: [{ message: {
+            role: "assistant", content: "",
+          } }] });
+          res.write(`data: ${JSON.stringify(opening)}\r\n\r\n`);
+          stopHeartbeat = startHeartbeat(
+            () => { if (!res.writableEnded) res.write(": keep-alive\n\n"); },
+            resolveOptions(options.providerOptions ?? {}).heartbeatMs,
+          );
+        }
+        const failLocal = (status, message) => {
+          stopHeartbeat();
+          log({ method: req.method, path: url.pathname, status: 502, upstream: "local" });
+          if (wantsStream) {
+            // Headers already sent: surface the error as a Gemini frame.
+            const gemini = openAiToGemini({ choices: [{ message: {
+              role: "assistant", content: `Muse Desktop error: ${message}`,
+            } }] });
+            if (!res.writableEnded) {
+              res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
+              res.end();
+            }
+            return undefined;
+          }
+          return sendJson(res, status, { error: { message } });
+        };
+        const ac = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) ac.abort(); });
         let local;
         try {
           local = await fetchImpl(`http://127.0.0.1:${localProxyPort}/v1/chat/completions`, {
@@ -302,28 +253,40 @@ export function createExtendServer(options = {}) {
               "content-type": "application/json",
               ...(token ? { authorization: `Bearer ${token}` } : {}),
             },
-            body: JSON.stringify(geminiToOpenAi(bodyJson, modelId)),
+            // Streaming + incremental consumption keeps this fetch leg
+            // alive past undici's default inactivity timeouts.
+            body: JSON.stringify({ ...geminiToOpenAi(bodyJson, modelId), stream: true }),
+            signal: ac.signal,
           });
         } catch (e) {
           log({ method: req.method, path: url.pathname, status: 502,
             upstream: "local", errorClass: errorClass(e) });
-          return sendJson(res, 502, { error: { message:
+          return failLocal(502,
             "Muse Desktop local proxy unavailable. Is " +
-            "`npx opencode-muse-plugin serve-extend` running and muse-cli logged in?" } });
+            "`npx opencode-muse-plugin serve-extend` running and muse-cli logged in?");
         }
-        const completion = await local.json().catch(() => null);
-        if (!local.ok || !completion) {
-          log({ method: req.method, path: url.pathname, status: 502, upstream: "local" });
-          return sendJson(res, 502, { error: { message:
-            `Muse Desktop local proxy error (HTTP ${local.status}). ` +
-            "Is `npx opencode-muse-plugin serve-extend` running and muse-cli logged in?" } });
+        let completion = null;
+        let streamError = null;
+        try {
+          completion = await readOpenAiCompletion(local);
+        } catch (e) {
+          streamError = e;
         }
+        if (!local.ok || !completion || streamError) {
+          return failLocal(502, streamError
+            ? streamError.message
+            : `Muse Desktop local proxy error (HTTP ${local.status}). ` +
+              "Is `npx opencode-muse-plugin serve-extend` running and muse-cli logged in?");
+        }
+        stopHeartbeat();
         log({ method: req.method, path: url.pathname, status: 200, upstream: "local" });
         const gemini = openAiToGemini(completion);
-        if (url.pathname.endsWith(":streamGenerateContent")) {
-          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-          res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
-          return res.end();
+        if (wantsStream) {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(gemini)}\r\n\r\n`);
+            res.end();
+          }
+          return undefined;
         }
         return sendJson(res, 200, gemini);
       }
@@ -463,6 +426,11 @@ export function createExtendServer(options = {}) {
       return res.end();
     }
   });
+  // Long Muse turns outlive Node's 300s requestTimeout/socket defaults;
+  // heartbeats + the muse-cli per-turn timeout govern the connection.
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  return server;
 }
 
 /** Start listening on 127.0.0.1. Returns { server, port }. */
