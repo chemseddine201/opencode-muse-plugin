@@ -273,3 +273,33 @@ test("pc-agent: omitted host auto-detects (loopback without Tailscale)", async (
     assert.equal(agent.portAuto, false);
   } finally { await agent.close(); }
 });
+
+test("computer-use: serve/serve-extend flag parsing, off by default", () => {
+  assert.equal(parseArgs(["serve"]).computerUse, false);
+  assert.equal(parseArgs(["serve-extend"]).computerUse, false);
+  assert.equal(parseArgs(["serve", "--computer-use"]).computerUse, true);
+  assert.equal(parseArgs(["serve-extend", "--computer-use"]).computerUse, true);
+  assert.equal(parseArgs(["serve-extend", "--use-computer"]).computerUse, true);
+  const o = parseArgs(["serve", "--computer-use",
+    "--computer-use-host", "127.0.0.1", "--computer-use-port=0"]);
+  assert.equal(o.computerUseHost, "127.0.0.1");
+  assert.equal(o.computerUsePort, 0);
+  // Proxy --port stays the proxy's; it never doubles as pc-agent port.
+  assert.equal(parseArgs(["serve", "--port", "8787"]).computerUsePort, null);
+});
+
+test("computer-use: combined start in serve process; no flag, no server", async () => {
+  const { maybeStartComputerUse, closeServers } =
+    await import("../src/installer-main.js");
+  assert.equal(await maybeStartComputerUse({ computerUse: false }), null);
+  const home = tempHome();
+  const agent = await maybeStartComputerUse(
+    { computerUse: true, computerUseHost: "127.0.0.1", computerUsePort: 0 },
+    { home, env: {}, quiet: true, log: () => {} });
+  try {
+    assert.ok(agent.port > 0);
+    const token = readFileSync(pcAgentTokenPath({}, home), "utf8").trim();
+    assert.equal((await call(agent, "/ping", { token })).status, 200);
+    assert.equal((await call(agent, "/ping", { token: "wrong" })).status, 403);
+  } finally { await closeServers([agent]); }
+});
