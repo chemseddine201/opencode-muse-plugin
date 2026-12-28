@@ -565,6 +565,22 @@ terminal** so you always see what ran. If the token may have leaked,
 rotate it and restart. If you do not need machine access, do not run
 it at all — that is the safest option.
 
+## Muse Panel extension (0.1.0, unreleased)
+
+Antigravity-style progress surface for Muse Desktop: a sidebar
+webview (`vscode-extension/`) renders each turn as stages with
+expandable action rows and clickable files. The plugin's existing
+event-driven progress stream (watch + history detail, no polling)
+is tapped in `sendToMuse`, mapped to typed/statused rows
+(`src/panel-events.js`) and appended to
+`~/.config/opencode-muse-plugin/panel-events.ndjson`
+(`src/panel-bus.js`); the extension watches that file and updates
+rows in place. Disable with `OPENCODE_MUSE_PLUGIN_PANEL=off`.
+Install: copy `vscode-extension/` to
+`%USERPROFILE%\.vscode\extensions\chemseddine201.muse-panel-0.1.0`
+and restart the editor (VS Code or Antigravity IDE). Inside
+Antigravity's own chat the markdown checklist remains the fallback.
+
 ## Doctor
 
 Read-only health checks (Node, muse-cli presence/version/login, OpenCode,
