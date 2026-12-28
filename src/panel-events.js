@@ -55,8 +55,11 @@ export function extractTargets(text) {
   const out = {};
   const analyzed = text.match(/Analyzed\s+`([^`]+)`/);
   const command = text.match(/command:\s*`([^`]+)`/);
-  const query = text.match(/query:\s*([^·\n]+)/);
+  const query = text.match(/query:\s*([^\u00b7\u2014\n]+)/);
   const tool = text.match(/tool:\s*([A-Za-z0-9_.-]+)/);
+  const pathLabel = text.match(/path:\s*`([^`]+)`/)
+    || text.match(/path:\s*(\S+)/);
+  const task = text.match(/task:\s*([^\u00b7\u2014\n]+)/);
   const mdLink = text.match(/\[(https?:\/\/[^\]]+)\]\((https?:\/\/[^)]+)\)/);
   const bareUrl = text.match(/https?:\/\/[^\s)]+/);
   if (analyzed) {
@@ -67,6 +70,8 @@ export function extractTargets(text) {
   if (command) out.command = clean(command[1]);
   if (query) out.query = clean(query[1]);
   if (tool) out.tool = tool[1];
+  if (!out.path && pathLabel) out.path = clean(pathLabel[1]);
+  if (task) out.task = clean(task[1]);
   const url = mdLink?.[2] ?? bareUrl?.[0];
   if (url) out.url = url;
   return out;
@@ -130,8 +135,11 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   const openStage = (out, title) => {
     closeStage(out);
     stageSeq++;
+    const full = clean(title, MAX_DETAIL);
     stage = { v: 1, kind: "stage", turnId, id: `stage-${stageSeq}`,
       title: clean(title) || "Working", status: "running",
+      // The step carries its own message/detail under its title.
+      ...(full && full !== clean(title) ? { detail: full } : {}),
       startedAt: now() };
     out.push({ ...stage });
     return stage;
@@ -151,7 +159,9 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
           typeof ev === "string" ? ev : ev?.text), MAX_DETAIL);
         if (!text) return out;
         const kind = typeof ev === "object" ? ev?.kind : "";
-        if (kind === "commentary") {
+        const agent = typeof ev === "object" && ev?.agent
+          ? String(ev.agent) : "main";
+        if (kind === "commentary" && agent === "main") {
           if (stage && stage.title.toLowerCase() === text.toLowerCase()) {
             return out;
           }
@@ -159,17 +169,54 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
           return out;
         }
         if (!stage) openStage(out, "Working");
+        // Each agent's in-progress nests under that agent: a
+        // subagent parent row (identity + task) is created on
+        // first sight, its action rows carry parentId. The main
+        // agent's rows stay directly under the current step.
+        let parentId = null;
+        if (agent !== "main" && kind !== "subagent") {
+          const pkey = `sub:${agent.toLowerCase()}`;
+          let parent = byKey.get(pkey);
+          if (!parent) {
+            rowSeq++;
+            parent = { v: 1, kind: "row", turnId,
+              id: `row-${rowSeq}`, stageId: stage.id,
+              type: "subagent", status: "running", agent,
+              title: "Subagent: " + agent,
+              detail: "Subagent " + agent + " is working",
+              startedAt: now() };
+            byKey.set(pkey, parent);
+            out.push({ ...parent });
+          }
+          parentId = parent.id;
+        }
         const t = extractTargets(text);
         const type = inferType(text, kind, t);
-        const title = buildTitle(text, type, t);
+        let title = buildTitle(text, type, t);
+        if (kind === "subagent") {
+          // Identity + task, never a bare "started": who it is,
+          // what it works on, under the current step (stageId).
+          const label = clean(text.split(":")[0]) || "subagent";
+          title = "Subagent: " + label
+            + (t.task ? " \u2014 " + t.task : "");
+        }
         const status = inferStatus(text, kind);
         const key = kind === "subagent"
-          ? `sub:${text.split(":")[0].toLowerCase()}`
-          : `${stage.id}:${title.toLowerCase()}`;
+          ? `sub:${(agent !== "main" ? agent
+              : text.split(":")[0]).toLowerCase()}`
+          : `${stage.id}:${agent}:${title.toLowerCase()}`;
         const existing = byKey.get(key);
         if (existing) {
+          // A later history-enriched version of the same action
+          // upgrades the row: richer detail and target win, the
+          // generic watch-only version never downgrades it.
+          const richer = text.length > (existing.detail?.length ?? 0);
           const updated = { ...existing, title, status,
-            detail: text !== title ? text : existing.detail,
+            type: existing.type === "generic" ? type : existing.type,
+            ...(t.path ? { target: { kind: "file", path: t.path,
+              ...(t.line ? { line: t.line } : {}) } }
+              : t.url ? { target: { kind: "url", url: t.url } } : {}),
+            detail: richer && text !== title ? text : existing.detail,
             endedAt: status === "running" ? undefined : now() };
           byKey.set(key, updated);
           if (status === "running") runningRow = updated;
@@ -180,13 +227,17 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
         closeRow(out);
         rowSeq++;
         const row = { v: 1, kind: "row", turnId, id: `row-${rowSeq}`,
-          stageId: stage.id, type, status, title,
+          stageId: stage.id, type, status, title, agent,
+          ...(parentId ? { parentId } : {}),
           startedAt: now(),
           ...(status === "running" ? {} : { endedAt: now() }),
           ...(t.path ? { target: { kind: "file", path: t.path,
             ...(t.line ? { line: t.line } : {}) } }
             : t.url ? { target: { kind: "url", url: t.url } } : {}),
-          ...(text !== title ? { detail: text } : {}) };
+          // Every action row carries its full message/detail
+          // under it; subagent rows always do.
+          detail: text !== title || kind === "subagent"
+            ? text : title };
         byKey.set(key, row);
         if (status === "running") runningRow = row;
         out.push({ ...row });

@@ -26,9 +26,9 @@
 //
 // Nothing here invents progress: no event, no line.
 
-import { elapsedLabel } from "./progress.js";
+import { elapsedLabel, enrichProgressText } from "./progress.js";
 
-const MAX_TEXT = 300;
+const MAX_TEXT = 500;
 
 function clean(text) {
   return String(text ?? "")
@@ -77,12 +77,19 @@ export function watchRowToProgress(line, seen = new Set()) {
     if (!row || typeof row !== "object") return null;
     const event = typeof row.event === "string" ? row.event : "";
     if (!event || REPLY_EVENTS.has(event)) return null;
-    const text = clean(row.activity_text ?? row.display_text ?? row.text);
+    // Watch rows are text-only in practice, but harvest any
+    // structured detail a row does carry instead of dropping it.
+    const text = enrichProgressText(
+      row.activity_text ?? row.display_text ?? row.text, row);
     if (!text) return null;
     const key = `${event}:${row.seq ?? ""}:${text}`;
     if (seen.has(key)) return null;
     seen.add(key);
-    return { seq: row.seq ?? 0, kind: "watch", text, layer: 1 };
+    const agent = row.agent_name ?? row.subagent_name
+      ?? row.worker_name ?? row.agent_id ?? row.subagent_id
+      ?? "main";
+    return { seq: row.seq ?? 0, kind: "watch", text, layer: 1,
+      agent: String(agent) };
   } catch {
     return null;
   }
@@ -121,12 +128,20 @@ export function subagentStatusLines(json, state = new Map()) {
         const name = firstString(agent, ["name", "label", "title", "task"]);
         const status = firstString(agent, ["status", "state", "phase"]);
         if (!name && !status) return;
-        const prev = state.get(id);
-        if (prev === status) return;
-        state.set(id, status);
         const label = name || "subagent";
-        out.push({ seq: 0, kind: "subagent", layer: 1,
-          text: clean(status ? `${label}: ${status}` : `${label} started`) });
+        // Re-emit when the agent's own in-progress changes, not
+        // only its status: activity, task, tool, query, path.
+        const sig = [status,
+          firstString(agent, ["activity_text", "current_activity",
+            "activity", "progress_text", "message", "detail"]),
+          firstString(agent, ["task", "tool", "query", "path", "url"]),
+        ].join("|");
+        if (state.get(id) === sig) return;
+        state.set(id, sig);
+        out.push({ seq: 0, kind: "subagent", layer: 1, agent: label,
+          text: enrichProgressText(
+            status ? `${label}: ${status}` : `${label} started`,
+            agent) });
       });
       return out;
     }
@@ -214,6 +229,29 @@ export function createProgressRenderer({ startedAt = Date.now(),
  * lifecycle, presentations, commentary, and new assistant messages.
  * Token-stream rows are not meaningful — they only extend quiet.
  */
+/**
+ * Rows worth ONE throttled history read for full detail: any
+ * activity/presentation/action row that is not token streaming.
+ * Separate from isMeaningfulWatchRow (lifecycle evidence for turn
+ * collection): detail reads must not force status checks or mark
+ * background evidence, they only enrich what the sidebar shows.
+ */
+export function isHistoryWorthyWatchRow(line) {
+  try {
+    const row = typeof line === "string" ? JSON.parse(line) : line;
+    const event = String(row?.event ?? "").toLowerCase();
+    if (!event || event.startsWith("delta.text")
+        || event === "chat.stream" || event === "message.user"
+        || event === "sessions.updated") return false;
+    if (/presentation|commentary|tool|action|activity|subagent|worker/
+      .test(event)) return true;
+    return Boolean(clean(
+      row.activity_text ?? row.display_text ?? row.text));
+  } catch {
+    return false;
+  }
+}
+
 export function isMeaningfulWatchRow(line) {
   try {
     const row = typeof line === "string" ? JSON.parse(line) : line;

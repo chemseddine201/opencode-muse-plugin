@@ -122,3 +122,44 @@ test("panel disabled by env is a pure pass-through", () => {
   turn.finish("x");
   turn.close(new Error("y"));
 });
+
+test("subagent row: identity, task, detail, under current step", () => {
+  const m = mapper();
+  m.turnStart();
+  m.push({ kind: "commentary", text: "Searching both engines" });
+  const out = m.push({ kind: "subagent",
+    text: "worker-1: running \u2014 task: Search Google for dotMix "
+      + "\u00b7 tool: browser \u00b7 query: dotMix JavaScript framework" });
+  const row = out.find((e) => e.kind === "row");
+  assert.match(row.title, /Subagent: worker-1/);
+  assert.match(row.title, /Search Google for dotMix/);
+  assert.match(row.detail, /query: dotMix JavaScript framework/);
+  assert.equal(row.stageId, "stage-2");
+  // History-enriched update upgrades detail, never downgrades.
+  const out2 = m.push({ kind: "action",
+    text: "Reading \u2014 tool: read \u00b7 Analyzed `src/a.js`" });
+  const row2 = out2.find((e) => e.kind === "row"
+    && /tool: read/.test(e.detail ?? ""));
+  assert.equal(row2.target.path, "src/a.js");
+  assert.match(row2.detail, /tool: read/);
+});
+
+test("each agent nests its own in-progress under itself", () => {
+  const m = mapper();
+  m.turnStart();
+  m.push({ kind: "commentary", agent: "main",
+    text: "Delegating the search" });
+  const out = m.push({ kind: "action", agent: "worker-1",
+    text: "Searching \u2014 tool: browser \u00b7 query: dotMix" });
+  const parent = out.find((e) => e.type === "subagent");
+  const child = out.find((e) => e.parentId);
+  assert.equal(parent.title, "Subagent: worker-1");
+  assert.equal(child.parentId, parent.id);
+  assert.equal(child.agent, "worker-1");
+  assert.match(child.detail, /query: dotMix/);
+  const main = m.push({ kind: "action", agent: "main",
+    text: "Reading \u2014 Analyzed `src/a.js`" })
+    .find((e) => e.agent === "main" && e.kind === "row");
+  assert.equal(main.parentId, undefined);
+  assert.equal(main.target.path, "src/a.js");
+});

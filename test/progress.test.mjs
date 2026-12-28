@@ -94,3 +94,27 @@ test("layered fallback: L1 rich detail, L2 standard text, malformed skipped", ()
   assert.equal(presentationDetail(null), "");
   assert.equal(presentationDetail({ kind: "browser_task", data: "x" }), "");
 });
+
+test("history action events carry full per-action detail", async () => {
+  const { enrichProgressText } = await import("../src/progress.js");
+  const raw2 = { chat_events: [
+    { seq: 30, event_name: "tool.call", payload: {
+      activity_text: "Reading files",
+      tool_call: { tool: "read", arguments: {
+        files: ["src/a.js", "src/b.js", "src/c.js", "src/d.js"],
+        query: "panel details" } } } },
+    { seq: 31, event_name: "delta.presentation", payload: {
+      kind: "file", display_text: "Opened",
+      data: { path: "src/panel-events.js" } } },
+  ]};
+  const out = extractProgressEvents(raw2, 0, new Set());
+  assert.equal(out.length, 2);
+  assert.match(out[0].text, /tool: read/);
+  assert.match(out[0].text, /Analyzed `src\/a\.js`/);
+  assert.match(out[0].text, /\+1 more files/);
+  assert.match(out[0].text, /query: panel details/);
+  assert.match(out[1].text, /Analyzed `src\/panel-events\.js`/);
+  assert.match(enrichProgressText("Searching",
+    { data: { query: "dotMix framework", url: "https://example.com" } }),
+    /query: dotMix framework/);
+});

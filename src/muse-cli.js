@@ -6,7 +6,8 @@ import { spawn } from "node:child_process";
 import { chunkText, extractReplyText, extractSessionId } from "./core.js";
 import {
   createLineSplitter, formatProgressCounters, isMeaningfulWatchRow,
-  newProgressCounters, subagentStatusLines, watchRowToProgress,
+  isHistoryWorthyWatchRow, newProgressCounters,
+  subagentStatusLines, watchRowToProgress,
 } from "./progress-events.js";
 import { logLine } from "./debug.js"; import { createPanelTurn } from "./panel-bus.js";
 import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
@@ -343,6 +344,11 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSe
       backgroundEvidence = true;
       readHistoryDetail();
       void checkSubagents(true); // lifecycle event: check now
+    } else if (isHistoryWorthyWatchRow(line)) {
+      // Action row: fetch its full detail from history (throttled
+      // + trailing read inside), without touching lifecycle state.
+      readHistoryDetail();
+      void checkSubagents();
     } else {
       void checkSubagents(); // event-triggered, throttled above
     }

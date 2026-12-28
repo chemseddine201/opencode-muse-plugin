@@ -30,7 +30,7 @@
 // the chat stay invisible; subagents.list/status shape is unverified
 // (see doctor --subagents-shape) and is not guessed here.
 
-const MAX_TEXT = 500;
+const MAX_TEXT = 900;
 
 function clean(text) {
   return String(text ?? "")
@@ -59,8 +59,10 @@ export function presentationDetail(payload) {
       case "browser_task": {
         const state = field(d.display_state);
         const site = field(d.current_site);
+        const task = field(d.task) || field(d.query);
         if (state) parts.push(state);
         if (site) parts.push(site);
+        if (task) parts.push("task: " + task);
         break;
       }
       case "external_link": {
@@ -82,9 +84,21 @@ export function presentationDetail(payload) {
         if (summary) parts.push(summary);
         break;
       }
-      case "file": parts.push("file"); break;
-      case "image": parts.push("image"); break;
-      default: break; // html / voice_options / unknown: L2 text only
+      case "file":
+      case "image": {
+        const name = field(d.name) || field(d.filename)
+          || field(d.path) || field(d.file_path);
+        if (name) parts.push("Analyzed `" + name + "`");
+        break;
+      }
+      default: {
+        const title = field(d.title);
+        const subtitle = field(d.subtitle) || field(d.summary)
+          || field(d.description);
+        if (title) parts.push(title);
+        if (subtitle) parts.push(subtitle);
+        break;
+      }
     }
     const detail = parts.filter((x) => x && !base.includes(x)).join(" — ");
     if (!detail) return "";
@@ -92,6 +106,31 @@ export function presentationDetail(payload) {
   } catch {
     return "";
   }
+}
+
+/** Which agent produced this event: "main" or a subagent label. */
+export function eventAgent(payload, event) {
+  const p = payload ?? {};
+  const pick = (obj, keys) => {
+    for (const k of keys) {
+      if (typeof obj?.[k] === "string" && obj[k].trim()) {
+        return clean(obj[k]);
+      }
+    }
+    return "";
+  };
+  const label = pick(p, ["agent_name", "subagent_name",
+    "worker_name", "agent_label", "subagent_label"])
+    || pick(p.agent ?? {}, ["name", "label", "title"])
+    || pick(p.subagent ?? {}, ["name", "label", "title"]);
+  if (label) return label;
+  const id = pick(p, ["agent_id", "subagent_id", "worker_id"]);
+  if (id && !/^(main|primary|root)$/i.test(id)) return id;
+  if (/subagent|worker/i.test(String(event?.event_name ?? ""))) {
+    const named = pick(p, ["name", "label", "title"]);
+    if (named) return named;
+  }
+  return "main";
 }
 
 /**
@@ -116,6 +155,16 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
           && p.metadata?.message_kind === "commentary") {
         kind = "commentary";
         text = clean(p.display_text ?? p.content ?? ev.display_text);
+      } else if (/tool|action|activity|subagent|worker/i
+          .test(String(ev.event_name ?? ""))
+          || ["activity", "progress", "tool"].includes(
+            p.metadata?.message_kind)) {
+        // Action/tool lifecycle events carry the per-action detail
+        // (tool, path, command, query) the sidebar must show.
+        kind = "action";
+        text = clean(p.activity_text ?? p.display_text
+          ?? p.content ?? ev.display_text);
+        if (!text) text = harvestDetails(p).join(" \u00b7 ");
       } else if (ev.event_name === "delta.presentation") {
         kind = "presentation";
         text = presentationDetail(p); // L1 rich detail when verified
@@ -134,7 +183,7 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
       if (dedupeKey && seen.has(dedupeKey)) { seen.add(seq); continue; }
       seen.add(seq);
       if (dedupeKey) seen.add(dedupeKey);
-      out.push({ seq, kind, text, layer });
+      out.push({ seq, kind, text, layer, agent: eventAgent(p, ev) });
     } catch { /* one malformed event never breaks the turn */ }
   }
   return out;
@@ -142,27 +191,74 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
 
 function harvestDetails(p) {
   const parts = [];
-  const sources = [p, p?.data, p?.metadata, p?.tool_call, p?.toolCall]
-    .filter((x) => x && typeof x === "object");
+  const sources = [];
+  const addSource = (x, depth) => {
+    if (!x || typeof x !== "object" || depth > 2) return;
+    sources.push(x);
+    for (const k of ["data", "metadata", "tool_call", "toolCall",
+      "arguments", "input", "params", "args", "payload"]) {
+      addSource(x[k], depth + 1);
+    }
+  };
+  addSource(p, 0);
   const pick = (keys) => {
     for (const src of sources) {
       for (const k of keys) {
-        if (typeof src[k] === "string" && src[k].trim()) return clean(src[k]);
+        if (typeof src[k] === "string" && src[k].trim()) {
+          return clean(src[k]);
+        }
       }
     }
     return "";
   };
   const tool = pick(["tool", "tool_name", "name"]);
-  const path = pick(["path", "file", "file_path", "filename"]);
+  const filePath = pick(["path", "file", "file_path", "filename"]);
   const command = pick(["command", "cmd"]);
   const query = pick(["query", "search_query"]);
   const url = pick(["url", "link"]);
-  if (tool) parts.push(`tool: ${tool}`);
-  if (path) parts.push(`Analyzed \`${path}\``);
-  if (command) parts.push(`command: \`${command}\``);
-  if (query) parts.push(`query: ${query}`);
-  if (url && /^https?:\/\//.test(url)) parts.push(`[${url}](${url})`);
+  const task = pick(["task", "subtitle", "summary", "description"]);
+  const files = [];
+  for (const src of sources) {
+    for (const k of ["files", "paths"]) {
+      if (Array.isArray(src[k])) {
+        for (const f of src[k]) {
+          const v = typeof f === "string" ? f
+            : f?.path || f?.file || f?.name;
+          if (v && !files.includes(v)) files.push(clean(v));
+        }
+      }
+    }
+  }
+  if (tool) parts.push("tool: " + tool);
+  if (filePath) parts.push("Analyzed `" + filePath + "`");
+  for (const f of files.slice(0, 3)) {
+    if (f !== filePath) parts.push("Analyzed `" + f + "`");
+  }
+  if (files.length > 3) parts.push("+" + (files.length - 3) + " more files");
+  if (command) parts.push("command: `" + command + "`");
+  if (query) parts.push("query: " + query);
+  if (task && task !== query) parts.push("task: " + task);
+  if (url && /^https?:\/\//.test(url)) parts.push("[" + url + "](" + url + ")");
   return parts;
+}
+
+/**
+ * Append every structured detail a payload carries (tool, path,
+ * command, query, task, url) to a progress line, labeled, once.
+ * Watch rows are text-only and detail-poor; history payloads are
+ * where the full per-action detail lives.
+ */
+export function enrichProgressText(text, payload) {
+  const base = clean(text);
+  try {
+    const details = harvestDetails(payload).filter((d) => !base.includes(
+      d.replace(/^Analyzed |^tool: |^command: |^query: |^task: /, "")
+        .replace(/`/g, "")));
+    return details.length
+      ? clean(base ? base + " \u2014 " + details.join(" \u00b7 ")
+        : details.join(" \u00b7 "))
+      : base;
+  } catch { return base; }
 }
 
 /** Newest seq in raw history JSON (0 when empty/unusable). */

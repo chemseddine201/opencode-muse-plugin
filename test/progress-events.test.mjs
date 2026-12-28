@@ -93,3 +93,27 @@ test("renderer: still-working only after long silence, with backoff", () => {
   assert.equal(r.stillWorking(469_000), null);
   assert.equal(r.stillWorking(470_000), "- [ ] [7m 50s] Still working…\n");
 });
+
+test("action rows are history-worthy; token rows are not", async () => {
+  const { isHistoryWorthyWatchRow, isMeaningfulWatchRow } =
+    await import("../src/progress-events.js");
+  const action = JSON.stringify({ event: "agent.activity", seq: 5,
+    activity_text: "Reading src/panel-events.js" });
+  assert.equal(isHistoryWorthyWatchRow(action), true);
+  assert.equal(isMeaningfulWatchRow(action), false);
+  assert.equal(isHistoryWorthyWatchRow(JSON.stringify(
+    { event: "delta.text_append", text: "tok" })), false);
+  const rich = watchRowToProgress(JSON.stringify({
+    event: "agent.activity", seq: 6, activity_text: "Running",
+    tool_call: { tool: "exec", arguments: { command: "npm test" } },
+  }), new Set());
+  assert.match(rich.text, /tool: exec/);
+  assert.match(rich.text, /command: `npm test`/);
+  const subs = subagentStatusLines({ agents: [{
+    id: "w1", name: "worker-1", status: "running",
+    task: "Search Google for dotMix", tool: "browser",
+    query: "dotMix JavaScript framework" }] }, new Map());
+  assert.match(subs[0].text, /worker-1: running/);
+  assert.match(subs[0].text, /task: Search Google for dotMix/);
+  assert.match(subs[0].text, /query: dotMix JavaScript framework/);
+});
