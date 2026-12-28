@@ -11,45 +11,65 @@
 // Editors are auto-detected by their data folder in the home
 // directory (Antigravity IDE first, then every other known editor
 // built on the same base: the stock editor and its Insiders,
-// Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, Void, Qoder),
+// Cursor, Windsurf, Codium, Trae, Kiro, Positron, Void, Qoder),
 // and the panel is installed into every detected editor through
-// that editor's own CLI, so registration is always automatic --
-// never a manual copy. Only if an editor CLI is missing or fails
-// do we fall back to copy + registration in extensions.json (and
-// clearing any .obsolete mark), which is exactly what the CLI
-// would have written.
-// A previous install of the same version is moved aside as a
-// timestamped backup on the copy path (never deleted).
+// that editor's own CLI, so registration is always done by the
+// editor itself -- never a manual copy. After the CLI reports
+// success the install is checked twice: the editor's own
+// --list-extensions must list the panel at this version, and its
+// registry must hold it.
+// Since 0.6.1 a missing or failing CLI is reported as a failure
+// with the exact one-line command to run; nothing is copied. The
+// old copy + registration in extensions.json only runs when asked
+// for (--copy-fallback) or for an explicit --extensions-dir, where
+// no editor CLI is known. A previous install of the same version
+// is moved aside as a timestamped backup on that path (never
+// deleted).
 import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
-  renameSync, statSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync,
+  writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appConfigDir } from "./local-config.js";
+import { buildVsix } from "./panel-vsix.js";
+
+export { buildVsix } from "./panel-vsix.js";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Data-folder names and CLI names are the editors' own on-disk
-// conventions. winBins are the per-user Windows install locations
-// of each CLI shim, tried before the bare name on PATH.
+// Data-folder names, CLI names and install folders are the
+// editors' own on-disk conventions (mandatory filesystem
+// identifiers). winBins are the per-user Windows install locations
+// of each CLI shim; macApps are macOS app bundles whose CLI sits in
+// Contents/Resources/app/bin. Both are tried, when present, before
+// the bare name on PATH, so the install works without the editor's
+// "install shell command" step.
 const EDITORS = [
   { id: "antigravity-ide", dataDir: ".antigravity-ide",
-    clis: ["antigravity-ide", "antigravity"] },
+    clis: ["antigravity-ide", "antigravity"],
+    winBins: [["Antigravity", "bin", "antigravity.cmd"]],
+    macApps: [["Antigravity.app", "antigravity"]] },
   { id: "editor", dataDir: ".vscode", clis: ["code"],
-    winBins: [["Microsoft VS Code", "bin", "code.cmd"]] },
+    winBins: [["Microsoft VS Code", "bin", "code.cmd"]],
+    macApps: [["Visual Studio Code.app", "code"]] },
   { id: "editor-insiders", dataDir: ".vscode-insiders",
     clis: ["code-insiders"],
     winBins: [["Microsoft VS Code Insiders", "bin",
-      "code-insiders.cmd"]] },
+      "code-insiders.cmd"]],
+    macApps: [["Visual Studio Code - Insiders.app", "code-insiders"]] },
   { id: "cursor", dataDir: ".cursor", clis: ["cursor"],
     winBins: [["cursor", "resources", "app", "bin", "cursor.cmd"],
-      ["Cursor", "resources", "app", "bin", "cursor.cmd"]] },
+      ["Cursor", "resources", "app", "bin", "cursor.cmd"]],
+    macApps: [["Cursor.app", "cursor"]] },
   { id: "windsurf", dataDir: ".windsurf", clis: ["windsurf"],
-    winBins: [["Windsurf", "bin", "windsurf.cmd"]] },
-  { id: "vscodium", dataDir: ".vscode-oss", clis: ["codium"],
-    winBins: [["VSCodium", "bin", "codium.cmd"]] },
+    winBins: [["Windsurf", "bin", "windsurf.cmd"]],
+    macApps: [["Windsurf.app", "windsurf"]] },
+  { id: "codium", dataDir: ".vscode-oss", clis: ["codium"],
+    winBins: [["VSCodium", "bin", "codium.cmd"]],
+    macApps: [["VSCodium.app", "codium"]] },
   { id: "trae", dataDir: ".trae", clis: ["trae"],
     winBins: [["Trae", "bin", "trae.cmd"]] },
   { id: "trae-cn", dataDir: ".trae-cn", clis: ["trae-cn"],
@@ -69,9 +89,19 @@ export const KNOWN_EDITORS = EDITORS.map(
 
 function editorClis(editor, home) {
   const bins = (editor.winBins ?? [])
-    .map((parts) => join(home, "AppData", "Local", "Programs", ...parts))
-    .filter((p) => existsSync(p));
-  return [...bins, ...editor.clis];
+    .map((parts) => join(home, "AppData", "Local", "Programs", ...parts));
+  for (const [app, cli] of editor.macApps ?? []) {
+    for (const root of ["/Applications", join(home, "Applications")]) {
+      bins.push(join(root, app, "Contents", "Resources", "app", "bin", cli));
+    }
+  }
+  return [...bins.filter((p) => existsSync(p)), ...editor.clis];
+}
+
+/** Where the packaged .vsix is kept, so a printed command works later. */
+export function panelVsixPath(manifest, env = process.env, home = homedir()) {
+  return join(appConfigDir(env, home), "panel",
+    `${manifest.publisher}.${manifest.name}-${manifest.version}.vsix`);
 }
 
 export function panelSourceDir(root = PACKAGE_ROOT) {
@@ -123,123 +153,6 @@ function timestamp(now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
     + `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-}
-
-// --- minimal ZIP writer (stored entries, no compression) --------
-const CRC_TABLE = (() => {
-  const table = new Int32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c;
-  }
-  return table;
-})();
-
-function crc32(buf) {
-  let crc = -1;
-  for (const byte of buf) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ byte) & 0xff];
-  return (crc ^ -1) >>> 0;
-}
-
-function zipStore(entries) {
-  const chunks = [];
-  const central = [];
-  let offset = 0;
-  for (const { name, data } of entries) {
-    const nameBuf = Buffer.from(name, "utf8");
-    const crc = crc32(data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6); // UTF-8 names
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    chunks.push(local, nameBuf, data);
-    const dir = Buffer.alloc(46);
-    dir.writeUInt32LE(0x02014b50, 0);
-    dir.writeUInt16LE(20, 4);
-    dir.writeUInt16LE(20, 6);
-    dir.writeUInt16LE(0x0800, 8);
-    dir.writeUInt32LE(crc, 16);
-    dir.writeUInt32LE(data.length, 20);
-    dir.writeUInt32LE(data.length, 24);
-    dir.writeUInt16LE(nameBuf.length, 28);
-    dir.writeUInt32LE(offset, 42);
-    central.push(dir, nameBuf);
-    offset += local.length + nameBuf.length + data.length;
-  }
-  const centralBuf = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(centralBuf.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...chunks, centralBuf, end]);
-}
-
-function listFiles(dir, base = dir) {
-  const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listFiles(full, base));
-    else if (entry.isFile()) {
-      out.push({ full, rel: relative(base, full).split(sep).join("/") });
-    }
-  }
-  return out;
-}
-
-const xmlEscape = (s) => String(s)
-  .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-  .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-/** Package panel-extension/ as a .vsix the editor CLI accepts. */
-export function buildVsix(sourceDir, manifest, outPath) {
-  const engine = manifest.engines?.vscode ?? "^1.85.0";
-  const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
-<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
-  <Metadata>
-    <Identity Language="en-US" Id="${xmlEscape(manifest.name)}" Version="${xmlEscape(manifest.version)}" Publisher="${xmlEscape(manifest.publisher)}"/>
-    <DisplayName>${xmlEscape(manifest.displayName ?? manifest.name)}</DisplayName>
-    <Description xml:space="preserve">${xmlEscape(manifest.description ?? "")}</Description>
-    <Categories>${xmlEscape((manifest.categories ?? ["Other"]).join(","))}</Categories>
-  </Metadata>
-  <Installation>
-    <InstallationTarget Id="Microsoft.VisualStudio.Code"/>
-  </Installation>
-  <Dependencies/>
-  <Assets>
-    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
-  </Assets>
-  <Properties>
-    <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${xmlEscape(engine)}"/>
-  </Properties>
-</PackageManifest>
-`;
-  const contentTypes = `<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="json" ContentType="application/json"/>
-  <Default Extension="js" ContentType="application/javascript"/>
-  <Default Extension="css" ContentType="text/css"/>
-  <Default Extension="svg" ContentType="image/svg+xml"/>
-  <Default Extension="md" ContentType="text/markdown"/>
-  <Default Extension="vsixmanifest" ContentType="text/xml"/>
-  <Default Extension="xml" ContentType="text/xml"/>
-</Types>
-`;
-  const entries = [
-    { name: "[Content_Types].xml", data: Buffer.from(contentTypes) },
-    { name: "extension.vsixmanifest", data: Buffer.from(vsixManifest) },
-    ...listFiles(sourceDir).map(({ full, rel }) => ({
-      name: `extension/${rel}`, data: readFileSync(full),
-    })),
-  ];
-  writeFileSync(outPath, zipStore(entries));
-  return outPath;
 }
 
 // --- registry (extensions.json + .obsolete) ----------------------
@@ -320,26 +233,53 @@ function defaultRunCli(cli, args) {
   return spawnSync(cli, args, { encoding: "utf8", timeout: 120000 });
 }
 
+/**
+ * Did the editor itself register the panel? Its own extension list
+ * is the authority; when that list cannot be read (older CLIs), the
+ * registry file the CLI writes is checked instead.
+ */
+function cliRegistered(cli, editor, manifest, folder, runCli) {
+  const id = `${manifest.publisher}.${manifest.name}`.toLowerCase();
+  const list = runCli(cli, ["--list-extensions", "--show-versions"]);
+  const listed = list?.status === 0
+    ? String(list.stdout ?? "").toLowerCase().split(/\r?\n/)
+      .some((l) => l.trim() === `${id}@${manifest.version}`)
+    : null;
+  const registry = readJson(
+    join(editor.extensionsDir, "extensions.json"), []);
+  const inRegistry = Array.isArray(registry) && registry.some(
+    (e) => String(e?.identifier?.id ?? "").toLowerCase() === id);
+  const onDisk = existsSync(join(editor.extensionsDir, folder));
+  return { ok: listed !== false && inRegistry && onDisk,
+    listed, inRegistry, onDisk };
+}
+
 function cliInstall({ editor, vsixPath, manifest, folder, log, runCli }) {
+  let tried = false;
   for (const cli of editor.clis) {
     const res = runCli(cli, ["--install-extension", vsixPath, "--force"]);
     if (res?.error?.code === "ENOENT") continue;
-    const target = join(editor.extensionsDir, folder);
-    const registry = readJson(
-      join(editor.extensionsDir, "extensions.json"), []);
-    const registered = Array.isArray(registry) && registry.some(
-      (e) => e?.identifier?.id === `${manifest.publisher}.${manifest.name}`);
-    if (res?.status === 0 && existsSync(target) && registered) {
-      const cliName = basename(cli).replace(/\.(cmd|bat|exe)$/i, "");
-      return { target, backupPath: null, method: `cli:${cliName}` };
+    tried = true;
+    const cliName = basename(cli).replace(/\.(cmd|bat|exe)$/i, "");
+    if (res?.status === 0) {
+      const check = cliRegistered(cli, editor, manifest, folder, runCli);
+      if (check.ok) {
+        return { target: join(editor.extensionsDir, folder),
+          backupPath: null, method: `cli:${cliName}`,
+          verified: check.listed ? "listed by the editor" : "in registry" };
+      }
+      log(`Editor CLI ${cli} reported success but the panel is not `
+        + `registered (listed=${check.listed}, registry=${check.inRegistry}, `
+        + `folder=${check.onDisk}).`);
+      return { failed: true, cli };
     }
     const detail = (res?.stderr || res?.stdout || res?.error?.message || "")
       .toString().trim().split("\n").slice(-2).join(" ");
     log(`Editor CLI ${cli} did not install the panel`
-      + (detail ? ` (${detail})` : "") + "; falling back to copy+register.");
-    return null;
+      + (detail ? ` (${detail})` : "") + ".");
+    return { failed: true, cli };
   }
-  return null;
+  return tried ? { failed: true } : { failed: true, missing: true };
 }
 
 /**
@@ -352,6 +292,7 @@ function cliInstall({ editor, vsixPath, manifest, folder, log, runCli }) {
 export function installPanel(options = {}) {
   const {
     dryRun = false,
+    copyFallback = false,
     env = process.env,
     home = homedir(),
     log = console.log,
@@ -381,19 +322,44 @@ export function installPanel(options = {}) {
 
   let vsixPath = null;
   const installs = [];
+  const failures = [];
   for (const editor of editors) {
     let result = null;
     if (editor.clis.length) {
-      vsixPath ??= buildVsix(sourceDir, manifest,
-        join(tmpdir(), `${folder}.vsix`));
+      if (!vsixPath) {
+        vsixPath = options.vsixPath ?? panelVsixPath(manifest, env, home);
+        mkdirSync(dirname(vsixPath), { recursive: true });
+        buildVsix(sourceDir, manifest, vsixPath);
+      }
       result = cliInstall({ editor, vsixPath, manifest, folder, log, runCli });
+      if (result.failed && copyFallback) {
+        log(`--copy-fallback: copying into ${editor.extensionsDir} instead.`);
+        result = null;
+      } else if (result.failed) {
+        const cli = result.cli ?? editor.clis.at(-1);
+        log(`Muse Panel was NOT installed into ${editor.id}: `
+          + (result.missing ? "its command-line tool was not found. "
+            : "its command-line tool did not register it. ")
+          + "Run this one command (nothing was copied):\n"
+          + `  ${/\s/.test(cli) ? `"${cli}"` : cli} --install-extension "${vsixPath}" --force`);
+        failures.push({ editor: editor.id, cli, vsixPath,
+          missing: Boolean(result.missing) });
+        continue;
+      }
     }
     result ??= copyInstall({ sourceDir, extensionsDir: editor.extensionsDir,
       manifest, folder, log, now });
     log(`Muse Panel ${manifest.version} installed to ${result.target} `
-      + `(${editor.id}, ${result.method})`);
+      + `(${editor.id}, ${result.method}`
+      + (result.verified ? `, ${result.verified}` : "") + ")");
     installs.push({ editor: editor.id,
       extensionsDir: editor.extensionsDir, ...result });
+  }
+  if (!installs.length) {
+    const err = new Error("no editor registered the panel; see the "
+      + "command printed above");
+    err.failures = failures;
+    throw err;
   }
   log("Restart the editor, then open the Muse icon. In Antigravity "
     + "the panel lives in the secondary side bar on the right, "
@@ -404,5 +370,5 @@ export function installPanel(options = {}) {
   const first = installs[0];
   return { sourceDir, extensionsDir: first.extensionsDir,
     target: first.target, backupPath: first.backupPath,
-    dryRun, installs };
+    dryRun, installs, failures, vsixPath };
 }

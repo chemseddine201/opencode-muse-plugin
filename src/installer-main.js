@@ -40,7 +40,13 @@ export async function main(argv = process.argv.slice(2)) {
   if (opts.command === "install-panel") {
     try {
       const { installPanel } = await import("./panel-install.js");
-      installPanel({ dryRun: opts.dryRun, extensionsDir: opts.extensionsDir ?? undefined });
+      const result = installPanel({ dryRun: opts.dryRun,
+        extensionsDir: opts.extensionsDir ?? undefined,
+        copyFallback: opts.copyFallback });
+      if (result.failures?.length) {
+        console.error(`Not installed into: ${result.failures
+          .map((f) => f.editor).join(", ")} (command printed above).`);
+      }
       return 0;
     } catch (e) {
       console.error(`Panel install failed: ${e.message}`);

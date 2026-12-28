@@ -10,6 +10,14 @@ import {
 } from "../src/panel-install.js";
 import { parseArgs } from "../src/installer-cli.js";
 
+// Simulates the editor CLI's own extension list: every editor CLI
+// answers --list-extensions --show-versions with id@version lines.
+function listed(args) {
+  return args.includes("--list-extensions")
+    ? { status: 0, stdout: "chemseddine201.muse-panel@0.1.0\n", stderr: "" }
+    : null;
+}
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "panel-install-"));
   const sourceDir = join(root, "panel-extension");
@@ -147,6 +155,7 @@ test("default install uses each editor CLI and installs into both", () => {
   mkdirSync(join(home, ".vscode", "extensions"), { recursive: true });
   const calls = [];
   const runCli = (cli, args) => {
+    if (listed(args)) return listed(args);
     calls.push([cli, ...args]);
     // Simulate the editor CLI: unpack + register.
     const dataDir = cli.startsWith("antigravity")
@@ -172,13 +181,46 @@ test("default install uses each editor CLI and installs into both", () => {
   assert.ok(calls[0][0].startsWith("antigravity"));
 });
 
-test("default install falls back to copy+register when the CLI fails", () => {
+test("CLI failure copies nothing and prints the one command to run", () => {
+  const { sourceDir, root } = fixture();
+  const home = join(root, "home");
+  mkdirSync(join(home, ".antigravity-ide", "extensions"),
+    { recursive: true });
+  const logs = [];
+  assert.throws(() => installPanel({
+    sourceDir, env: {}, home, log: (l) => logs.push(l),
+    runCli: () => ({ status: 1, stdout: "", stderr: "boom" }),
+  }), /no editor registered the panel/);
+  assert.ok(!existsSync(join(home, ".antigravity-ide", "extensions",
+    "chemseddine201.muse-panel-0.1.0")), "nothing copied");
+  const text = logs.join("\n");
+  assert.match(text, /NOT installed into antigravity-ide/);
+  assert.match(text, /--install-extension ".*chemseddine201\.muse-panel-0\.1\.0\.vsix" --force/);
+  assert.ok(existsSync(join(home, ".config", "opencode-muse-plugin",
+    "panel", "chemseddine201.muse-panel-0.1.0.vsix")),
+  "the printed .vsix path stays valid after the run");
+});
+
+test("CLI success without the editor listing the panel is a failure", () => {
+  const { sourceDir, root } = fixture();
+  const home = join(root, "home");
+  mkdirSync(join(home, ".antigravity-ide", "extensions"),
+    { recursive: true });
+  const logs = [];
+  assert.throws(() => installPanel({
+    sourceDir, env: {}, home, log: (l) => logs.push(l),
+    runCli: () => ({ status: 0, stdout: "", stderr: "" }),
+  }), /no editor registered/);
+  assert.match(logs.join("\n"), /reported success but the panel is not registered/);
+});
+
+test("--copy-fallback copies and registers when the CLI fails", () => {
   const { sourceDir, root } = fixture();
   const home = join(root, "home");
   mkdirSync(join(home, ".antigravity-ide", "extensions"),
     { recursive: true });
   const result = installPanel({
-    sourceDir, env: {}, home, log: () => {},
+    sourceDir, env: {}, home, log: () => {}, copyFallback: true,
     runCli: () => ({ status: 1, stdout: "", stderr: "boom" }),
   });
   assert.equal(result.installs.length, 1);
@@ -200,11 +242,11 @@ test("detectEditors finds known editors built on the same base", async () => {
   }
   const editors = detectEditors({}, root);
   assert.deepEqual(editors.map((e) => e.id),
-    ["cursor", "windsurf", "vscodium", "trae", "kiro", "positron"]);
+    ["cursor", "windsurf", "codium", "trae", "kiro", "positron"]);
   const cliOf = (id) => editors.find((e) => e.id === id).clis;
   assert.ok(cliOf("cursor").includes("cursor"));
   assert.ok(cliOf("windsurf").includes("windsurf"));
-  assert.ok(cliOf("vscodium").includes("codium"));
+  assert.ok(cliOf("codium").includes("codium"));
   assert.ok(cliOf("trae").includes("trae"));
   assert.ok(KNOWN_EDITORS.length >= 12);
 });
@@ -215,6 +257,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
   mkdirSync(join(home, ".cursor", "extensions"), { recursive: true });
   const calls = [];
   const runCli = (cli, args) => {
+    if (listed(args)) return listed(args);
     calls.push([cli, ...args]);
     const extDir = join(home, ".cursor", "extensions");
     const folder = "chemseddine201.muse-panel-0.1.0";
@@ -238,7 +281,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
 test("shipped panel coexists with Antigravity, Claude pattern", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.6.0");
+  assert.equal(manifest.version, "0.6.1");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);
@@ -317,3 +360,9 @@ test("panel ships no server: no bundled runtime, commands or config",
       join(panelSourceDir(), "media", "panel.css"), "utf8");
     assert.doesNotMatch(styles, /\.server-/);
   });
+
+test("CLI parses install-panel --copy-fallback", () => {
+  assert.equal(parseArgs(["install-panel"]).copyFallback, false);
+  assert.equal(parseArgs(["install-panel", "--copy-fallback"])
+    .copyFallback, true);
+});

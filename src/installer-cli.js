@@ -26,7 +26,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null, computerUseArgs: [], logPath: null, extensionsDir: null };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null, computerUseArgs: [], logPath: null, extensionsDir: null, copyFallback: false };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -65,6 +65,7 @@ export function parseArgs(argv) {
     else if (a.startsWith("--computer-use-host=")) opts.computerUseHost = a.slice("--computer-use-host=".length);
     else if (a === "--computer-use-port") opts.computerUsePort = Number(args[++i]);
     else if (a.startsWith("--computer-use-port=")) opts.computerUsePort = Number(a.slice("--computer-use-port=".length));
+    else if (a === "--copy-fallback") opts.copyFallback = true;
     else if (a === "--extensions-dir") opts.extensionsDir = args[++i] ?? null;
     else if (a.startsWith("--extensions-dir=")) opts.extensionsDir = a.slice("--extensions-dir=".length);
     else if (a === "--log") opts.logPath = args[++i] ?? null;
@@ -85,7 +86,7 @@ Usage:
   npx opencode-muse-plugin serve [--computer-use] [options]
   npx opencode-muse-plugin pc-agent [options]   (optional, opt-in)
   npx opencode-muse-plugin computer-use <ping|exec|read> [args]
-  npx opencode-muse-plugin install-panel [--dry-run] [--extensions-dir <path>]
+  npx opencode-muse-plugin install-panel [--dry-run] [--extensions-dir <path>] [--copy-fallback]
   opencode-muse-plugin [install] [options]
 
 Options:
@@ -201,18 +202,23 @@ Other commands:
                          computer-use ping
                          computer-use exec "<command>"
                          computer-use read "<path>"
-  install-panel [--dry-run] [--extensions-dir <path>]
+  install-panel [--dry-run] [--extensions-dir <path>] [--copy-fallback]
                        Install the Muse Panel progress extension
-                       (panel-extension/) into the editor's
-                       extensions directory automatically - no
-                       manual copy. A previous install of the same
-                       version is moved aside as a timestamped
-                       backup (path printed, never deleted).
-                       --extensions-dir overrides the target
-                       directory (default: the editor's own
-                       extensions folder under your home).
-                       Restart the editor afterwards; the Muse
-                       icon appears in the activity bar.
+                       (panel-extension/) into every detected editor
+                       (Antigravity first) through that editor's own
+                       command-line tool (--install-extension), then
+                       confirm the editor lists it. No manual copy:
+                       when the tool is missing or fails, the exact
+                       one-line command to run is printed and
+                       nothing is copied. --copy-fallback copies and
+                       registers the folder instead (a previous
+                       install is backed up, never deleted).
+                       --extensions-dir installs into that folder
+                       by copy + registration (no editor tool).
+                       The panel starts no server. Restart the
+                       editor afterwards; the Muse icon is in the
+                       secondary side bar (activity bar on older
+                       editors) and the bottom panel.
   restore-antigravity  Undo BOTH Antigravity modes: remove this plugin's
                        extend setting (jetski.cloudCodeUrl, restoring any
                        previous value) and its gateway section/model entries
