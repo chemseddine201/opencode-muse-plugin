@@ -125,6 +125,9 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
       // Plain assistant messages are the (partial or final) reply itself;
       // streaming them as progress would duplicate the answer.
       if (!kind || !text) continue;
+      const details = harvestDetails(p)
+        .filter((d) => !text.includes(d.replace(/^Analyzed |^tool: |^command: |^query: /, "").replace(/`/g, "")));
+      if (details.length) text = clean(`${text} — ${details.join(" · ")}`);
       // Presentation updates re-send same payload.id with a new seq;
       // identical rendered text is not new progress.
       const dedupeKey = p.id ? `${p.id}:${text}` : null;
@@ -135,6 +138,31 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
     } catch { /* one malformed event never breaks the turn */ }
   }
   return out;
+}
+
+function harvestDetails(p) {
+  const parts = [];
+  const sources = [p, p?.data, p?.metadata, p?.tool_call, p?.toolCall]
+    .filter((x) => x && typeof x === "object");
+  const pick = (keys) => {
+    for (const src of sources) {
+      for (const k of keys) {
+        if (typeof src[k] === "string" && src[k].trim()) return clean(src[k]);
+      }
+    }
+    return "";
+  };
+  const tool = pick(["tool", "tool_name", "name"]);
+  const path = pick(["path", "file", "file_path", "filename"]);
+  const command = pick(["command", "cmd"]);
+  const query = pick(["query", "search_query"]);
+  const url = pick(["url", "link"]);
+  if (tool) parts.push(`tool: ${tool}`);
+  if (path) parts.push(`Analyzed \`${path}\``);
+  if (command) parts.push(`command: \`${command}\``);
+  if (query) parts.push(`query: ${query}`);
+  if (url && /^https?:\/\//.test(url)) parts.push(`[${url}](${url})`);
+  return parts;
 }
 
 /** Newest seq in raw history JSON (0 when empty/unusable). */

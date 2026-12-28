@@ -130,12 +130,15 @@ export function subagentRunningState(json) {
 export async function collectTurnReplies(deps) {
   const {
     firstReply, baselineSeq = 0, fetchHistory, checkSubagents,
-    activity, backgroundEvidence = false,
+    activity, backgroundEvidence: evidenceInput = false,
     quietMs = 10_000, finalQuietMs = 10_000, unknownQuietMs = 120_000,
     runningRecheckMs = 30_000, deadlineMs = Date.now() + 1_800_000,
     abortSignal,
   } = deps;
   const replies = [firstReply];
+  // Evidence may be live (watch rows arriving during collection).
+  const backgroundEvidence = () => (typeof evidenceInput === "function"
+    ? Boolean(evidenceInput()) : Boolean(evidenceInput));
   const seenSeqs = new Set();
   let firstReplySeqMarked = false;
   let lastActivityAt = Math.max(Date.now(), activity?.lastAt?.() ?? 0);
@@ -239,7 +242,7 @@ export async function collectTurnReplies(deps) {
         // empties) only exists when subagents actually ran this
         // turn; without that evidence close immediately so normal
         // turns gain no latency.
-        if (!backgroundEvidence) {
+        if (!backgroundEvidence()) {
           // Re-ingest before closing: the status check may have
           // executed after the final report was written while the
           // previous history fetch executed before it.
@@ -277,7 +280,11 @@ export async function collectTurnReplies(deps) {
         break;
       }
       // Unknown status shape: never close instantly, never hang.
-      const requiredQuiet = backgroundEvidence
+      // Explicit end evidence beats the long unknown quiet: once a
+      // later reply (the final report) has been collected and the
+      // watch has been quiet for quietMs, close — do not sit out
+      // unknownQuietMs after the work visibly finished.
+      const requiredQuiet = backgroundEvidence() && replies.length < 2
         ? Math.max(quietMs, unknownQuietMs)
         : quietMs;
       const quietUntil = lastActivityAt + requiredQuiet;
@@ -286,7 +293,7 @@ export async function collectTurnReplies(deps) {
           lastActivityAt = Date.now();
           continue;
         }
-        closedBy = backgroundEvidence ? "unknown-quiet" : "quiet";
+        closedBy = backgroundEvidence() && replies.length < 2 ? "unknown-quiet" : "quiet";
         break;
       }
       await waitUntil(Math.min(deadlineMs, quietUntil));

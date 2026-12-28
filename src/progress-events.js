@@ -139,7 +139,9 @@ export function subagentStatusLines(json, state = new Map()) {
       // in this turn); only transitions to zero after running count.
       if (firstObservation && running === 0) return out;
       out.push({ seq: 0, kind: "subagent", layer: 1,
-        text: running === 1 ? "1 subagent running" : `${running} subagents running` });
+        text: running === 0 ? "Subagents completed"
+          : running === 1 ? "1 subagent running"
+          : `${running} subagents running` });
     }
   } catch { /* malformed shape: no lines, heartbeat stays truth */ }
   return out;
@@ -163,19 +165,34 @@ export function createProgressRenderer({ startedAt = Date.now(),
   let lastLineAt = startedAt;
   let stillCount = 0;
   let emitted = 0;
-  const line = (text, now) => {
+  const line = (text, now, box = "x") => {
     lastLineAt = now;
     emitted++;
-    return `- [${elapsedLabel(startedAt, now)}] ${text}\n`;
+    return `- [${box}] [${elapsedLabel(startedAt, now)}] ${text}\n`;
   };
   return {
-    /** Progress event -> rendered line, or null when duplicate/empty. */
+    /**
+     * Progress event -> Antigravity-style checklist line, or null.
+     * Closest protocol-compatible shape to the native UI (owner
+     * screenshot 2026-12-28): commentary = bold stage title with
+     * elapsed; actions = checklist items, [ ] while running,
+     * [x] when done. Native collapsible rows / clickable file
+     * chips are runtime UI, not markdown — not faked here.
+     */
     render(ev, now = Date.now()) {
       const text = clean(typeof ev === "string" ? ev : ev?.text);
       if (!text || seen.has(text.toLowerCase())) return null;
       seen.add(text.toLowerCase());
       stillCount = 0; // real progress resets the still-working backoff
-      return line(text, now);
+      const kind = typeof ev === "object" ? ev?.kind : "";
+      if (kind === "commentary") {
+        lastLineAt = now;
+        emitted++;
+        return `\n**[${elapsedLabel(startedAt, now)}] ${text}**\n`;
+      }
+      const running = /\b(running|started|working|in.progress)\b/i.test(text)
+        && !/\b(completed|done|finished)\b/i.test(text);
+      return line(text, now, running ? " " : "x");
     },
     /** Silence tick -> throttled still-working line, or null. */
     stillWorking(now = Date.now()) {
@@ -183,7 +200,7 @@ export function createProgressRenderer({ startedAt = Date.now(),
         stillWorkingAfterMs * 2 ** stillCount, 240_000);
       if (now - lastLineAt < interval) return null;
       stillCount++;
-      return line("Still working…", now);
+      return line("Still working…", now, " ");
     },
     /** Blank line separating the progress list from the final answer. */
     separator() { return emitted ? "\n" : ""; },
@@ -191,15 +208,43 @@ export function createProgressRenderer({ startedAt = Date.now(),
   };
 }
 
+/**
+ * Meaningful watch rows justify ONE history read for rich detail
+ * (tool/path/query live only in history --raw): subagent/worker
+ * lifecycle, presentations, commentary, and new assistant messages.
+ * Token-stream rows are not meaningful — they only extend quiet.
+ */
+export function isMeaningfulWatchRow(line) {
+  try {
+    const row = typeof line === "string" ? JSON.parse(line) : line;
+    const event = String(row?.event ?? "").toLowerCase();
+    if (!event || event.startsWith("delta.text") || event === "chat.stream") {
+      return false;
+    }
+    if (/subagent|worker|presentation|commentary/.test(event)) return true;
+    if (event === "message.assistant") return true;
+    const text = clean(row.activity_text ?? row.display_text ?? row.text);
+    return /\b(subagent|worker|agent)\b/i.test(text)
+      && /\b(start|run|complet|finish|done|fail)/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
 /** Safe per-turn counters (numbers only, no bodies/tokens). */
 export function newProgressCounters() {
-  return { watchRows: 0, emitted: 0, statusChecks: 0,
-    statusErrors: 0, watchErrors: 0, collectedReplies: 0 };
+  return { watchSpawns: 0, watchRows: 0, emitted: 0, statusChecks: 0,
+    statusErrors: 0, watchErrors: 0, watchEndedEarly: 0,
+    historyReads: 0, collectedReplies: 0, closedBy: "", collectMs: 0 };
 }
 
 export function formatProgressCounters(c) {
   if (!c) return "";
-  return `progressWatchRows=${c.watchRows} progressEmitted=${c.emitted} `
-    + `subagentChecks=${c.statusChecks} subagentErrors=${c.statusErrors} `
-    + `watchErrors=${c.watchErrors} collectedReplies=${c.collectedReplies ?? 0}`;
+  return `watchSpawns=${c.watchSpawns ?? 0} progressWatchRows=${c.watchRows} `
+    + `progressEmitted=${c.emitted} subagentChecks=${c.statusChecks} `
+    + `subagentErrors=${c.statusErrors} watchErrors=${c.watchErrors} `
+    + `watchEndedEarly=${c.watchEndedEarly ?? 0} `
+    + `historyReads=${c.historyReads ?? 0} `
+    + `collectedReplies=${c.collectedReplies ?? 0} `
+    + `closedBy=${c.closedBy || "-"} collectMs=${c.collectMs ?? 0}`;
 }

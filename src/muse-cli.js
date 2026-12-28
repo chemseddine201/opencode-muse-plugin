@@ -5,11 +5,12 @@
 import { spawn } from "node:child_process";
 import { chunkText, extractReplyText, extractSessionId } from "./core.js";
 import {
-  createLineSplitter, newProgressCounters, subagentStatusLines,
-  watchRowToProgress,
+  createLineSplitter, formatProgressCounters, isMeaningfulWatchRow,
+  newProgressCounters, subagentStatusLines, watchRowToProgress,
 } from "./progress-events.js";
+import { logLine } from "./debug.js";
 import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
-import { historyBaseline } from "./progress.js";
+import { extractProgressEvents, historyBaseline } from "./progress.js";
 
 export class MuseCliError extends Error {
   constructor(message, code) {
@@ -150,34 +151,18 @@ export function resolveOptions(options = {}, env = process.env) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : d;
   };
-  // OPENCODE_MUSE_PLUGIN_* is current; CHEMSEDDINE201_* and ROMANOV_* are
-  // legacy fallbacks from earlier names, kept so existing setups keep working.
   const pick = (name) => env[`OPENCODE_MUSE_PLUGIN_${name}`] ?? env[`CHEMSEDDINE201_${name}`] ?? env[`ROMANOV_${name}`];
   const heartbeatSeconds = Number(options.heartbeatSeconds ?? pick("HEARTBEAT_SECONDS"));
   return {
     command: options.command ?? options.museCliPath ?? pick("MUSE_CLI") ?? "muse-cli",
-    // 30 min default: long subagent turns must not be killed at 10 min
-    // while the work still completes in the side chat. Heartbeats (see
-    // proxy/language-model/extend) keep editor connections alive meanwhile.
     timeoutSeconds: num(options.timeoutSeconds ?? pick("TIMEOUT_SECONDS"), 1800),
-    // Progress heartbeat cadence for streaming legs; 0 disables.
     heartbeatMs: options.heartbeatMs
       ?? (Number.isFinite(heartbeatSeconds) && heartbeatSeconds >= 0
         ? heartbeatSeconds * 1000
         : 15_000),
-    // Event-driven real progress during a turn (see progress-events.js):
-    // a watch subscription + event-triggered subagents.status checks.
-    // No polling. OPENCODE_MUSE_PLUGIN_PROGRESS=off disables.
     progressEnabled: options.progressEnabled
       ?? (pick("PROGRESS") !== "off"),
-    // Minimum gap between event-triggered subagents.status checks.
     progressStatusMinGapMs: options.progressStatusMinGapMs ?? 10_000,
-    // Turn-completion collection (unreleased branch, see turn-completion.js):
-    // after muse-cli send returns the FIRST reply, keep collecting
-    // later replies (intermediate message + background subagents +
-    // final report) until quiet + subagents.status say the turn is
-    // done. OPENCODE_MUSE_PLUGIN_TURN_COLLECT=off restores the old
-    // first-reply-only behavior. Quiet values in seconds via env.
     turnCollectEnabled: options.turnCollectEnabled
       ?? (pick("TURN_COLLECT") !== "off"),
     turnQuietMs: options.turnQuietMs
@@ -194,8 +179,6 @@ export function resolveOptions(options = {}, env = process.env) {
     threadId: options.threadId ?? pick("THREAD_ID") ?? null,
     useMainChat: Boolean(options.useMainChat ?? (pick("USE_MAIN_CHAT") === "1")),
     toolCallsEnabled: options.toolCallsEnabled ?? (pick("TOOL_CALLS") !== "off"),
-    // Delta context sending (see delta.js); OPENCODE_MUSE_PLUGIN_DELTA=off
-    // restores full-history resend every turn.
     deltaEnabled: options.deltaEnabled ?? options.delta ?? (pick("DELTA") !== "off"),
     env: options.env,
     progressCounters: options.progressCounters,
@@ -255,7 +238,7 @@ async function ensureThread(opts, abortSignal) {
  * Best-effort: any failure just means heartbeat-only progress.
  * Counters (numbers only) go to opts.progressCounters if provided.
  */
-function startProgressEvents(opts, threadId, onProgress, abortSignal) {
+function startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSeq = 0) {
   const counters = opts.progressCounters ?? newProgressCounters();
   const seen = new Set();
   const agentState = new Map();
@@ -265,13 +248,16 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
   let lastStatusAt = 0;
   let lastActivityAt = 0;
   let backgroundEvidence = false;
-  let collecting = false;
+  const historySeen = new Set();
+  let historyInFlight = false;
+  let historyPending = false;
+  let lastHistoryAt = 0;
   const activityListeners = new Set();
   const emit = (ev) => {
     if (!onProgress || !opts.progressEnabled) return;
-    // During turn collection, subagent-status lines are internal
-    // completion checks, not progress; watch activity still emits.
-    if (collecting && ev.kind === "subagent") return;
+    // Subagent changes stay visible during collection too: the
+    // collector waiting is exactly when the user needs to see them.
+    if (ev.kind === "subagent") backgroundEvidence = true;
     counters.emitted++;
     try { onProgress(ev); } catch { /* progress never breaks a turn */ }
   };
@@ -301,11 +287,9 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
         const json = parseJsonOutput(res, "subagents.status");
         const state = subagentRunningState(json);
         if (state.known && state.running > 0) backgroundEvidence = true;
-        // Collector expiry checks (force) are internal completion
-        // checks, not a progress source; event-triggered checks emit.
-        if (!force) {
-          for (const ev of subagentStatusLines(json, agentState)) emit(ev);
-        }
+        // Changes emit from every check (deduped by agentState),
+        // including collector expiry checks during collection.
+        for (const ev of subagentStatusLines(json, agentState)) emit(ev);
         return state;
       } catch {
         counters.statusErrors++; /* shape/route unverified: silent */
@@ -320,6 +304,33 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
     })();
     return statusInFlight;
   };
+  // Rich detail lives only in history --raw. Read it ONLY on
+  // meaningful watch events (subagent lifecycle / presentation /
+  // commentary / new message), one shared throttle + in-flight
+  // guard + one trailing read — never polling, never per token row.
+  const readHistoryDetail = () => {
+    if (stopped || !opts.progressEnabled) return;
+    if (historyInFlight) { historyPending = true; return; }
+    if (Date.now() - lastHistoryAt < 5_000) { historyPending = true; return; }
+    historyInFlight = true;
+    lastHistoryAt = Date.now();
+    fetchRawHistory(opts, threadId, abortSignal, counters)
+      .then((raw) => {
+        if (!raw || stopped) return;
+        for (const ev of extractProgressEvents(raw, baselineSeq ?? 0, historySeen)) {
+          emit(ev);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        historyInFlight = false;
+        if (historyPending && !stopped) {
+          historyPending = false;
+          lastHistoryAt = 0; // trailing read for the queued event
+          readHistoryDetail();
+        }
+      });
+  };
   const splitter = createLineSplitter((line) => {
     counters.watchRows++;
     lastActivityAt = Date.now();
@@ -328,17 +339,21 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
     }
     const ev = watchRowToProgress(line, seen);
     if (ev) emit(ev);
-    // Generic watch activity extends quiet but is not subagent
-    // evidence; only status-running / subagent progress lines are.
-    // (emit() above sets evidence for kind==="subagent" via status.)
-    void checkSubagents(); // event-triggered, throttled above
+    if (isMeaningfulWatchRow(line)) {
+      backgroundEvidence = true;
+      readHistoryDetail();
+      void checkSubagents(true); // lifecycle event: check now
+    } else {
+      void checkSubagents(); // event-triggered, throttled above
+    }
   });
   let child = null;
   try {
     const spec = spawnSpec(opts.command, [
       "watch", ...(threadId ? ["--thread", threadId] : []),
-      "--timeout", String(opts.timeoutSeconds), "--n", "1000", "--all",
+      "--timeout", String(opts.timeoutSeconds), "--n", "1000000", "--all",
     ]);
+    counters.watchSpawns++;
     child = (opts._spawn ?? spawn)(spec.file, spec.args, {
       shell: false, windowsHide: true,
       detached: process.platform !== "win32",
@@ -348,7 +363,10 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
     child.stdout?.on("data", (d) => splitter.push(String(d)));
     child.stderr?.on("data", () => {}); // drain; never log bodies
     child.on("error", () => { counters.watchErrors++; });
-    child.on("close", () => { splitter.flush(); });
+    child.on("close", () => {
+      splitter.flush();
+      if (!stopped) counters.watchEndedEarly++;
+    });
   } catch { counters.watchErrors++; }
   return {
     counters,
@@ -361,7 +379,6 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
       },
     },
     backgroundEvidence: () => backgroundEvidence,
-    beginCollection: () => { collecting = true; },
     stop: () => {
       stopped = true;
       try { child?.kill(); } catch { /* already gone */ }
@@ -370,7 +387,8 @@ function startProgressEvents(opts, threadId, onProgress, abortSignal) {
 }
 
 /** Raw side-chat history JSON, or null. Best-effort, never throws. */
-async function fetchRawHistory(opts, threadId, abortSignal) {
+async function fetchRawHistory(opts, threadId, abortSignal, counters) {
+  if (counters) counters.historyReads = (counters.historyReads ?? 0) + 1;
   try {
     const res = await runOnce({
       command: opts.command,
@@ -420,14 +438,16 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
   // Baseline seq before the final send, so turn collection only
   // counts replies written by THIS turn. Best-effort: on failure
   // collection is skipped rather than risking stale replies.
+  const counters = opts.progressCounters ?? newProgressCounters();
+  opts.progressCounters = counters;
   const baselineRaw = opts.turnCollectEnabled
-    ? await fetchRawHistory(opts, threadId, abortSignal)
+    ? await fetchRawHistory(opts, threadId, abortSignal, counters)
     : null;
   const baselineSeq = baselineRaw ? historyBaseline(baselineRaw) : null;
   // Subscribe before the final send so this turn's events are caught.
   // The subscription now lives through collection: watch
   // activity extends the quiet deadline after the first reply.
-  const events = startProgressEvents(opts, threadId, onProgress, abortSignal);
+  const events = startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSeq);
   try {
     const res = await runOnce({
       command: opts.command,
@@ -450,14 +470,14 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
     }
     // muse-cli send returns the FIRST reply; if subagents are still
     // working, the final report is a later message. Collect it.
-    events.beginCollection();
+    const collectStartedAt = Date.now();
     const collected = await collectTurnReplies({
       firstReply: reply,
       baselineSeq,
-      fetchHistory: () => fetchRawHistory(opts, threadId, abortSignal),
+      fetchHistory: () => fetchRawHistory(opts, threadId, abortSignal, counters),
       checkSubagents: events.checkSubagents,
       activity: events.activity,
-      backgroundEvidence: events.backgroundEvidence(),
+      backgroundEvidence: events.backgroundEvidence,
       quietMs: opts.turnQuietMs,
       finalQuietMs: opts.turnFinalQuietMs,
       unknownQuietMs: opts.turnUnknownQuietMs,
@@ -465,8 +485,15 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
       deadlineMs: deadline,
       abortSignal,
     });
-    events.counters.collectedReplies =
-      (events.counters.collectedReplies ?? 0) + collected.replies.length;
+    counters.collectedReplies =
+      (counters.collectedReplies ?? 0) + collected.replies.length;
+    counters.closedBy = collected.closedBy;
+    counters.collectMs = Date.now() - collectStartedAt;
     return { text: collected.text, threadId };
-  } finally { events.stop(); }
+  } finally {
+    events.stop();
+    // Counters in every leg (OpenCode / proxy / Antigravity extend):
+    // numbers only, to the --log file when configured.
+    logLine(`[muse-turn] ${formatProgressCounters(counters)}`);
+  }
 }
