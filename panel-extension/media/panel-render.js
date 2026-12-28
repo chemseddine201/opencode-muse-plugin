@@ -1,7 +1,14 @@
-// Muse Panel webview helpers (0.7.0): pure HTML builders and
-// signatures for one row or stage. No state, no DOM queries, so
-// panel.js stays the only place that touches the document. Loaded
-// before panel.js; exposes window.MusePanelRender. All code ours.
+// Muse Panel webview helpers: pure HTML builders and signatures
+// for one timeline item. No state, no DOM queries, so panel.js
+// stays the only place that touches the document. Loaded before
+// panel.js; exposes window.MusePanelRender. All code ours.
+//
+// Timeline model (Antigravity-style, from the owner's screenshot):
+// user bubble, "Worked for Xs" collapses holding the actions
+// (Explored file / Ran command groups, Analyzed <file> #L rows),
+// comments between segments, "Started <worker>" entries whose
+// collapse holds the worker's message and steps, final report.
+// Only details the source actually sent are rendered.
 (function () {
   "use strict";
 
@@ -13,6 +20,12 @@
     done: "\u2713", error: "\u2715", canceled: "\u2298" };
   const STATUS_WORD = { pending: "waiting", running: "in progress",
     done: "done", error: "failed", canceled: "canceled" };
+  // Group vocabulary for a work segment's summary line, derived
+  // only from the row types actually inside it.
+  const GROUP_LABEL = { view_file: "Explored file",
+    edit_file: "Edited file", run_command: "Ran command",
+    search_web: "Searched web", browser: "Browsed",
+    subagent: "Started subagent", error: "Hit an error" };
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -21,15 +34,34 @@
   }
 
   function duration(item, now) {
-    if (!item?.startedAt) return "";
+    if (item?.startedAt == null) return "";
     const end = item.endedAt ?? now;
     const s = Math.max(0, Math.round((end - item.startedAt) / 1000));
     return s < 60 ? `${s}s`
       : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
   }
 
+  /** "Explored file, ran command" from the segment's real rows. */
+  function groupSummary(rows) {
+    const seen = [];
+    for (const row of rows ?? []) {
+      const label = GROUP_LABEL[row.type];
+      if (label && !seen.includes(label)) seen.push(label);
+    }
+    return seen.map((label, i) => i === 0 ? label
+      : label.charAt(0).toLowerCase() + label.slice(1)).join(", ");
+  }
+
+  /** Stage head: "Worked for 23s" (done) / "Working for 9s". */
+  function stageHeadText(stage, now) {
+    const verb = stage.status === "running" ? "Working" : "Worked";
+    const d = duration(stage, now);
+    return d ? `${verb} for ${d}` : verb;
+  }
+
   function fileLabel(f) {
-    return f.path + (f.line ? ` #L${f.line}` : "");
+    return f.path + (f.line
+      ? ` #L${f.line}${f.lineEnd ? `-${f.lineEnd}` : ""}` : "");
   }
 
   // Every specific the action carried, labeled: tool, files,
@@ -45,7 +77,7 @@
       add(s.files.length > 1 ? "Files" : "File", s.files.map((f, i) =>
         `<button class="target" data-open-file="${esc(row.id)}" data-index="${i}">${
           esc(fileLabel(f))}</button>`).join(", ")
-        + (s.moreFiles ? ` <span class="muted">(+${s.moreFiles} more not listed by the agent)</span>` : ""));
+        + (s.moreFiles ? ` <span class="muted">(+${esc(s.moreFiles)} more not listed by the agent)</span>` : ""));
     }
     if (s.command) add("Command", `<code>${esc(s.command)}</code>`);
     if (s.query) add("Query", esc(s.query));
@@ -54,19 +86,11 @@
         esc(s.url)}</button>`);
     }
     if (s.task && row.type !== "subagent") add("Task", esc(s.task));
-    return `<span class="specs">${items.join("")}</span>`;
-  }
-
-  // Who did it: the main agent, or the named subagent and its task.
-  function whoHtml(row) {
-    if (row.type !== "subagent" || row.agent === "main") return "";
-    return `<span class="who"><span class="who-name">${esc(row.agent)}</span>${
-      row.task ? ` <span class="who-task">${esc(row.task)}</span>` : ""
-    }${row.parentAgent ? ` <span class="muted">spawned by ${esc(row.parentAgent)}</span>` : ""}</span>`;
+    return items.length ? `<span class="specs">${items.join("")}</span>` : "";
   }
 
   // Where the row's latest event came from, exactly as the source
-  // gave it (0.7.0 full copy): source, event name, seq, time.
+  // gave it: source, event name, seq, time.
   function originHtml(row) {
     const o = row.origin;
     if (!o) return "";
@@ -81,47 +105,70 @@
   // calls (queries, opened files, command logs) to the plugin.
   const NOT_FROM_SOURCE = '<span class="muted not-source">This agent\u2019s own queries, opened files and command logs are not available from the source.</span>';
 
-  function rowLineHtml(row, now, expanded) {
+  const isAgentRow = (row) => row.type === "subagent" && row.agent
+    && row.agent !== "main";
+  const isComment = (row) => row.entry === "comment"
+    || row.entry === "final";
+
+  /** Head label of one row, Antigravity vocabulary. */
+  function rowLabel(row) {
+    if (isAgentRow(row)) return `Started ${row.agent}`;
+    return row.title ?? "";
+  }
+
+  function rowHeadHtml(row, now, expanded) {
+    const caret = `<span class="caret">${expanded ? "\u25BE" : "\u25B8"}</span>`;
+    const task = isAgentRow(row) && row.task
+      ? ` <span class="who-task muted">${esc(row.task)}</span>` : "";
+    const spawned = isAgentRow(row) && row.parentAgent
+      ? ` <span class="muted">spawned by ${esc(row.parentAgent)}</span>` : "";
+    return `${caret}<span class="status-icon spin-${row.status === "running"}" title="${
+      esc(STATUS_WORD[row.status] ?? row.status)}">${
+      STATUS_ICON[row.status] ?? "\u2022"}</span>`
+      + `<span class="type-icon">${ICONS[row.type] ?? "\u2022"}</span>`
+      + `<span class="row-title">${esc(rowLabel(row))}${task}${spawned}</span>`
+      + `<span class="duration">${duration(row, now)}</span>`;
+  }
+
+  /** Collapse body: specifics, full message, honest limits. */
+  function rowBodyHtml(row) {
     const target = row.target && !row.specs?.files && !row.specs?.url
       ? `<button class="target" data-open="${esc(row.id)}">${
           esc(row.target.kind === "file" ? fileLabel(row.target)
             : row.target.url)}</button>`
       : "";
-    const showDetail = row.detail && row.detail !== row.title;
-    const detail = showDetail
-      ? `<button class="toggle" data-toggle-row="${esc(row.id)}">${
-          expanded ? "\u25BE" : "\u25B8"} Full message</button>`
-        + (expanded ? `<pre class="detail">${esc(row.detail)}</pre>${originHtml(row)}` : "")
-      : (expanded ? originHtml(row) : "");
-    const agentNote = expanded && row.type === "subagent" && row.agent !== "main"
-      ? NOT_FROM_SOURCE : "";
-    const isAgent = row.type === "subagent" && row.agent !== "main";
-    const caret = isAgent
-      ? `<button class="toggle" data-toggle-row="${esc(row.id)}">${
-          expanded ? "\u25BE" : "\u25B8"}</button>` : "";
-    const title = isAgent
-      ? caret + whoHtml(row)
-      : `<span class="row-title">${esc(row.title)}</span>`;
-    return `
-      <span class="status-icon spin-${row.status === "running"}" title="${
-        esc(STATUS_WORD[row.status] ?? row.status)}">${
-        STATUS_ICON[row.status] ?? "\u2022"}</span>
-      <span class="type-icon">${ICONS[row.type] ?? "\u2022"}</span>
-      <span class="row-main">${title}${target}${specsHtml(row)}
-        ${row.type === "subagent" && row.agent !== "main"
-          ? '<span class="now"></span>' : ""}${detail}${agentNote}</span>
-      <span class="duration">${duration(row, now)}</span>`;
+    const detail = row.detail && row.detail !== row.title
+      ? `<pre class="detail">${esc(row.detail)}</pre>` : "";
+    const message = isAgentRow(row)
+      ? `<p class="agent-message-head muted">Message from ${
+          esc(row.agent)}</p>` : "";
+    const note = isAgentRow(row) ? NOT_FROM_SOURCE : "";
+    return `${target}${specsHtml(row)}${message}${detail}`
+      + `${originHtml(row)}${note}`;
+  }
+
+  function rowLineHtml(row, now, expanded) {
+    return rowHeadHtml(row, now, expanded)
+      + (expanded ? rowBodyHtml(row) : "");
+  }
+
+  /** Comment / final report entry: plain text, always visible. */
+  function commentHtml(row) {
+    const label = row.entry === "final" && row.title
+      && row.title !== "Final report"
+      ? `<p class="entry-label muted">${esc(row.title)}</p>` : "";
+    return `${label}<div class="comment-text">${esc(row.detail ?? row.title ?? "")}</div>`;
   }
 
   function rowSig(row, expanded) {
     return JSON.stringify([row.status, row.type, row.title, row.task,
       row.agent, row.parentAgent, row.target, row.specs, row.detail,
-      row.startedAt, row.endedAt, row.origin, expanded]);
+      row.entry, row.startedAt, row.endedAt, row.origin, expanded]);
   }
 
-  function stageSig(stage, collapsed) {
+  function stageSig(stage, collapsed, summary) {
     return JSON.stringify([stage.status, stage.title,
-      stage.detail, stage.startedAt, stage.endedAt, collapsed]);
+      stage.startedAt, stage.endedAt, collapsed, summary ?? ""]);
   }
 
   /** "Now: <action>" line for an agent from its own rows. */
@@ -135,5 +182,7 @@
   }
 
   window.MusePanelRender = { ICONS, STATUS_ICON, STATUS_WORD, esc,
-    duration, rowLineHtml, rowSig, stageSig, nowText };
+    duration, groupSummary, stageHeadText, isAgentRow, isComment,
+    rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
+    rowSig, stageSig, nowText };
 })();

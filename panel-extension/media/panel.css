@@ -1,4 +1,6 @@
-/* Muse Panel styles (0.6.1) — the editor theme variables only. */
+/* Muse Panel styles — Antigravity-style timeline, editor theme
+   variables only. No cards: user bubble, muted "Worked for Xs"
+   heads, indented action rows, comments as plain text. */
 * { box-sizing: border-box; }
 body {
   font-family: var(--vscode-font-family);
@@ -9,75 +11,79 @@ body {
 }
 button { font: inherit; color: inherit; background: none; border: none;
   cursor: pointer; padding: 0; text-align: left; }
-.empty { color: var(--vscode-descriptionForeground); }
-.turn-head { display: flex; gap: 8px; align-items: baseline;
-  padding-bottom: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
-.turn-title { font-weight: 600; }
-.turn-status { text-transform: capitalize;
-  color: var(--vscode-descriptionForeground); }
-.turn-status.status-done { color: var(--vscode-testing-iconPassed, #4caf7d); }
-.turn-status.status-error { color: var(--vscode-errorForeground); }
+.empty, .muted { color: var(--vscode-descriptionForeground); }
 .duration { margin-left: auto; color: var(--vscode-descriptionForeground);
   font-variant-numeric: tabular-nums; white-space: nowrap; }
-.checklist { padding: 8px 2px; display: grid; gap: 4px;
-  border-bottom: 1px solid var(--vscode-panel-border); }
-.check { display: flex; gap: 8px; align-items: baseline; }
-.check.status-done { color: var(--vscode-descriptionForeground); }
-.check.status-pending { opacity: 0.55; }
-.stage { margin-top: 10px; border: 1px solid var(--vscode-panel-border);
-  border-radius: 8px; overflow: hidden;
-  background: var(--vscode-editorWidget-background); }
-.stage-head { display: flex; gap: 8px; align-items: baseline; width: 100%;
-  padding: 8px 10px; font-weight: 600; }
-.stage-head:hover { background: var(--vscode-list-hoverBackground); }
-.rows { padding: 2px 10px 8px; display: grid; gap: 6px; }
-.row-main { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.row-title { overflow-wrap: anywhere; }
+.caret { width: 1em; flex: none; text-align: center;
+  color: var(--vscode-descriptionForeground); }
 .status-icon { width: 1em; text-align: center; flex: none; }
-.row.status-done > .row-line .status-icon, .check.status-done .status-icon {
+.row.status-done > .row-head .status-icon {
   color: var(--vscode-testing-iconPassed, #4caf7d); }
-.row.status-error > .row-line .status-icon, .check.status-error .status-icon {
+.row.status-error > .row-head .status-icon {
   color: var(--vscode-errorForeground); }
-.row.status-canceled > .row-line, .check.status-canceled { opacity: 0.55; }
+.row.status-canceled { opacity: 0.55; }
 .spin-true { display: inline-block; animation: muse-spin 1.2s linear infinite; }
 @keyframes muse-spin { to { transform: rotate(360deg); } }
 .type-icon { color: var(--vscode-descriptionForeground); flex: none; }
 .target { color: var(--vscode-textLink-foreground); overflow-wrap: anywhere; }
 .target:hover { text-decoration: underline; }
-.toggle { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
-.detail { margin: 4px 0 2px; padding: 8px; white-space: pre-wrap;
+
+/* User bubble, like the request at the top of the timeline. */
+.user-bubble { margin: 4px 0 14px auto; max-width: 92%; width: fit-content;
+  padding: 8px 12px; border-radius: 10px;
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-panel-border); }
+.user-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.user-time { margin-top: 4px; font-size: 0.85em; text-align: right; }
+
+/* Timeline entries in order, no boxes between them. */
+.timeline { display: grid; gap: 10px; }
+.stage-head { display: flex; gap: 6px; align-items: baseline; width: 100%;
+  color: var(--vscode-descriptionForeground); padding: 2px 0; }
+.stage-head:hover, .row-head:hover {
+  background: var(--vscode-list-hoverBackground); }
+.stage-title { font-weight: 600; white-space: nowrap; }
+.stage-summary { overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.stage-body { margin-left: 18px; }
+.rows { display: grid; gap: 4px; padding-top: 4px; }
+
+.row { display: grid; gap: 2px; }
+.row-head { display: flex; gap: 6px; align-items: baseline; width: 100%;
+  padding: 2px 0; }
+.row.type-subagent > .row-head { font-weight: 600; }
+.row-title { overflow-wrap: anywhere; min-width: 0; }
+.who-task { font-weight: normal; }
+.row-body { margin-left: 22px; display: grid; gap: 4px; }
+.children { display: grid; gap: 4px; }
+.children:empty { display: none; }
+.row.type-subagent > .row-body > .children {
+  border-left: 2px solid var(--vscode-panel-border); padding-left: 8px; }
+.agent-message-head { margin: 2px 0 0; font-size: 0.92em; }
+.specs { display: grid; gap: 1px; font-size: 0.92em; }
+.spec { overflow-wrap: anywhere; }
+.spec-label { color: var(--vscode-descriptionForeground); }
+.spec code { font-family: var(--vscode-editor-font-family); }
+.detail { margin: 2px 0; padding: 8px; white-space: pre-wrap;
   overflow-wrap: anywhere; max-height: 320px; overflow: auto;
   background: var(--vscode-textCodeBlock-background);
   border: 1px solid var(--vscode-panel-border); border-radius: 6px;
   font-family: var(--vscode-editor-font-family); font-size: 0.92em; }
+.origin, .not-source { display: block; font-size: 0.85em; }
 
-.stage-detail { margin: 0; padding: 0 10px 6px;
-  color: var(--vscode-descriptionForeground);
-  overflow-wrap: anywhere; white-space: pre-wrap; }
-/* Hierarchy: a row is its line plus a container of nested rows. */
-.row { display: grid; gap: 4px; }
-.row-line { display: flex; gap: 8px; align-items: flex-start; }
-.children { display: grid; gap: 6px; }
-.children:empty { display: none; }
-.row.type-subagent > .children { margin-left: 14px; padding-left: 8px;
-  border-left: 2px solid var(--vscode-panel-border); }
-.row.type-subagent > .row-line { font-weight: 600; }
-.who-name { font-weight: 600; }
-.who-task { font-weight: normal; }
-.now { font-weight: normal; color: var(--vscode-descriptionForeground);
-  overflow-wrap: anywhere; }
-.main-now { margin: 6px 0 0; color: var(--vscode-descriptionForeground);
-  overflow-wrap: anywhere; }
-.specs { display: grid; gap: 1px; font-weight: normal; font-size: 0.92em; }
-.spec { overflow-wrap: anywhere; }
-.spec-label { color: var(--vscode-descriptionForeground); }
-.spec code { font-family: var(--vscode-editor-font-family); }
-.muted { color: var(--vscode-descriptionForeground); }
+/* Comments and the final report: plain text on the timeline. */
+.entry-comment .row-body { margin-left: 0; }
+.comment-text { white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.45; }
+.entry-label { margin: 0; font-size: 0.92em; }
+.working-line { margin: 10px 0 0; }
 
-/* 0.7.0: one tab per recent turn, source line, honest empty state */
-.turns { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px; margin-bottom: 6px; padding-bottom: 2px; }
-.turn-tab { flex: 0 0 auto; font: inherit; font-size: 0.9em; padding: 1px 6px; cursor: pointer;
-  background: transparent; color: inherit; border: 1px solid var(--vscode-panel-border, #8884);
-  border-radius: 3px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One tab per recent turn, only when chats run at once. */
+.turns { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+  margin-bottom: 6px; padding-bottom: 2px; }
+.turn-tab { flex: 0 0 auto; font: inherit; font-size: 0.9em;
+  padding: 1px 6px; cursor: pointer; background: transparent;
+  color: inherit; border: 1px solid var(--vscode-panel-border, #8884);
+  border-radius: 3px; max-width: 14em; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
 .turn-tab.shown { border-color: var(--vscode-focusBorder, #08f); }
-.origin, .not-source { display: block; font-size: 0.85em; margin-top: 2px; }

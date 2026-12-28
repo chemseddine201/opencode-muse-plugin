@@ -568,8 +568,11 @@ it at all — that is the safest option.
 ## Muse Panel extension (0.6.1, unreleased)
 
 Antigravity-style progress surface for Muse Desktop: a sidebar
-webview (`panel-extension/`) renders each turn as stages with
-expandable action rows and clickable files. The plugin's existing
+webview (`panel-extension/`) renders each turn as an
+Antigravity-style timeline: user message, "Worked for Xs"
+collapses with expandable action rows and clickable files,
+comments between segments, "Started <worker>" entries, final
+report. The plugin's existing
 event-driven progress stream (watch + history detail, no polling)
 is tapped in `sendToMuse`, mapped to typed/statused rows
 (`src/panel-events.js`) and appended to
@@ -590,13 +593,14 @@ renders progress; the plugin server runs separately, outside
 the extension, and the panel never starts or stops it. Inside
 Antigravity's own chat the markdown checklist remains the fallback.
 
-Panel 0.6.1 shows the main agent's own in-progress, every
-subagent as its own row (who it is, its task, what it is doing
-now) with its steps nested under it, and a subagent spawned by a
-subagent nested under its parent. Each step lists its specifics
-(tool, every file, command, query, URL, task) and its full message.
-Panel 0.6.0 stopped drawing at the first step (a script error);
-use 0.6.1.
+The panel shows every subagent as its own "Started <name>" entry
+(who it is, its task, its message) with its steps nested under
+it, and a subagent spawned by a subagent nested under its parent.
+Each action lists its specifics (tool, every file, command,
+query, URL, task) and its full message. Explicit limit: a
+subagent's own tool calls, opened files and command logs do not
+reach the plugin from Muse today, so they are not shown or
+invented; the panel says so inside the worker's collapse.
 
 ## Doctor
 

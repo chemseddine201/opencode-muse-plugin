@@ -1,59 +1,51 @@
-// Muse Panel webview (0.7.0): renders a turn Antigravity-style:
-// stage checklist on top, collapsible stage cards, the main agent's
-// own in-progress, and every subagent as a row of its own (who it
-// is, its task, what it is doing now) with its steps nested under
-// it, a subagent spawned by a subagent nested under its parent.
-// Each row shows its specifics (tool, files, command, query, URL,
-// task) and its full message on demand.
+// Muse Panel webview: an Antigravity-style timeline of one turn.
+// User bubble first, then in creation order: "Worked for Xs"
+// collapses holding the actions (Explored file / Ran command
+// summary, Analyzed <file> #L rows, each row its own collapse),
+// main-agent comments between segments, "Started <worker>"
+// entries whose collapse holds the worker's message and steps
+// (a worker spawned by a worker nests under its parent), and the
+// final report last. Running segments/workers are open, finished
+// ones collapse; a click overrides either way.
 // Rendering is atomic: the skeleton is built once; a message names
-// the items that changed and only those elements are touched (plus
-// the one "Now" line of the agent they belong to). The 1s tick
-// touches only duration text of running items and stops while the
-// panel is hidden. 0.7.0: a tab per recent turn (independent editor
-// chats run at once); a tab is touched only when its own status or
-// title changes. All code and styling are ours.
+// the items that changed and only those elements are touched. The
+// 1s tick touches only duration text of running items and stops
+// while the panel is hidden. A tab per recent turn sits on top
+// when several editor chats run at once. All code is ours; only
+// details the source actually sent are shown.
 (function () {
   "use strict";
   const R = window.MusePanelRender;
   const host = typeof acquireVsCodeApi === "function"
     ? acquireVsCodeApi() : null;
   const app = document.getElementById("app");
-  const expandedStages = new Set(); // stages collapsed by default
-  const expandedRows = new Set();
+  const userChoice = new Map(); // item id -> expanded (click wins)
   let turn = null;
   let turnId = null;
   const stagesById = new Map();
   const rowsById = new Map();
   const childrenOf = new Map(); // parent row id -> [row ids]
   const waiting = new Map(); // missing parent id -> [row ids]
-  const checkEls = new Map(); // stage id -> { el, sig, ... }
-  const stageEls = new Map(); // stage id -> { el, sig, rowsEl, ... }
-  const rowEls = new Map(); // row id -> { el, lineEl, childrenEl, sig }
+  const stageEls = new Map();
+  const rowEls = new Map();
   let tickTimer = null;
 
   // Static skeleton, built exactly once.
   app.innerHTML = `
     <div class="turns" id="turns" hidden></div>
     <p class="empty" id="empty">Waiting for a Muse turn\u2026</p>
-    <div class="turn-head" id="turn-head" hidden>
-      <span class="turn-title">Muse</span>
-      <span class="turn-status" id="turn-status"></span>
-      <span class="duration" id="turn-duration"></span></div>
-    <p class="main-now" id="main-now" hidden></p>
-    <div class="checklist" id="checklist" hidden></div>
-    <div id="stages"></div>
-    <section class="stage" id="orphans" hidden>
-      <div class="rows" id="orphan-rows"></div></section>`;
+    <div class="user-bubble" id="user-bubble" hidden>
+      <div class="user-text" id="user-text"></div>
+      <div class="user-time muted" id="user-time"></div></div>
+    <div class="timeline" id="timeline"></div>
+    <p class="working-line muted" id="working-line" hidden>Working\u2026</p>`;
   const $ = (id) => document.getElementById(id);
   const emptyEl = $("empty");
-  const turnHeadEl = $("turn-head");
-  const turnStatusEl = $("turn-status");
-  const turnDurationEl = $("turn-duration");
-  const mainNowEl = $("main-now");
-  const checklistEl = $("checklist");
-  const stagesEl = $("stages");
-  const orphansEl = $("orphans");
-  const orphanRowsEl = $("orphan-rows");
+  const bubbleEl = $("user-bubble");
+  const userTextEl = $("user-text");
+  const userTimeEl = $("user-time");
+  const timelineEl = $("timeline");
+  const workingEl = $("working-line");
   const turnsEl = $("turns");
   const tabEls = new Map(); // turnId -> { el, sig }
 
@@ -93,44 +85,27 @@
     turnsEl.hidden = tabEls.size < 2;
   }
 
-  const isAgentRow = (row) => row.type === "subagent" && row.agent
-    && row.agent !== "main";
-  // Threads collapsed by default; a click opens one thread.
-  const rowExpanded = (row) => expandedRows.has(row.id);
-
-  function rowSig(row) { return R.rowSig(row, rowExpanded(row)); }
-  function stageSig(stage) {
-    return R.stageSig(stage, !expandedStages.has(stage.id));
+  const orderOf = (item) => item.order ?? item.startedAt ?? 0;
+  // Insert once, in timeline order; a known item never moves.
+  function insertOrdered(container, el, order) {
+    el.dataset.order = String(order);
+    for (const child of container.children) {
+      if (Number(child.dataset.order ?? 0) > order) {
+        container.insertBefore(el, child);
+        return;
+      }
+    }
+    container.appendChild(el);
   }
 
-  // Re-render one row's own line only; its nested children live in
-  // a separate container that is never rebuilt.
-  function upsertRow(row, now) {
-    let rec = rowEls.get(row.id);
-    if (!rec) {
-      const el = document.createElement("div");
-      const lineEl = document.createElement("div");
-      lineEl.className = "row-line";
-      const childrenEl = document.createElement("div");
-      childrenEl.className = "children";
-      el.append(lineEl, childrenEl);
-      rec = { el, lineEl, childrenEl, sig: null, durationEl: null,
-        nowEl: null, placed: false };
-      rowEls.set(row.id, rec);
-    }
-    const sig = rowSig(row);
-    if (rec.sig !== sig) {
-      rec.sig = sig;
-      rec.el.className = `row status-${row.status} type-${row.type}`
-        + (row.parentId ? " nested" : "");
-      rec.el.dataset.row = row.id;
-      rec.lineEl.innerHTML = R.rowLineHtml(row, now, rowExpanded(row));
-      rec.childrenEl.hidden = isAgentRow(row) && !rowExpanded(row);
-      rec.durationEl = rec.lineEl.querySelector(".duration");
-      rec.nowEl = rec.lineEl.querySelector(".now");
-      if (rec.nowEl) updateNow(row.id);
-    }
-    return rec;
+  // Running items open, finished items collapse, click wins.
+  const expandedOf = (item) => userChoice.has(item.id)
+    ? userChoice.get(item.id) : item.status === "running";
+
+  function stageRows(stageId) {
+    return [...rowsById.values()]
+      .filter((r) => r.stageId === stageId && !r.parentId
+        && !R.isAgentRow(r) && !R.isComment(r));
   }
 
   function upsertStage(stage, now) {
@@ -139,97 +114,77 @@
       const el = document.createElement("section");
       el.innerHTML = `
         <button class="stage-head">
-          <span class="stage-caret"></span>
+          <span class="caret"></span>
           <span class="stage-title"></span>
-          <span class="duration"></span>
+          <span class="stage-summary muted"></span>
         </button>
-        <p class="stage-detail" hidden></p>
-        <div class="rows"></div>
-        <p class="empty stage-empty">\u2026</p>`;
+        <div class="stage-body"><div class="rows"></div></div>`;
       el.querySelector(".stage-head").dataset.toggleStage = stage.id;
       rec = { el, sig: null, placed: false,
-        caretEl: el.querySelector(".stage-caret"),
+        caretEl: el.querySelector(".caret"),
         titleEl: el.querySelector(".stage-title"),
-        durationEl: el.querySelector(".duration"),
-        rowsEl: el.querySelector(".rows"),
-        detailEl: el.querySelector(".stage-detail"),
-        emptyEl: el.querySelector(".stage-empty") };
+        summaryEl: el.querySelector(".stage-summary"),
+        bodyEl: el.querySelector(".stage-body"),
+        rowsEl: el.querySelector(".rows") };
       stageEls.set(stage.id, rec);
     }
-    const sig = stageSig(stage);
+    const summary = R.groupSummary(stageRows(stage.id));
+    const expanded = expandedOf(stage);
+    const sig = R.stageSig(stage, !expanded, summary);
     if (rec.sig !== sig) {
       rec.sig = sig;
-      const collapsed = !expandedStages.has(stage.id);
       rec.el.className = `stage status-${stage.status}`;
-      rec.caretEl.textContent = collapsed ? "\u25B8" : "\u25BE";
-      rec.titleEl.textContent = stage.title ?? "";
-      rec.detailEl.hidden = collapsed || !stage.detail;
-      rec.detailEl.textContent = stage.detail ?? "";
-      rec.durationEl.textContent = R.duration(stage, now);
-      rec.rowsEl.hidden = collapsed;
-      rec.emptyEl.hidden = collapsed || rec.rowsEl.children.length > 0;
+      rec.caretEl.textContent = expanded ? "\u25BE" : "\u25B8";
+      rec.titleEl.textContent = R.stageHeadText(stage, now);
+      rec.summaryEl.textContent = summary;
+      rec.bodyEl.hidden = !expanded;
     }
     return rec;
   }
 
-  function upsertCheck(stage, now) {
-    let rec = checkEls.get(stage.id);
+  // One row: head button + collapse body. Nested children live in
+  // their own container inside the body, never rebuilt.
+  function upsertRow(row, now) {
+    let rec = rowEls.get(row.id);
     if (!rec) {
       const el = document.createElement("div");
-      el.innerHTML = `<span class="status-icon"></span>
-        <span class="check-title"></span>
-        <span class="duration"></span>`;
-      rec = { el, sig: null, placed: false,
-        iconEl: el.querySelector(".status-icon"),
-        titleEl: el.querySelector(".check-title"),
-        durationEl: el.querySelector(".duration") };
-      checkEls.set(stage.id, rec);
+      const headEl = document.createElement("button");
+      headEl.className = "row-head";
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "row-body";
+      const detailEl = document.createElement("div");
+      const childrenEl = document.createElement("div");
+      childrenEl.className = "children";
+      bodyEl.append(detailEl, childrenEl);
+      el.append(headEl, bodyEl);
+      rec = { el, headEl, bodyEl, detailEl, childrenEl, sig: null,
+        placed: false };
+      rowEls.set(row.id, rec);
     }
-    const sig = JSON.stringify([stage.status, stage.title,
-      stage.startedAt, stage.endedAt]);
+    const comment = R.isComment(row);
+    const expanded = comment || expandedOf(row);
+    const sig = R.rowSig(row, expanded);
     if (rec.sig !== sig) {
       rec.sig = sig;
-      rec.el.className = `check status-${stage.status}`;
-      rec.iconEl.textContent = R.STATUS_ICON[stage.status] ?? "\u2022";
-      rec.titleEl.textContent = stage.title ?? "";
-      rec.durationEl.textContent = R.duration(stage, now);
+      rec.el.className = `row status-${row.status} type-${row.type}`
+        + (row.parentId ? " nested" : "")
+        + (comment ? " entry-comment" : "");
+      rec.el.dataset.row = row.id;
+      if (comment) {
+        rec.headEl.hidden = true;
+        rec.detailEl.innerHTML = R.commentHtml(row);
+        rec.bodyEl.hidden = false;
+      } else {
+        rec.headEl.hidden = false;
+        rec.headEl.dataset.toggleRow = row.id;
+        rec.headEl.innerHTML = R.rowHeadHtml(row, now, expanded);
+        rec.detailEl.innerHTML = R.rowBodyHtml(row);
+        rec.bodyEl.hidden = !expanded;
+      }
     }
     return rec;
   }
 
-  /** The agent's own "Now" line, from its children; text only. */
-  function updateNow(parentId) {
-    const rec = rowEls.get(parentId);
-    if (!rec?.nowEl) return;
-    const kids = (childrenOf.get(parentId) ?? [])
-      .map((id) => rowsById.get(id)).filter(Boolean);
-    const text = R.nowText(kids);
-    if (rec.nowEl.textContent !== text) rec.nowEl.textContent = text;
-  }
-
-  /** Main agent's own in-progress: its newest running action. */
-  function updateMainNow() {
-    let live = null;
-    for (const row of rowsById.values()) {
-      if (!row.parentId && row.agent === "main"
-          && row.status === "running" && !isAgentRow(row)) live = row;
-    }
-    const text = live ? `Main agent \u00b7 now: ${live.title}`
-      : turn?.status === "running" ? "Main agent \u00b7 working" : "";
-    mainNowEl.hidden = !text;
-    if (mainNowEl.textContent !== text) mainNowEl.textContent = text;
-  }
-
-  function stageEmpty(stageId) {
-    const rec = stageEls.get(stageId);
-    if (rec) {
-      rec.emptyEl.hidden = !expandedStages.has(stageId)
-        || rec.rowsEl.children.length > 0;
-    }
-  }
-
-  // New items are appended once, in arrival order; a known item
-  // never moves, so nothing else in the tree is touched.
   function placeRow(row, rec) {
     if (rec.placed) return;
     const parent = row.parentId ? rowEls.get(row.parentId) : null;
@@ -237,21 +192,23 @@
       if (!waiting.has(row.parentId)) waiting.set(row.parentId, []);
       waiting.get(row.parentId).push(row.id);
     }
-    const stage = stageEls.get(row.stageId);
-    const container = parent?.childrenEl ?? stage?.rowsEl ?? orphanRowsEl;
-    container.appendChild(rec.el);
+    // Comments, final report and Started-worker entries stand on
+    // the timeline; plain actions sit inside their work segment.
+    const topLevel = R.isComment(row) || R.isAgentRow(row);
+    const stage = !topLevel && row.stageId
+      ? stageEls.get(row.stageId) : null;
+    const container = parent?.childrenEl ?? stage?.rowsEl ?? timelineEl;
+    insertOrdered(container, rec.el, orderOf(row));
     rec.placed = true;
     if (row.parentId && parent) {
       if (!childrenOf.has(row.parentId)) childrenOf.set(row.parentId, []);
       childrenOf.get(row.parentId).push(row.id);
     }
-    if (container === orphanRowsEl) orphansEl.hidden = false;
-    if (stage) stageEmpty(row.stageId);
-    // Children that arrived before this row move under it now.
     for (const childId of waiting.get(row.id) ?? []) {
       const child = rowEls.get(childId);
       if (!child) continue;
-      rec.childrenEl.appendChild(child.el);
+      insertOrdered(rec.childrenEl, child.el,
+        orderOf(rowsById.get(childId) ?? {}));
       if (!childrenOf.has(row.id)) childrenOf.set(row.id, []);
       childrenOf.get(row.id).push(childId);
     }
@@ -263,30 +220,38 @@
     for (const stage of stages ?? []) {
       stagesById.set(stage.id, stage);
       const rec = upsertStage(stage, now);
-      if (!rec.placed) { stagesEl.appendChild(rec.el); rec.placed = true; }
+      if (!rec.placed) {
+        insertOrdered(timelineEl, rec.el, orderOf(stage));
+        rec.placed = true;
+      }
     }
-    const touchedParents = new Set();
+    const touchedStages = new Set();
     for (const row of rows ?? []) {
       rowsById.set(row.id, row);
       const rec = upsertRow(row, now);
       placeRow(row, rec);
-      if (row.parentId) touchedParents.add(row.parentId);
+      if (row.stageId) touchedStages.add(row.stageId);
     }
-    for (const id of touchedParents) updateNow(id);
-    const hasContent = stagesById.size > 0 || rowsById.size > 0;
+    // A segment's summary follows its rows; touch only its head.
+    for (const id of touchedStages) {
+      const stage = stagesById.get(id);
+      if (stage) upsertStage(stage, now);
+    }
+    const hasContent = Boolean(turn?.prompt)
+      || stagesById.size > 0 || rowsById.size > 0;
     emptyEl.hidden = hasContent;
-    turnHeadEl.hidden = !hasContent;
-    checklistEl.hidden = true; // no repeated top checklist
-    if (turn) {
-      const status = turn.status ?? "running";
-      const word = status === "running" ? "Working" : "Not working";
-      if (turnStatusEl.textContent !== word) {
-        turnStatusEl.textContent = word;
-        turnStatusEl.className = `turn-status status-${status}`;
+    if (turn?.prompt) {
+      bubbleEl.hidden = false;
+      if (userTextEl.textContent !== turn.prompt) {
+        userTextEl.textContent = turn.prompt;
       }
-      turnDurationEl.textContent = R.duration(turn, now);
-    }
-    updateMainNow();
+      userTimeEl.textContent = turn.startedAt
+        ? new Date(turn.startedAt).toLocaleTimeString([], {
+          hour: "2-digit", minute: "2-digit" }) : "";
+    } else bubbleEl.hidden = true;
+    const anyStageRunning = [...stagesById.values()]
+      .some((s) => s.status === "running");
+    workingEl.hidden = !(turn?.status === "running" && !anyStageRunning);
     updateTick();
   }
 
@@ -309,21 +274,16 @@
 
   function updateDurations() {
     const now = Date.now();
-    if (turn?.status === "running") {
-      turnDurationEl.textContent = R.duration(turn, now);
-    }
     for (const stage of stagesById.values()) {
       if (stage.status !== "running") continue;
-      const text = R.duration(stage, now);
-      const check = checkEls.get(stage.id);
-      if (check) check.durationEl.textContent = text;
       const rec = stageEls.get(stage.id);
-      if (rec) rec.durationEl.textContent = text;
+      if (rec) rec.titleEl.textContent = R.stageHeadText(stage, now);
     }
     for (const row of rowsById.values()) {
-      if (row.status !== "running") continue;
+      if (row.status !== "running" || R.isComment(row)) continue;
       const rec = rowEls.get(row.id);
-      if (rec?.durationEl) rec.durationEl.textContent = R.duration(row, now);
+      const el = rec?.headEl.querySelector(".duration");
+      if (el) el.textContent = R.duration(row, now);
     }
     updateTick();
   }
@@ -334,20 +294,22 @@
     rowsById.clear();
     childrenOf.clear();
     waiting.clear();
-    expandedStages.clear();
-    expandedRows.clear();
-    for (const map of [checkEls, stageEls, rowEls]) {
+    userChoice.clear();
+    for (const map of [stageEls, rowEls]) {
       for (const rec of map.values()) rec.el.remove();
       map.clear();
     }
-    orphansEl.hidden = true;
   }
 
   function applySnapshot(data) {
     reset();
     turn = data.turn ?? null;
     turnId = turn?.turnId ?? data.turnId ?? null;
-    applyItems(data.stages, data.rows);
+    // Snapshot sends stages and rows separately; order rebuilds
+    // the timeline, stages first so rows find their segment.
+    applyItems(data.stages, []);
+    applyItems([], [...(data.rows ?? [])]
+      .sort((a, b) => orderOf(a) - orderOf(b)));
   }
 
   function applyDelta(data) {
@@ -361,12 +323,11 @@
     applyItems(data.stages, data.rows);
   }
 
-  function rerenderRow(id) {
-    const rec = rowEls.get(id);
-    const row = rowsById.get(id);
-    if (!rec || !row) return;
-    rec.sig = null; // re-render this row only
-    upsertRow(row, Date.now());
+  function toggle(id, item, upsert) {
+    userChoice.set(id, !expandedOf(item));
+    const rec = (stageEls.get(id) ?? rowEls.get(id));
+    if (rec) rec.sig = null; // re-render this item only
+    upsert(item, Date.now());
   }
 
   app.addEventListener("click", (event) => {
@@ -376,23 +337,15 @@
       return;
     }
     const stageBtn = event.target.closest("[data-toggle-stage]");
-    if (stageBtn) {
-      const id = stageBtn.dataset.toggleStage;
-      expandedStages.has(id) ? expandedStages.delete(id)
-        : expandedStages.add(id);
-      const rec = stageEls.get(id);
-      if (rec) rec.sig = null; // re-render this stage only
-      if (stagesById.has(id)) upsertStage(stagesById.get(id), Date.now());
-      stageEmpty(id);
+    if (stageBtn && stagesById.has(stageBtn.dataset.toggleStage)) {
+      toggle(stageBtn.dataset.toggleStage,
+        stagesById.get(stageBtn.dataset.toggleStage), upsertStage);
       return;
     }
     const rowBtn = event.target.closest("[data-toggle-row]");
-    if (rowBtn) {
-      const id = rowBtn.dataset.toggleRow;
-      const row = rowsById.get(id);
-      expandedRows.has(id) ? expandedRows.delete(id)
-        : expandedRows.add(id);
-      rerenderRow(id);
+    if (rowBtn && rowsById.has(rowBtn.dataset.toggleRow)) {
+      toggle(rowBtn.dataset.toggleRow,
+        rowsById.get(rowBtn.dataset.toggleRow), upsertRow);
       return;
     }
     if (!host) return;

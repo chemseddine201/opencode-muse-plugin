@@ -2,9 +2,14 @@
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
-stages with expandable action rows and clickable files — the same
-surface pattern Antigravity uses for its own progress card, with our
-own code and design.
+an Antigravity-style timeline: the user message, "Worked for Xs"
+collapses holding the actions (Explored file / Ran command summary,
+Analyzed <file> #L rows, each action its own collapse with its
+specifics and full message), main-agent comments between segments,
+"Started <worker>" entries whose collapse holds the worker's
+message and steps, and the final report last. Running segments
+and workers are open; finished ones collapse. Our own code and
+design throughout.
 
 ## How it works
 
@@ -25,12 +30,13 @@ own code and design.
    it the file alone keeps the panel working.
    Rows update in place by id; durations tick while running;
    file targets open at their line, URL targets open externally.
-4. Only the items an event changed are sent and re-drawn. The main
-   agent shows its own current action; every subagent is one row
-   (who + task + "Now: ...") with its steps nested under it, and a
-   subagent spawned by a subagent nests under its parent. Each row
-   lists its tool, files, command, query, URL and task, and opens
-   its full message on demand.
+4. Only the items an event changed are sent and re-drawn. Every
+   subagent is one "Started <name>" timeline entry (name + task)
+   with its message and steps nested in its collapse, and a
+   subagent spawned by a subagent nests under its parent. Each
+   action row lists its tool, files, command, query, URL and task,
+   and opens its full message on demand. Terminal output appears
+   only when the source event actually carries it.
 
 0.7.0 also keeps the last six turns: two editor chats running at once
 each get a tab, the shown one is never switched away while it is still

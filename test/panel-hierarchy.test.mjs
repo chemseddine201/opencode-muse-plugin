@@ -21,8 +21,9 @@ function mapper() {
 test("one agent's new action never closes another agent's action", () => {
   const m = mapper();
   m.turnStart();
-  const [a] = m.push({ kind: "watch", agent: "main",
-    text: "Running tests \u2014 command: `npm test`" });
+  const a = m.push({ kind: "watch", agent: "main",
+    text: "Running tests \u2014 command: `npm test`" })
+    .find((e) => e.kind === "row");
   const out = m.push({ kind: "action", agent: "worker-1",
     text: "Searching \u2014 query: dotMix" });
   assert.ok(!out.some((e) => e.id === a.id),
@@ -82,12 +83,16 @@ test("every file, command, query, url and task is kept as specs", () => {
     + " \u00b7 [https://x.dev/p](https://x.dev/p)");
   assert.deepEqual(t.files, [{ path: "a.js", line: 3 }, { path: "b.js" }]);
   assert.equal(t.moreFiles, 2);
+  const ranged = extractTargets("Analyzed `V3_SEND.md#L1-341`");
+  assert.deepEqual(ranged.files,
+    [{ path: "V3_SEND.md", line: 1, lineEnd: 341 }]);
   assert.equal(t.task, "audit");
   assert.equal(t.url, "https://x.dev/p");
   const m = mapper();
   m.turnStart();
-  const [row] = m.push({ kind: "action", text: "Reading \u2014 tool: read"
-    + " \u00b7 Analyzed `a.js#L3` \u00b7 Analyzed `b.js`" });
+  const row = m.push({ kind: "action", text: "Reading \u2014 tool: read"
+    + " \u00b7 Analyzed `a.js#L3` \u00b7 Analyzed `b.js`" })
+    .find((e) => e.kind === "row");
   assert.equal(row.specs.files.length, 2);
   assert.equal(row.title, "Analyzed a.js #L3 (+1 more)");
   assert.equal(row.message, undefined, "internal key is not emitted");
@@ -152,27 +157,56 @@ test("webview row builder shows who, task, specifics and full message", () => {
   assert.match(agent, /researcher/);
   assert.match(agent, /Find dotMix/);
   assert.match(agent, /spawned by lead/);
-  assert.match(agent, /class="now"/);
+  assert.match(agent, /Started researcher/);
+  assert.match(agent, /Message from researcher/);
   assert.match(agent, /full text/);
+  assert.match(agent, /not available from the source/,
+    "honest limit for subagent internals");
   const action = R.rowLineHtml({ id: "row-2", type: "run_command",
     agent: "main", status: "done", title: "Ran npm test",
     specs: { command: "npm test <x>", files: [{ path: "a.js", line: 2 }] },
     detail: "Ran npm test \u2014 command: `npm test`" }, 0, false);
-  assert.match(action, /Command/);
-  assert.match(action, /npm test &lt;x&gt;/, "escaped, never raw HTML");
-  assert.match(action, /a\.js #L2/);
-  assert.match(action, /Full message/);
-  assert.doesNotMatch(action, /<pre/, "collapsed until asked");
+  assert.doesNotMatch(action, /Command|<pre/,
+    "each action is its own collapse, closed until asked");
+  const actionOpen = R.rowLineHtml({ id: "row-2", type: "run_command",
+    agent: "main", status: "done", title: "Ran npm test",
+    specs: { command: "npm test <x>", files: [{ path: "a.js", line: 2 }] },
+    detail: "Ran npm test \u2014 command: `npm test`" }, 0, true);
+  assert.match(actionOpen, /Command/);
+  assert.match(actionOpen, /npm test &lt;x&gt;/, "escaped, never raw HTML");
+  assert.match(actionOpen, /a\.js #L2/);
+  const open = R.rowLineHtml({ id: "row-2", type: "run_command",
+    agent: "main", status: "done", title: "Ran npm test",
+    specs: { command: "npm test" },
+    detail: "npm test\nall passed" }, 0, true);
+  assert.match(open, /<pre class="detail">npm test\nall passed<\/pre>/,
+    "terminal output in the collapse when the source sent it");
   assert.equal(R.nowText([{ title: "A", status: "done" },
     { title: "B", status: "running" }]), "Now: B \u00b7 2 steps");
 });
 
-test("webview stage checklist never references stage-card fields", () => {
-  // Panel 0.6.0 crashed on its first stage: the checklist builder
-  // used the stage card's collapsed/detail fields that it lacks.
-  const src = readFileSync(join(panelSourceDir(), "media", "panel.js"), "utf8");
-  const body = src.slice(src.indexOf("function upsertCheck"),
-    src.indexOf("function updateNow"));
-  assert.ok(body.length > 0);
-  assert.doesNotMatch(body, /detailEl|collapsed\b/);
+test("webview timeline: worked head, group summary, comment entry", () => {
+  const win = {};
+  vm.runInNewContext(readFileSync(
+    join(panelSourceDir(), "media", "panel-render.js"), "utf8"),
+  { window: win });
+  const R = win.MusePanelRender;
+  assert.equal(R.stageHeadText({ status: "done", startedAt: 0,
+    endedAt: 23_000 }, 99_000), "Worked for 23s");
+  assert.equal(R.stageHeadText({ status: "running", startedAt: 0 },
+    9_000), "Working for 9s");
+  assert.equal(R.groupSummary([{ type: "view_file" },
+    { type: "run_command" }, { type: "view_file" },
+    { type: "generic" }]), "Explored file, ran command");
+  assert.equal(R.groupSummary([{ type: "generic" }]), "",
+    "generic local lines never invent a group");
+  const comment = R.commentHtml({ entry: "comment",
+    title: "Checking", detail: "Checking <b>now</b>" });
+  assert.match(comment, /Checking &lt;b&gt;now&lt;\/b&gt;/,
+    "comment text escaped, never raw HTML");
+  const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
+    "utf8");
+  assert.ok(src.includes("user-bubble"), "user bubble on the timeline");
+  assert.ok(!src.includes("checklist"),
+    "no repeated top checklist remains");
 });
