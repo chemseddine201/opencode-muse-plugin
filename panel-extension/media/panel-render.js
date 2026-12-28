@@ -221,70 +221,138 @@
   const launchedLabel = (row) => row.task
     ? `Launched subagent to ${row.task}` : `Launched ${row.agent}`;
 
-  /** Flat sidebar items in display order, sections inline. */
-  function sidebarItems(turn, rows) {
+  /** Sidebar items: main timeline, then one section per agent
+   * nested under its parent agent. Count and depth are unlimited;
+   * cycles in bad data are cut by the visited set. `expanded` is
+   * a Set/array of open agent row ids; null/undefined opens the
+   * first two agents (depth-first order) and collapses the rest,
+   * so a long agent list never fills the screen. A collapsed
+   * agent shows only its section header; clicking it (panel.js)
+   * opens it and shows its details on the right. */
+  const DEFAULT_OPEN_AGENTS = 2;
+  function sidebarItems(turn, rows, expanded) {
     const all = [...(rows ?? [])].sort(byOrder);
     const agents = all.filter(isAgentRow);
-    const agentIds = new Set(agents.map((r) => r.id));
+    const byId = new Map(agents.map((r) => [r.id, r]));
+    const parentOf = (a) => (a.parentId && a.parentId !== a.id
+      && byId.has(a.parentId) ? byId.get(a.parentId) : null);
+    const childAgents = new Map(); // parent agent id -> child agents
+    const roots = [];
+    for (const agent of agents) {
+      const parent = parentOf(agent);
+      if (parent) {
+        if (!childAgents.has(parent.id)) childAgents.set(parent.id, []);
+        childAgents.get(parent.id).push(agent);
+      } else roots.push(agent);
+    }
+    // Depth-first numbering: a parent is numbered before its
+    // children, siblings in creation order. Leftovers are cycle
+    // members; they surface as roots instead of vanishing.
+    const numbering = new Map();
+    const counted = new Set();
+    const countWalk = (agent) => {
+      if (counted.has(agent.id)) return;
+      counted.add(agent.id);
+      numbering.set(agent.id, numbering.size + 1);
+      for (const child of childAgents.get(agent.id) ?? []) {
+        countWalk(child);
+      }
+    };
+    for (const agent of roots) countWalk(agent);
+    const reachable = new Set(counted);
+    for (const agent of agents) countWalk(agent);
+    const dfsOrder = [...numbering.keys()];
+    const open = expanded == null
+      ? new Set(dfsOrder.slice(0, DEFAULT_OPEN_AGENTS))
+      : new Set(expanded);
     const final = all.find((r) => r.entry === "final");
     const items = [{ id: "__started", kind: "started", label: "Started",
-      status: "done", startedAt: turn?.startedAt ?? null,
+      status: "done", startedAt: turn?.startedAt ?? null, depth: 0,
       detailTitle: "Started",
       detail: turn?.prompt ?? "" }];
-    // Main timeline: main-agent steps, comments and launches in
-    // creation order. A worker's own steps live in its section.
+    // Main timeline: main-agent steps, comments and root launches
+    // in creation order. An agent's own steps and its nested
+    // launches live inside its section, under the agent.
     for (const row of all) {
       if (row.entry === "final") continue;
-      if (row.parentId && agentIds.has(row.parentId)
-          && !isAgentRow(row)) continue;
+      if (row.parentId && byId.has(row.parentId)) continue;
       if (isAgentRow(row)) {
         items.push({ id: `launch:${row.id}`, kind: "launched",
-          label: launchedLabel(row), status: row.status, row,
+          label: launchedLabel(row), status: row.status, row, depth: 0,
           startedAt: row.startedAt });
       } else if (!row.parentId
           && !GENERIC.test(String(row.title ?? "").trim())) {
         items.push({ id: `row:${row.id}`, kind: "step",
-          label: row.title ?? "", status: row.status, row,
+          label: row.title ?? "", status: row.status, row, depth: 0,
           startedAt: row.startedAt });
       }
     }
     const running = !turn || turn.status === "running";
     if (running) {
-      items.push({ id: "__working", kind: "working", label: "Working\u2026",
-        status: "running", startedAt: turn?.startedAt ?? null,
-        detailTitle: "Working\u2026",
+      items.push({ id: "__working", kind: "working", label: "Working…",
+        status: "running", startedAt: turn?.startedAt ?? null, depth: 0,
+        detailTitle: "Working…",
         detail: [...all].reverse().find((r) => r.status === "running")
           ?.title ?? "" });
     } else {
       items.push({ id: "__completed", kind: "completed",
         label: turn.status === "done" ? "Completed"
           : turn.status === "error" ? "Failed" : "Canceled",
-        status: turn.status === "done" ? "done" : turn.status,
+        status: turn.status === "done" ? "done" : turn.status, depth: 0,
         startedAt: turn.endedAt ?? final?.startedAt ?? null,
         row: final ?? null, detailTitle: "Summary",
         detail: final?.detail ?? final?.title ?? "" });
     }
-    agents.forEach((agent, i) => {
-      const section = `SUBAGENT ${String(i + 1).padStart(2, "0")}`;
-      const steps = all.filter((r) => r.parentId === agent.id);
-      if (!steps.length) {
+    const emitted = new Set();
+    const emitAgent = (agent, depth) => {
+      if (emitted.has(agent.id)) return;
+      emitted.add(agent.id);
+      const section = `SUBAGENT ${String(numbering.get(agent.id))
+        .padStart(2, "0")}`;
+      const collapsed = !open.has(agent.id);
+      items.push({ id: `section:${agent.id}`, kind: "section", section,
+        sectionId: agent.id, agentId: agent.id, depth, collapsed,
+        label: `${section} · ${agent.agent}`, status: agent.status,
+        row: agent, startedAt: agent.startedAt,
+        detailTitle: agent.task || agent.agent });
+      if (collapsed) return;
+      const steps = all.filter((r) => r.parentId === agent.id
+        && !isAgentRow(r));
+      const kids = childAgents.get(agent.id) ?? [];
+      if (!steps.length && !kids.length) {
         items.push({ id: `agent:${agent.id}`, kind: "step", section,
+          sectionId: agent.id, depth: depth + 1,
           label: agent.task || agent.agent, status: agent.status,
           row: agent, startedAt: agent.startedAt });
       }
-      for (const row of steps) {
+      // Steps and child sections interleaved in creation order,
+      // each child section nested under this agent.
+      const merged = [...steps.map((row) => ({ row })),
+        ...kids.map((child) => ({ child }))].sort((a, b) =>
+        orderOf(a.row ?? a.child) - orderOf(b.row ?? b.child));
+      for (const entry of merged) {
+        if (entry.child) { emitAgent(entry.child, depth + 1); continue; }
+        const row = entry.row;
         items.push({ id: `row:${row.id}`, kind: "step", section,
-          label: isAgentRow(row) ? launchedLabel(row) : row.title ?? "",
-          status: row.status, row, startedAt: row.startedAt });
+          sectionId: agent.id, depth: depth + 1,
+          label: row.title ?? "", status: row.status, row,
+          startedAt: row.startedAt });
       }
       if (agent.status === "running") {
         items.push({ id: `working:${agent.id}`, kind: "working", section,
-          label: "Working\u2026", status: "running",
+          sectionId: agent.id, depth: depth + 1,
+          label: "Working…", status: "running",
           startedAt: agent.startedAt, row: agent,
-          detailTitle: "Working\u2026",
-          detail: nowText(steps.filter((r) => !isAgentRow(r))) });
+          detailTitle: "Working…",
+          detail: nowText(steps) });
       }
-    });
+    };
+    for (const agent of roots) emitAgent(agent, 0);
+    // Cycle leftovers only: descendants of a collapsed agent are
+    // reachable and stay hidden until their parent opens.
+    for (const agent of agents) {
+      if (!reachable.has(agent.id)) emitAgent(agent, 0);
+    }
     return items;
   }
 
@@ -328,7 +396,8 @@
   }
 
   const itemSig = (item, selected) => JSON.stringify([item.kind,
-    item.section ?? "", item.label, item.status, item.startedAt,
+    item.section ?? "", item.sectionId ?? "", item.depth ?? 0,
+    item.collapsed ?? false, item.label, item.status, item.startedAt,
     item.detail ?? "", item.row ? rowSig(item.row, false) : "",
     selected]);
 
@@ -336,5 +405,5 @@
     duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
-    detailHtml, itemSig, launchedLabel };
+    detailHtml, itemSig, launchedLabel, DEFAULT_OPEN_AGENTS };
 })();

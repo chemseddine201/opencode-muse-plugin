@@ -33,8 +33,6 @@ import {
 
 export { extractTargets, redactSecrets } from "./panel-targets.js";
 
-const MAX_AGENT_DEPTH = 8;
-
 function targetOf(t) {
   if (t.path) {
     return { kind: "file", path: t.path, ...(t.line ? { line: t.line } : {}) };
@@ -114,20 +112,49 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   };
   const ensureStage = (out) => stage ?? openStage(out);
 
-  /** The one row standing for a subagent, created on first sight. */
-  const ensureAgentRow = (out, name, parentName, depth = 0) => {
+  /** The one row standing for a subagent, created on first sight.
+   * Depth is unlimited: an orchestrator's subagent's subagent
+   * chains as deep as the source reports. A parent learned late
+   * (child seen first) links the existing row in place; cycles
+   * in bad data never link. */
+  const ensureAgentRow = (out, name, parentName, seen = new Set()) => {
     const key = agentKey(name);
     const existing = agentRows.get(key);
-    if (existing) return existing;
-    let parentId;
-    if (parentName && agentKey(parentName) !== "main"
-        && agentKey(parentName) !== key && depth < MAX_AGENT_DEPTH) {
-      parentId = ensureAgentRow(out, parentName, null, depth + 1).id;
+    let parentId = existing?.parentId;
+    let parentAgent = existing?.parentAgent;
+    if (!parentId && parentName && agentKey(parentName) !== "main"
+        && agentKey(parentName) !== key
+        && !seen.has(agentKey(parentName))) {
+      const parentRow = ensureAgentRow(out, parentName, null,
+        new Set([...seen, key]));
+      // Refuse a link that would close a cycle A -> B -> A.
+      const byRowId = new Map([...agentRows.values()]
+        .map((r) => [r.id, r]));
+      let cursor = parentRow;
+      let cyclic = false;
+      const walked = new Set();
+      while (cursor && !walked.has(cursor.id)) {
+        if (existing && cursor.id === existing.id) { cyclic = true; break; }
+        walked.add(cursor.id);
+        cursor = cursor.parentId ? byRowId.get(cursor.parentId) : null;
+      }
+      if (parentRow && !cyclic) {
+        parentId = parentRow.id;
+        parentAgent = parentName;
+      }
+    }
+    if (existing) {
+      if (parentId && !existing.parentId) {
+        const linked = { ...existing, parentId, parentAgent };
+        store(`sub:${key}`, linked);
+        return emit(out, linked);
+      }
+      return existing;
     }
     const row = { v: 1, kind: "row", turnId, id: nextId(),
       stageId: stage?.id ?? null, type: "subagent", status: "running",
       order: ++orderSeq,
-      agent: name, ...(parentId ? { parentId, parentAgent: parentName } : {}),
+      agent: name, ...(parentId ? { parentId, parentAgent } : {}),
       title: `Subagent: ${name}`,
       detail: `Subagent ${name} is working; its task has not been reported yet.`,
       startedAt: now() };
@@ -155,14 +182,13 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
       store("subagent-count", row);
       return emit(out, row);
     }
-    let base = agentRows.get(agentKey(label));
-    if (!base) {
-      // Parents created on the way are emitted; the row itself
-      // goes out once, already updated, below.
-      const scratch = [];
-      base = ensureAgentRow(scratch, label, ev?.parentAgent);
-      for (const r of scratch) if (r.id !== base.id) out.push(r);
-    }
+    // Always ensure: a placeholder row created for a child seen
+    // first learns its own parent here and links in place.
+    // Parents created on the way are emitted; the row itself
+    // goes out once, already updated, below.
+    const scratch = [];
+    let base = ensureAgentRow(scratch, label, ev?.parentAgent);
+    for (const r of scratch) if (r.id !== base.id) out.push(r);
     const task = t.task ?? base.task;
     const updated = { ...base, status, agent: base.agent ?? label,
       ...(task ? { task } : {}),

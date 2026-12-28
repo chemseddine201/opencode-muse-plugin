@@ -21,7 +21,8 @@
   const stagesById = new Map();
   const rowsById = new Map();
   const itemEls = new Map(); // item id -> { el, sig }
-  const sectionEls = new Map();
+  let expandedSections = null; // null: first two open
+  let lastItems = [];
   let selectedId = null;
   let userSelected = false;
   let detailSig = null;
@@ -106,6 +107,7 @@
   }
 
   function itemIcon(item) {
+    if (item.kind === "section") return item.collapsed ? "\u25b8" : "\u25be";
     if (item.kind === "started") return "\u2022";
     if (item.kind === "working") return "\u25d0";
     return R.STATUS_ICON[item.status] ?? "\u2022";
@@ -136,13 +138,20 @@
         && item.kind === "working"}`;
       rec.labelEl.textContent = item.label;
       rec.clockEl.textContent = R.clockText(item);
+      // Hierarchy indent; capped visually so deep nesting keeps
+      // the label readable, depth itself is unlimited.
+      const indent = Math.min(item.depth ?? 0, 8) * 14;
+      rec.el.style.marginLeft = `${indent}px`;
+      rec.el.style.width = `calc(100% - ${indent}px)`;
     }
     return rec;
   }
 
   function render() {
     renderHead();
-    const items = R.sidebarItems(turn, [...rowsById.values()]);
+    const items = R.sidebarItems(turn, [...rowsById.values()],
+      expandedSections);
+    lastItems = items;
     if (!userSelected || !items.some((i) => i.id === selectedId)) {
       const done = items.find((i) => i.kind === "completed");
       const live = [...items].reverse()
@@ -152,29 +161,12 @@
         ?? items[items.length - 1]?.id ?? null;
     }
     const seen = new Set();
-    const seenSections = new Set();
-    let lastSection = null;
     for (const item of items) {
-      if (item.section && item.section !== lastSection) {
-        lastSection = item.section;
-        seenSections.add(item.section);
-        let head = sectionEls.get(item.section);
-        if (!head) {
-          head = document.createElement("div");
-          head.className = "section-head";
-          head.textContent = item.section;
-          sectionEls.set(item.section, head);
-        }
-        sideEl.append(head); // re-append keeps display order
-      }
       seen.add(item.id);
       sideEl.append(upsertItem(item, item.id === selectedId).el);
     }
     for (const [id, rec] of itemEls) {
       if (!seen.has(id)) { rec.el.remove(); itemEls.delete(id); }
-    }
-    for (const [name, el] of sectionEls) {
-      if (!seenSections.has(name)) { el.remove(); sectionEls.delete(name); }
     }
     const selected = items.find((i) => i.id === selectedId) ?? null;
     const sig = selected ? R.itemSig(selected, true) : "";
@@ -239,8 +231,8 @@
     detailSig = null;
     for (const rec of itemEls.values()) rec.el.remove();
     itemEls.clear();
-    for (const el of sectionEls.values()) el.remove();
-    sectionEls.clear();
+    expandedSections = null;
+    lastItems = [];
   }
 
   function applySnapshot(data) {
@@ -277,6 +269,19 @@
     if (itemBtn) {
       selectedId = itemBtn.dataset.selectItem;
       userSelected = true;
+      // A section header toggles its agent open/collapsed and
+      // selects it, so its details show on the right either way.
+      const item = lastItems.find((i) => i.id === selectedId);
+      if (item?.kind === "section") {
+        if (expandedSections == null) {
+          expandedSections = new Set(lastItems
+            .filter((i) => i.kind === "section" && !i.collapsed)
+            .map((i) => i.agentId));
+        }
+        if (expandedSections.has(item.agentId)) {
+          expandedSections.delete(item.agentId);
+        } else expandedSections.add(item.agentId);
+      }
       render();
       return;
     }
