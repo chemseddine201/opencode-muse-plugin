@@ -176,3 +176,48 @@ test("final response: tool_calls JSON renders readable entries", () => {
   assert.equal(R.toolCallsHtml('{"hello":1}'), "");
   assert.equal(R.toolCallsHtml("plain"), "");
 });
+
+test("final response: type text envelope renders Markdown text", () => {
+  const win = load();
+  const R = win.MusePanelRender;
+  // Exact screenshot shape: raw {"type":"text","text":"## ...\n\n..."}
+  const body = JSON.stringify({ type: "text", text:
+    "## Inventory report (read-only)\n\n"
+    + "Base: `g:\\\\xampp-httpdocs\\\\vrsily2`\n\n"
+    + "| Item | Result |\n|---|---|\n"
+    + "| Largest file | ui-v2/package.json |\n\n"
+    + "Nothing was modified.\nREALTIME-DONE" });
+  const html = R.detailHtml({ kind: "completed",
+    detailTitle: "Final response", startedAt: 0, detail: body },
+    { inline: true });
+  assert.match(html, /<h4 class="md-h">Inventory report \(read-only\)<\/h4>/);
+  assert.match(html, /<table>/);
+  assert.match(html, /REALTIME-DONE/);
+  assert.doesNotMatch(html, /\{"type":\s*"text"/);
+  assert.doesNotMatch(html, /\\n/, "no literal backslash-n escapes");
+  // Intermediate Response rows unwrap the same envelope.
+  const row = R.detailHtml({ kind: "step", detailTitle: "Response",
+    startedAt: 0, detail: body }, { inline: true });
+  assert.match(row, /Inventory report/);
+  assert.doesNotMatch(row, /\{"type":/);
+});
+
+test("prompt: system wrapper shows only the content payload", () => {
+  const win = load();
+  const R = win.MusePanelRender;
+  const raw = "The following is a <SYSTEM_MESSAGE> not actually sent "
+    + "by the user. It is provided by the system as important "
+    + "information to pay attention to.\n\n<SYSTEM_MESSAGE>\n"
+    + "[Message] timestamp=2026-12-28T21:28:50Z "
+    + "sender=7b32d295-eed1-47ec-98b0-a0b2d6a46ec8 "
+    + "priority=MESSAGE_PRIORITY_HIGH content=Read-only task, "
+    + "inventory src/ under the base.\n</SYSTEM_MESSAGE>";
+  assert.equal(R.cleanPrompt(raw),
+    "Read-only task, inventory src/ under the base.");
+  const items = R.sidebarItems(
+    { status: "done", prompt: raw, startedAt: 0, endedAt: 1 }, []);
+  assert.equal(items[0].detail,
+    "Read-only task, inventory src/ under the base.");
+  assert.doesNotMatch(R.detailHtml(items[0], { inline: true }),
+    /SYSTEM_MESSAGE|The following is a|sender=/);
+});

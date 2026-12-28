@@ -31,7 +31,9 @@ function loadHost() {
 function provider(ext, posted) {
   const p = Object.create(ext._test.PanelProvider.prototype);
   Object.assign(p, { turns: new Map(), eids: new Set(), orderSig: "",
-    dirty: new Map(), sent: new Map(),
+    dirty: new Map(), sent: new Map(), seq: 0, turnGroup: new Map(),
+    lastLegacyGroup: null,
+    panelState: { clearedAt: 0, clearedTurnIds: [], deleted: {} },
     views: new Set([{ webview: { postMessage: (m) => posted.push(m) } }]) });
   return p;
 }
@@ -62,7 +64,7 @@ test("panel host: four tasks, chronological boxes, scoped deltas", () => {
   const deltas = posted.filter((m) => m.type === "delta");
   for (const d of deltas) {
     for (const row of d.rows) {
-      assert.equal(row.id, `row-${d.turnId.slice(1)}`,
+      assert.equal(row.id, `${d.turnId}:row-${d.turnId.slice(1)}`,
         "a delta never carries another task's rows");
     }
   }

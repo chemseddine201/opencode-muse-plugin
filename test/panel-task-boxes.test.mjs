@@ -151,8 +151,14 @@ test("webview: four task boxes, content inside, click toggles", () => {
   assert.equal(b2.querySelector(".task-body").hidden, true);
   assert.equal(b3.querySelector(".task-body").hidden, false);
   assert.equal(b4.querySelector(".task-body").hidden, false);
-  assert.match(b4.querySelector(".badge").textContent, /Complete/);
-  assert.match(b3.querySelector(".badge").textContent, /In Progress/);
+  assert.match(b4.querySelector(".status-dot").className, /dot-done/);
+  assert.equal(b4.querySelector(".status-dot").title, "Complete");
+  assert.match(b3.querySelector(".status-dot").className, /dot-running/);
+  assert.equal(b3.querySelector(".status-dot").title, "In Progress");
+  assert.equal(b3.querySelector(".task-cancel").hidden, false,
+    "running task offers cancel");
+  assert.equal(b4.querySelector(".task-cancel").hidden, true);
+  assert.ok(b4.querySelector(".task-delete"), "delete per message");
   // Content lives inside its own box, never another task's.
   assert.match(b4.querySelector(".side").textContent,
     /SUBAGENT 01/);
@@ -204,16 +210,16 @@ test("webview: four task boxes, content inside, click toggles", () => {
   click(working3.querySelector(".side-item"));
   assert.equal(working3.querySelector(".item-detail").hidden, true);
   // Click a collapsed head: box opens with its own content.
-  click(b1.querySelector(".task-head"));
+  click(b1.querySelector(".task-toggle"));
   assert.equal(b1.querySelector(".task-body").hidden, false);
-  assert.equal(b1.querySelector(".task-head")
+  assert.equal(b1.querySelector(".task-toggle")
     .getAttribute("aria-expanded"), "true");
   assert.match(b1.querySelector(".side").textContent,
     /Read file-1\.js/);
   assert.match(b1.querySelector(".side").textContent,
     /Summary of task 1/);
   // Click again: collapses, others untouched.
-  click(b1.querySelector(".task-head"));
+  click(b1.querySelector(".task-toggle"));
   assert.equal(b1.querySelector(".task-body").hidden, true);
   assert.equal(b4.querySelector(".task-body").hidden, false);
   // A delta for t2 updates only t2.
@@ -223,6 +229,15 @@ test("webview: four task boxes, content inside, click toggles", () => {
     /Task 2 renamed/);
   assert.match(b1.querySelector(".task-title").textContent,
     /work on task 1|Task 1/);
+  // Long top title: truncated for display, full text in tooltip.
+  const longTitle = "Long task title ".repeat(10).trim();
+  send({ type: "delta", turnId: "t2", title: longTitle,
+    turn: null, stages: [], rows: [] });
+  const titleEl = b2.querySelector(".task-title");
+  assert.equal(titleEl.textContent.length, 110);
+  assert.ok(titleEl.textContent.endsWith("\u2026"));
+  assert.equal(titleEl.title, longTitle,
+    "hover tooltip carries the full title");
   // Order message evicts a box from the stack.
   send({ type: "order", turnIds: ["t4", "t3", "t2"] });
   assert.deepEqual(boxes().map((b) => b.dataset.turnId),

@@ -133,14 +133,12 @@ test("host posts only the items an event changed", () => {
   };
   try {
     const ext = require(join(panelSourceDir(), "extension.js"));
-    const { createState, applyEvent } = ext._test;
-    const s = createState();
-    assert.equal(applyEvent(s, { v: 1, kind: "turn", turnId: "t1",
-      status: "running" }), "turn");
-    assert.equal(applyEvent(s, { v: 1, kind: "row", turnId: "t1",
-      id: "row-3" }), "row:row-3");
-    assert.equal(applyEvent(s, { v: 1, kind: "row", turnId: "old",
-      id: "row-9" }), false);
+    const { createGroup, applyGroupEvent } = ext._test;
+    const s = createGroup("grp-1");
+    assert.equal(applyGroupEvent(s, { v: 1, kind: "turn", turnId: "t1",
+      status: "running" }, 1), "turn");
+    assert.equal(applyGroupEvent(s, { v: 1, kind: "row", turnId: "t1",
+      id: "row-3" }, 2), "row:t1:row-3");
     const { parseFileRef } = ext._test;
     assert.deepEqual(parseFileRef("src/panel.js:12:3"),
       { path: "src/panel.js", line: 12, column: 3 });
@@ -217,8 +215,12 @@ test("webview timeline: worked head, group summary, comment entry", () => {
   // Sidebar model: clock time under every element.
   const at = new Date(2026, 11, 28, 19, 45, 41).getTime();
   assert.match(R.clockText({ startedAt: at }), /19:45:41|7:45:41/);
-  assert.match(R.commentHtml({ entry: "comment", title: "x",
-    detail: "y", startedAt: at }), /class="clock muted">[^<]*:45:41( [AP]M)?</);
+  const commentClock = R.commentHtml({ entry: "comment", title: "x",
+    detail: "y", startedAt: at });
+  assert.match(commentClock,
+    /class="clock muted">[^<]*:45:41( [AP]M)?</);
+  assert.doesNotMatch(commentClock, /\d{4}-\d{2}-\d{2}/,
+    "internal items show clock time only, no date");
   assert.equal(R.clockText({}), "");
   const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
     "utf8");
@@ -300,15 +302,15 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.equal(live.filter((i) => i.label === "Working\u2026").length, 2);
   const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
     "utf8");
-  assert.ok(src.includes("badge") && src.includes("item-detail")
+  assert.ok(src.includes("status-dot") && src.includes("item-detail")
     && src.includes("data-select-item") && !src.includes("detail-pane"),
-  "task box badge, every item collapsible, detail inline under it");
+  "status dot, every item collapsible, detail inline under it");
   const css = readFileSync(join(panelSourceDir(), "media", "panel.css"),
     "utf8");
-  assert.ok(css.includes(".badge-done") && css.includes(".task-box")
+  assert.ok(css.includes(".dot-done") && css.includes(".dot-error") && css.includes(".dot-running") && css.includes(".task-box")
     && css.includes(".file-card") && css.includes(".side-item.open")
     && css.includes(".item-detail") && css.includes(".json-key"),
-  "design: badge, task boxes, file cards, open item, inline detail, JSON");
+  "design: status dots, task boxes, file cards, open item, inline detail, JSON");
   assert.ok(src.includes("data-toggle-task")
     && src.includes("snapshotAll") && !src.includes("turn-tab"),
   "one column of task boxes, click opens/collapses, no tabs");
