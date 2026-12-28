@@ -37,6 +37,16 @@ export async function main(argv = process.argv.slice(2)) {
     const { runComputerUse } = await import("../server/client.js");
     return runComputerUse(opts.computerUseArgs ?? []);
   }
+  if (opts.command === "install-panel") {
+    try {
+      const { installPanel } = await import("./panel-install.js");
+      installPanel({ dryRun: opts.dryRun, extensionsDir: opts.extensionsDir ?? undefined });
+      return 0;
+    } catch (e) {
+      console.error(`Panel install failed: ${e.message}`);
+      return 1;
+    }
+  }
   if (opts.command === "serve") {
     return serveMain(opts);
   }
@@ -65,7 +75,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
   if (opts.command !== "install") {
-    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, pc-agent, computer-use, restore-antigravity; try --help)`);
+    console.error(`Unknown command: ${opts.command} (supported: install, update, doctor, serve, serve-extend, pc-agent, computer-use, install-panel, restore-antigravity; try --help)`);
     return 2;
   }
   try {
