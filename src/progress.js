@@ -33,11 +33,12 @@
 const MAX_TEXT = 900;
 
 function clean(text) {
-  return String(text ?? "")
+  const s = String(text ?? "")
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
-    .trim()
-    .slice(0, MAX_TEXT);
+    .trim();
+  // A cut is marked, never silent (panel 0.6.1 rule).
+  return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + "\u2026" : s;
 }
 
 function field(value) {
@@ -134,6 +135,26 @@ export function eventAgent(payload, event) {
 }
 
 /**
+ * Which agent spawned the agent behind this event, when the payload
+ * says so ("" otherwise). The gateway's field names for this are
+ * unverified, so only explicit parent fields count; nothing is
+ * inferred from text. Lets the panel nest a subagent spawned by a
+ * subagent under its parent instead of flattening it.
+ */
+export function eventParentAgent(payload) {
+  const p = payload ?? {};
+  for (const src of [p, p.agent ?? {}, p.subagent ?? {}, p.metadata ?? {}]) {
+    for (const k of ["parent_agent_name", "parent_name", "parent_agent",
+      "parent_label", "spawned_by", "parent_agent_id", "parent_id"]) {
+      const v = src?.[k];
+      if (typeof v === "string" && v.trim()
+          && !/^(main|primary|root)$/i.test(v.trim())) return clean(v);
+    }
+  }
+  return "";
+}
+
+/**
  * Extract progress lines from raw history JSON.
  * baselineSeq: only events after it count. seen: Set already emitted
  * (mutated; seq numbers plus "id:text" keys for presentation updates
@@ -183,7 +204,9 @@ export function extractProgressEvents(raw, baselineSeq = 0, seen = new Set()) {
       if (dedupeKey && seen.has(dedupeKey)) { seen.add(seq); continue; }
       seen.add(seq);
       if (dedupeKey) seen.add(dedupeKey);
-      out.push({ seq, kind, text, layer, agent: eventAgent(p, ev) });
+      const parentAgent = eventParentAgent(p);
+      out.push({ seq, kind, text, layer, agent: eventAgent(p, ev),
+        ...(parentAgent ? { parentAgent } : {}) });
     } catch { /* one malformed event never breaks the turn */ }
   }
   return out;

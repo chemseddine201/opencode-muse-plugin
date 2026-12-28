@@ -26,16 +26,18 @@
 //
 // Nothing here invents progress: no event, no line.
 
-import { elapsedLabel, enrichProgressText } from "./progress.js";
+import { elapsedLabel, enrichProgressText, eventParentAgent }
+  from "./progress.js";
 
 const MAX_TEXT = 500;
 
 function clean(text) {
-  return String(text ?? "")
+  const s = String(text ?? "")
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
-    .trim()
-    .slice(0, MAX_TEXT);
+    .trim();
+  // A cut is marked, never silent (panel 0.6.1 rule).
+  return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + "\u2026" : s;
 }
 
 /** Incremental NDJSON line splitter for a child process stdout. */
@@ -88,8 +90,9 @@ export function watchRowToProgress(line, seen = new Set()) {
     const agent = row.agent_name ?? row.subagent_name
       ?? row.worker_name ?? row.agent_id ?? row.subagent_id
       ?? "main";
+    const parentAgent = eventParentAgent(row);
     return { seq: row.seq ?? 0, kind: "watch", text, layer: 1,
-      agent: String(agent) };
+      agent: String(agent), ...(parentAgent ? { parentAgent } : {}) };
   } catch {
     return null;
   }
@@ -122,6 +125,14 @@ export function subagentStatusLines(json, state = new Map()) {
   try {
     const agents = agentArray(json);
     if (agents) {
+      // A parent named by id resolves to that agent's own label,
+      // so nesting matches the rows the panel keys by label.
+      const labelById = new Map();
+      agents.forEach((agent) => {
+        const id = firstString(agent, ["id", "agent_id", "session_id"]);
+        const name = firstString(agent, ["name", "label", "title", "task"]);
+        if (id && name) labelById.set(id, name);
+      });
       agents.forEach((agent, i) => {
         if (!agent || typeof agent !== "object") return;
         const id = firstString(agent, ["id", "agent_id", "session_id"]) || `#${i}`;
@@ -138,7 +149,10 @@ export function subagentStatusLines(json, state = new Map()) {
         ].join("|");
         if (state.get(id) === sig) return;
         state.set(id, sig);
+        const parentRef = eventParentAgent(agent);
+        const parentAgent = labelById.get(parentRef) ?? parentRef;
         out.push({ seq: 0, kind: "subagent", layer: 1, agent: label,
+          ...(parentAgent ? { parentAgent } : {}),
           text: enrichProgressText(
             status ? `${label}: ${status}` : `${label} started`,
             agent) });

@@ -1,4 +1,4 @@
-// Muse Panel extension host (0.6.0).
+// Muse Panel extension host (0.6.1).
 // Watches the opencode-muse-plugin panel bus file with fs.watch
 // (event-driven, no polling), keeps the latest turn's stages/rows,
 // and forwards them to every open panel webview via postMessage — the
@@ -27,20 +27,33 @@ function createState() {
   return { turnId: null, turn: null, stages: new Map(), rows: new Map() };
 }
 
+/**
+ * Apply one bus event. Returns the key of the item it changed
+ * ("turn", "stage:<id>", "row:<id>"), "reset" for a new turn, or
+ * false when the event does not belong to the shown turn.
+ */
 function applyEvent(state, ev) {
   if (!ev || ev.v !== 1) return false;
+  let reset = false;
   if (ev.kind === "turn" && ev.status === "running"
       && ev.turnId !== state.turnId) {
     state.turnId = ev.turnId;
+    state.turn = null;
     state.stages.clear();
     state.rows.clear();
+    reset = true;
   }
   if (ev.turnId !== state.turnId) return false;
-  if (ev.kind === "turn") state.turn = ev;
-  else if (ev.kind === "stage") state.stages.set(ev.id, ev);
-  else if (ev.kind === "row") state.rows.set(ev.id, ev);
-  else return false;
-  return true;
+  let key;
+  if (ev.kind === "turn") { state.turn = ev; key = "turn"; }
+  else if (ev.kind === "stage") {
+    state.stages.set(ev.id, ev);
+    key = `stage:${ev.id}`;
+  } else if (ev.kind === "row") {
+    state.rows.set(ev.id, ev);
+    key = `row:${ev.id}`;
+  } else return false;
+  return reset ? "reset" : key;
 }
 
 function snapshot(state) {
@@ -55,6 +68,7 @@ class PanelProvider {
     this.offset = 0;
     this.leftover = "";
     this.views = new Set();
+    this.dirty = new Set(); // keys changed since the last post
     this.sent = new Map(); // kind:id -> signature last broadcast
     this.sentTurnId = null;
     this.watcher = null;
@@ -92,20 +106,28 @@ class PanelProvider {
     this.offset = stat.size;
     const lines = (this.leftover + text).split("\n");
     this.leftover = lines.pop() ?? "";
-    let changed = false;
     for (const line of lines) {
       if (!line.trim()) continue;
-      try { changed = applyEvent(this.state, JSON.parse(line)) || changed; }
-      catch { /* one malformed line never breaks the panel */ }
+      try {
+        const key = applyEvent(this.state, JSON.parse(line));
+        if (key === "reset") this.dirty.clear();
+        else if (key) this.dirty.add(key);
+      } catch { /* one malformed line never breaks the panel */ }
     }
-    if (changed) this.post();
+    if (this.dirty.size || this.state.turnId !== this.sentTurnId) {
+      this.post();
+    }
   }
 
   // Broadcast only what changed since the last post (atomic
-  // updates end to end); a new turn resets every view. A view
-  // that just opened gets one full snapshot, then deltas.
+  // updates end to end): only the items named in the dirty set
+  // are looked at, never the whole turn. A new turn resets every
+  // view. A view that just opened gets one full snapshot, then
+  // deltas.
   post() {
     const { turnId, turn, stages, rows } = this.state;
+    const dirty = this.dirty;
+    this.dirty = new Set();
     let message;
     if (turnId !== this.sentTurnId) {
       this.sent.clear();
@@ -125,13 +147,18 @@ class PanelProvider {
         this.sent.set(`${kind}:${item.id}`, sig);
         return true;
       });
-      const turnSig = turn ? JSON.stringify(turn) : null;
+      const turnSig = turn && dirty.has("turn")
+        ? JSON.stringify(turn) : this.sent.get("turn") ?? null;
       const turnChanged = turnSig !== this.sent.get("turn");
       if (turnChanged) this.sent.set("turn", turnSig);
+      const pick = (kind, map) => [...dirty]
+        .filter((k) => k.startsWith(`${kind}:`))
+        .map((k) => map.get(k.slice(kind.length + 1)))
+        .filter(Boolean);
       message = { type: "delta", turnId,
         turn: turnChanged ? turn : null,
-        stages: changed("stage", [...stages.values()]),
-        rows: changed("row", [...rows.values()]) };
+        stages: changed("stage", pick("stage", stages)),
+        rows: changed("row", pick("row", rows)) };
       if (!message.turn && !message.stages.length
           && !message.rows.length) return;
     }
@@ -150,6 +177,7 @@ class PanelProvider {
 
   clear() {
     this.state = createState();
+    this.dirty.clear();
     this.sent.clear();
     this.sentTurnId = null;
     for (const view of this.views) this.postSnapshot(view);
@@ -197,6 +225,7 @@ class PanelProvider {
 <link rel="stylesheet" href="${media("panel.css")}">
 </head><body>
 <div id="app"><p class="empty">Waiting for a Muse turn…</p></div>
+<script nonce="${nonce}" src="${media("panel-render.js")}"></script>
 <script nonce="${nonce}" src="${media("panel.js")}"></script>
 </body></html>`;
   }

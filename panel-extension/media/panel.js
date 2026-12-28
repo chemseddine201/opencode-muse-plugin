@@ -1,13 +1,18 @@
-// Muse Panel webview (0.6.0): renders stages + action rows from
-// structured panel events, Antigravity-style: stage checklist on
-// top, collapsible stage cards, one row per action with status
-// icon, expandable detail, clickable file/URL targets, live
-// durations. Rendering is atomic: the skeleton is built once and
-// each stage/row element is keyed by id and re-rendered only when
-// its own signature changes; the 1s tick touches only duration
-// text nodes of running items. All code and styling are ours.
+// Muse Panel webview (0.6.1): renders a turn Antigravity-style:
+// stage checklist on top, collapsible stage cards, the main agent's
+// own in-progress, and every subagent as a row of its own (who it
+// is, its task, what it is doing now) with its steps nested under
+// it, a subagent spawned by a subagent nested under its parent.
+// Each row shows its specifics (tool, files, command, query, URL,
+// task) and its full message on demand.
+// Rendering is atomic: the skeleton is built once; a message names
+// the items that changed and only those elements are touched (plus
+// the one "Now" line of the agent they belong to). The 1s tick
+// touches only duration text of running items and stops while the
+// panel is hidden. All code and styling are ours.
 (function () {
   "use strict";
+  const R = window.MusePanelRender;
   const host = typeof acquireVsCodeApi === "function"
     ? acquireVsCodeApi() : null;
   const app = document.getElementById("app");
@@ -15,21 +20,14 @@
   const expandedRows = new Set();
   let turn = null;
   let turnId = null;
-  const stageOrder = [];
-  const rowOrder = [];
   const stagesById = new Map();
   const rowsById = new Map();
-  const checkEls = new Map(); // stage id -> { el, sig, durationEl }
-  const stageEls = new Map(); // stage id -> { el, sig, rowsEl, durationEl }
-  const rowEls = new Map(); // row id -> { el, sig, durationEl }
+  const childrenOf = new Map(); // parent row id -> [row ids]
+  const waiting = new Map(); // missing parent id -> [row ids]
+  const checkEls = new Map(); // stage id -> { el, sig, ... }
+  const stageEls = new Map(); // stage id -> { el, sig, rowsEl, ... }
+  const rowEls = new Map(); // row id -> { el, lineEl, childrenEl, sig }
   let tickTimer = null;
-
-  const ICONS = { view_file: "\u{1F4C4}", edit_file: "\u270F\uFE0F",
-    run_command: "\u25B6", search_web: "\u{1F50D}",
-    browser: "\u{1F310}", subagent: "\u{1F916}", planner: "\u{1F4AC}",
-    error: "\u26A0", generic: "\u2022" };
-  const STATUS_ICON = { pending: "\u25CB", running: "\u25D0",
-    done: "\u2713", error: "\u2715", canceled: "\u2298" };
 
   // Static skeleton, built exactly once.
   app.innerHTML = `
@@ -38,75 +36,45 @@
       <span class="turn-title">Muse</span>
       <span class="turn-status" id="turn-status"></span>
       <span class="duration" id="turn-duration"></span></div>
+    <p class="main-now" id="main-now" hidden></p>
     <div class="checklist" id="checklist" hidden></div>
     <div id="stages"></div>
     <section class="stage" id="orphans" hidden>
       <div class="rows" id="orphan-rows"></div></section>`;
-  const emptyEl = document.getElementById("empty");
-  const turnHeadEl = document.getElementById("turn-head");
-  const turnStatusEl = document.getElementById("turn-status");
-  const turnDurationEl = document.getElementById("turn-duration");
-  const checklistEl = document.getElementById("checklist");
-  const stagesEl = document.getElementById("stages");
-  const orphansEl = document.getElementById("orphans");
-  const orphanRowsEl = document.getElementById("orphan-rows");
-  function esc(s) {
-    return String(s ?? "").replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
-      "'": "&#39;" }[c]));
+  const $ = (id) => document.getElementById(id);
+  const emptyEl = $("empty");
+  const turnHeadEl = $("turn-head");
+  const turnStatusEl = $("turn-status");
+  const turnDurationEl = $("turn-duration");
+  const mainNowEl = $("main-now");
+  const checklistEl = $("checklist");
+  const stagesEl = $("stages");
+  const orphansEl = $("orphans");
+  const orphanRowsEl = $("orphan-rows");
+
+  const isAgentRow = (row) => row.type === "subagent" && row.agent
+    && row.agent !== "main";
+  const rowExpanded = (row) => expandedRows.has(row.id)
+    || (isAgentRow(row) && !expandedRows.has("!" + row.id));
+
+  function rowSig(row) { return R.rowSig(row, rowExpanded(row)); }
+  function stageSig(stage) {
+    return R.stageSig(stage, collapsedStages.has(stage.id));
   }
 
-  function duration(item, now) {
-    if (!item?.startedAt) return "";
-    const end = item.endedAt ?? now;
-    const s = Math.max(0, Math.round((end - item.startedAt) / 1000));
-    return s < 60 ? `${s}s`
-      : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
-  }
-
-  function place(container, el, index) {
-    if (container.children[index] !== el) {
-      container.insertBefore(el, container.children[index] ?? null);
-    }
-  }
-
-  function rowHtml(row, now) {
-    const expanded = expandedRows.has(row.id)
-      || (row.type === "subagent" && !expandedRows.has("!" + row.id));
-    const target = row.target
-      ? `<button class="target" data-open="${esc(row.id)}">${
-          esc(row.target.kind === "file"
-            ? row.target.path + (row.target.line
-              ? ` #L${row.target.line}` : "")
-            : row.target.url)}</button>`
-      : "";
-    const detail = row.detail
-      ? `<button class="toggle" data-toggle-row="${esc(row.id)}">${
-          expanded ? "\u25BE" : "\u25B8"} Tool Output</button>`
-        + (expanded
-          ? `<pre class="detail">${esc(row.detail)}</pre>` : "")
-      : "";
-    return `
-      <span class="status-icon spin-${row.status === "running"}">${
-        STATUS_ICON[row.status] ?? "\u2022"}</span>
-      <span class="type-icon">${ICONS[row.type] ?? "\u2022"}</span>
-      <span class="row-main"><span class="row-title">${esc(row.title)}</span>
-      ${target}${detail}</span>
-      <span class="duration">${duration(row, now)}</span>`;
-  }
-
-  function rowSig(row) {
-    return JSON.stringify([row.status, row.type, row.title,
-      row.target, row.detail, row.startedAt, row.endedAt,
-      expandedRows.has(row.id)]);
-  }
-
-  // Re-render one row element only, and only if it changed.
+  // Re-render one row's own line only; its nested children live in
+  // a separate container that is never rebuilt.
   function upsertRow(row, now) {
     let rec = rowEls.get(row.id);
     if (!rec) {
       const el = document.createElement("div");
-      rec = { el, sig: null, durationEl: null };
+      const lineEl = document.createElement("div");
+      lineEl.className = "row-line";
+      const childrenEl = document.createElement("div");
+      childrenEl.className = "children";
+      el.append(lineEl, childrenEl);
+      rec = { el, lineEl, childrenEl, sig: null, durationEl: null,
+        nowEl: null, placed: false };
       rowEls.set(row.id, rec);
     }
     const sig = rowSig(row);
@@ -115,16 +83,12 @@
       rec.el.className = `row status-${row.status} type-${row.type}`
         + (row.parentId ? " nested" : "");
       rec.el.dataset.row = row.id;
-      rec.el.innerHTML = rowHtml(row, now);
-      rec.durationEl = rec.el.querySelector(".duration");
+      rec.lineEl.innerHTML = R.rowLineHtml(row, now, rowExpanded(row));
+      rec.durationEl = rec.lineEl.querySelector(".duration");
+      rec.nowEl = rec.lineEl.querySelector(".now");
+      if (rec.nowEl) updateNow(row.id);
     }
-    return rec.el;
-  }
-
-  function stageSig(stage) {
-    return JSON.stringify([stage.status, stage.title,
-      stage.detail, stage.startedAt, stage.endedAt,
-      collapsedStages.has(stage.id)]);
+    return rec;
   }
 
   function upsertStage(stage, now) {
@@ -132,7 +96,7 @@
     if (!rec) {
       const el = document.createElement("section");
       el.innerHTML = `
-        <button class="stage-head" data-toggle-stage="${esc(stage.id)}">
+        <button class="stage-head">
           <span class="stage-caret"></span>
           <span class="stage-title"></span>
           <span class="duration"></span>
@@ -140,7 +104,8 @@
         <p class="stage-detail" hidden></p>
         <div class="rows"></div>
         <p class="empty stage-empty">\u2026</p>`;
-      rec = { el, sig: null,
+      el.querySelector(".stage-head").dataset.toggleStage = stage.id;
+      rec = { el, sig: null, placed: false,
         caretEl: el.querySelector(".stage-caret"),
         titleEl: el.querySelector(".stage-title"),
         durationEl: el.querySelector(".duration"),
@@ -158,7 +123,7 @@
       rec.titleEl.textContent = stage.title ?? "";
       rec.detailEl.hidden = collapsed || !stage.detail;
       rec.detailEl.textContent = stage.detail ?? "";
-      rec.durationEl.textContent = duration(stage, now);
+      rec.durationEl.textContent = R.duration(stage, now);
       rec.rowsEl.hidden = collapsed;
       rec.emptyEl.hidden = collapsed || rec.rowsEl.children.length > 0;
     }
@@ -172,7 +137,7 @@
       el.innerHTML = `<span class="status-icon"></span>
         <span class="check-title"></span>
         <span class="duration"></span>`;
-      rec = { el, sig: null,
+      rec = { el, sig: null, placed: false,
         iconEl: el.querySelector(".status-icon"),
         titleEl: el.querySelector(".check-title"),
         durationEl: el.querySelector(".duration") };
@@ -183,79 +148,119 @@
     if (rec.sig !== sig) {
       rec.sig = sig;
       rec.el.className = `check status-${stage.status}`;
-      rec.iconEl.textContent = STATUS_ICON[stage.status] ?? "\u2022";
+      rec.iconEl.textContent = R.STATUS_ICON[stage.status] ?? "\u2022";
       rec.titleEl.textContent = stage.title ?? "";
-      rec.detailEl.hidden = collapsed || !stage.detail;
-      rec.detailEl.textContent = stage.detail ?? "";
-      rec.durationEl.textContent = duration(stage, now);
+      rec.durationEl.textContent = R.duration(stage, now);
     }
-    return rec.el;
+    return rec;
   }
 
-  function prune(map, keepIds) {
-    for (const [id, rec] of map) {
-      if (!keepIds.has(id)) {
-        rec.el.remove();
-        map.delete(id);
-      }
+  /** The agent's own "Now" line, from its children; text only. */
+  function updateNow(parentId) {
+    const rec = rowEls.get(parentId);
+    if (!rec?.nowEl) return;
+    const kids = (childrenOf.get(parentId) ?? [])
+      .map((id) => rowsById.get(id)).filter(Boolean);
+    const text = R.nowText(kids);
+    if (rec.nowEl.textContent !== text) rec.nowEl.textContent = text;
+  }
+
+  /** Main agent's own in-progress: its newest running action. */
+  function updateMainNow() {
+    let live = null;
+    for (const row of rowsById.values()) {
+      if (!row.parentId && row.agent === "main"
+          && row.status === "running" && !isAgentRow(row)) live = row;
+    }
+    const text = live ? `Main agent \u00b7 now: ${live.title}`
+      : turn?.status === "running" ? "Main agent \u00b7 working" : "";
+    mainNowEl.hidden = !text;
+    if (mainNowEl.textContent !== text) mainNowEl.textContent = text;
+  }
+
+  function stageEmpty(stageId) {
+    const rec = stageEls.get(stageId);
+    if (rec) {
+      rec.emptyEl.hidden = collapsedStages.has(stageId)
+        || rec.rowsEl.children.length > 0;
     }
   }
 
-  // Reconcile structure; unchanged items keep their DOM untouched.
-  function reconcile() {
+  // New items are appended once, in arrival order; a known item
+  // never moves, so nothing else in the tree is touched.
+  function placeRow(row, rec) {
+    if (rec.placed) return;
+    const parent = row.parentId ? rowEls.get(row.parentId) : null;
+    if (row.parentId && !parent) {
+      if (!waiting.has(row.parentId)) waiting.set(row.parentId, []);
+      waiting.get(row.parentId).push(row.id);
+    }
+    const stage = stageEls.get(row.stageId);
+    const container = parent?.childrenEl ?? stage?.rowsEl ?? orphanRowsEl;
+    container.appendChild(rec.el);
+    rec.placed = true;
+    if (row.parentId && parent) {
+      if (!childrenOf.has(row.parentId)) childrenOf.set(row.parentId, []);
+      childrenOf.get(row.parentId).push(row.id);
+    }
+    if (container === orphanRowsEl) orphansEl.hidden = false;
+    if (stage) stageEmpty(row.stageId);
+    // Children that arrived before this row move under it now.
+    for (const childId of waiting.get(row.id) ?? []) {
+      const child = rowEls.get(childId);
+      if (!child) continue;
+      rec.childrenEl.appendChild(child.el);
+      if (!childrenOf.has(row.id)) childrenOf.set(row.id, []);
+      childrenOf.get(row.id).push(childId);
+    }
+    waiting.delete(row.id);
+  }
+
+  function applyItems(stages, rows) {
     const now = Date.now();
-    const hasContent = stageOrder.length > 0 || rowOrder.length > 0;
+    for (const stage of stages ?? []) {
+      stagesById.set(stage.id, stage);
+      const check = upsertCheck(stage, now);
+      if (!check.placed) { checklistEl.appendChild(check.el); check.placed = true; }
+      const rec = upsertStage(stage, now);
+      if (!rec.placed) { stagesEl.appendChild(rec.el); rec.placed = true; }
+    }
+    const touchedParents = new Set();
+    for (const row of rows ?? []) {
+      rowsById.set(row.id, row);
+      const rec = upsertRow(row, now);
+      placeRow(row, rec);
+      if (row.parentId) touchedParents.add(row.parentId);
+    }
+    for (const id of touchedParents) updateNow(id);
+    const hasContent = stagesById.size > 0 || rowsById.size > 0;
     emptyEl.hidden = hasContent;
     turnHeadEl.hidden = !hasContent;
-    checklistEl.hidden = stageOrder.length === 0;
+    checklistEl.hidden = stagesById.size === 0;
     if (turn) {
       const status = turn.status ?? "running";
       if (turnStatusEl.textContent !== status) {
         turnStatusEl.textContent = status;
         turnStatusEl.className = `turn-status status-${status}`;
       }
-      turnDurationEl.textContent = duration(turn, now);
+      turnDurationEl.textContent = R.duration(turn, now);
     }
-    stageOrder.forEach((id, i) => {
-      const stage = stagesById.get(id);
-      place(checklistEl, upsertCheck(stage, now), i);
-      place(stagesEl, upsertStage(stage, now).el, i);
-    });
-    prune(checkEls, new Set(stageOrder));
-    prune(stageEls, new Set(stageOrder));
-    const perStage = new Map(stageOrder.map((id) => [id, 0]));
-    let orphanIndex = 0;
-    for (const id of rowOrder) {
-      const row = rowsById.get(id);
-      const el = upsertRow(row, now);
-      const rec = stageEls.get(row.stageId);
-      if (rec) {
-        place(rec.rowsEl, el, perStage.get(row.stageId));
-        perStage.set(row.stageId, perStage.get(row.stageId) + 1);
-      } else {
-        place(orphanRowsEl, el, orphanIndex++);
-      }
-    }
-    prune(rowEls, new Set(rowOrder));
-    orphansEl.hidden = orphanIndex === 0;
-    for (const rec of stageEls.values()) {
-      rec.emptyEl.hidden = collapsedStages.has(
-        rec.el.querySelector(".stage-head").dataset.toggleStage)
-        || rec.rowsEl.children.length > 0;
-    }
+    updateMainNow();
     updateTick();
   }
 
   function anyRunning() {
-    return turn?.status === "running"
-      || [...rowsById.values()].some((r) => r.status === "running");
+    if (turn?.status === "running") return true;
+    for (const r of rowsById.values()) if (r.status === "running") return true;
+    return false;
   }
 
   function updateTick() {
-    if (anyRunning() && !tickTimer) {
+    const want = anyRunning() && !document.hidden;
+    if (want && !tickTimer) {
       // Tick updates only duration text of running items.
       tickTimer = setInterval(updateDurations, 1000);
-    } else if (!anyRunning() && tickTimer) {
+    } else if (!want && tickTimer) {
       clearInterval(tickTimer);
       tickTimer = null;
     }
@@ -264,11 +269,11 @@
   function updateDurations() {
     const now = Date.now();
     if (turn?.status === "running") {
-      turnDurationEl.textContent = duration(turn, now);
+      turnDurationEl.textContent = R.duration(turn, now);
     }
     for (const stage of stagesById.values()) {
       if (stage.status !== "running") continue;
-      const text = duration(stage, now);
+      const text = R.duration(stage, now);
       const check = checkEls.get(stage.id);
       if (check) check.durationEl.textContent = text;
       const rec = stageEls.get(stage.id);
@@ -277,44 +282,31 @@
     for (const row of rowsById.values()) {
       if (row.status !== "running") continue;
       const rec = rowEls.get(row.id);
-      if (rec?.durationEl) {
-        rec.durationEl.textContent = duration(row, now);
-      }
+      if (rec?.durationEl) rec.durationEl.textContent = R.duration(row, now);
     }
     updateTick();
   }
 
   function reset() {
     turn = null;
-    stageOrder.length = 0;
-    rowOrder.length = 0;
     stagesById.clear();
     rowsById.clear();
+    childrenOf.clear();
+    waiting.clear();
     collapsedStages.clear();
     expandedRows.clear();
     for (const map of [checkEls, stageEls, rowEls]) {
       for (const rec of map.values()) rec.el.remove();
       map.clear();
     }
-  }
-
-  function upsertItems(stages, rows) {
-    for (const stage of stages ?? []) {
-      if (!stagesById.has(stage.id)) stageOrder.push(stage.id);
-      stagesById.set(stage.id, stage);
-    }
-    for (const row of rows ?? []) {
-      if (!rowsById.has(row.id)) rowOrder.push(row.id);
-      rowsById.set(row.id, row);
-    }
+    orphansEl.hidden = true;
   }
 
   function applySnapshot(data) {
     reset();
     turn = data.turn ?? null;
     turnId = turn?.turnId ?? data.turnId ?? null;
-    upsertItems(data.stages, data.rows);
-    reconcile();
+    applyItems(data.stages, data.rows);
   }
 
   function applyDelta(data) {
@@ -325,8 +317,15 @@
     }
     if (data.turnId) turnId = data.turnId;
     if (data.turn) turn = data.turn;
-    upsertItems(data.stages, data.rows);
-    reconcile();
+    applyItems(data.stages, data.rows);
+  }
+
+  function rerenderRow(id) {
+    const rec = rowEls.get(id);
+    const row = rowsById.get(id);
+    if (!rec || !row) return;
+    rec.sig = null; // re-render this row only
+    upsertRow(row, Date.now());
   }
 
   app.addEventListener("click", (event) => {
@@ -337,21 +336,38 @@
         : collapsedStages.add(id);
       const rec = stageEls.get(id);
       if (rec) rec.sig = null; // re-render this stage only
-      reconcile();
+      if (stagesById.has(id)) upsertStage(stagesById.get(id), Date.now());
+      stageEmpty(id);
       return;
     }
     const rowBtn = event.target.closest("[data-toggle-row]");
     if (rowBtn) {
       const id = rowBtn.dataset.toggleRow;
-      expandedRows.has(id) ? expandedRows.delete(id)
-        : expandedRows.add(id);
-      const rec = rowEls.get(id);
-      if (rec) rec.sig = null; // re-render this row only
-      reconcile();
+      const row = rowsById.get(id);
+      const open = row && rowExpanded(row);
+      expandedRows.delete(id);
+      expandedRows.delete("!" + id);
+      if (row && isAgentRow(row)) { if (open) expandedRows.add("!" + id); }
+      else if (!open) expandedRows.add(id);
+      rerenderRow(id);
+      return;
+    }
+    if (!host) return;
+    const fileBtn = event.target.closest("[data-open-file]");
+    if (fileBtn) {
+      const row = rowsById.get(fileBtn.dataset.openFile);
+      const f = row?.specs?.files?.[Number(fileBtn.dataset.index)];
+      if (f) host.postMessage({ type: "openFile", path: f.path, line: f.line });
+      return;
+    }
+    const urlBtn = event.target.closest("[data-open-url]");
+    if (urlBtn) {
+      const row = rowsById.get(urlBtn.dataset.openUrl);
+      if (row?.specs?.url) host.postMessage({ type: "openUrl", url: row.specs.url });
       return;
     }
     const openBtn = event.target.closest("[data-open]");
-    if (openBtn && host) {
+    if (openBtn) {
       const row = rowsById.get(openBtn.dataset.open);
       if (row?.target?.kind === "file") {
         host.postMessage({ type: "openFile", path: row.target.path,
@@ -366,7 +382,11 @@
     if (event.data?.type === "snapshot") applySnapshot(event.data);
     else if (event.data?.type === "delta") applyDelta(event.data);
   });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) updateDurations();
+    else updateTick();
+  });
 
-  reconcile();
+  applyItems([], []);
   if (host) host.postMessage({ type: "ready" });
 })();

@@ -1,4 +1,4 @@
-# Muse Panel (0.6.0)
+# Muse Panel (0.6.1)
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
@@ -20,6 +20,12 @@ own code and design.
    no polling) and forwards stage/row snapshots to the webview.
    Rows update in place by id; durations tick while running;
    file targets open at their line, URL targets open externally.
+4. Only the items an event changed are sent and re-drawn. The main
+   agent shows its own current action; every subagent is one row
+   (who + task + "Now: ...") with its steps nested under it, and a
+   subagent spawned by a subagent nests under its parent. Each row
+   lists its tool, files, command, query, URL and task, and opens
+   its full message on demand.
 
 Disable the bus with `OPENCODE_MUSE_PLUGIN_PANEL=off`. Override the
 file with `OPENCODE_MUSE_PLUGIN_PANEL_FILE` (plugin side) or the
@@ -34,9 +40,14 @@ npx opencode-muse-plugin install-panel
 The command packages this extension as a .vsix and installs it
 through each detected editor's own CLI, so it is registered
 automatically - never a manual copy (an unregistered folder is
-treated as removed by the editor and never loads). Detected
+treated as removed by the editor and never loads). It then checks
+that the editor's own `--list-extensions` lists the panel. If an
+editor's CLI is missing or fails, the exact one-line
+`--install-extension` command is printed (the .vsix is kept under
+`~/.config/opencode-muse-plugin/panel/`) and nothing is copied;
+`--copy-fallback` restores the old copy + registration path. Detected
 editors: Antigravity IDE, the stock editor and its Insiders,
-Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, Void and Qoder
+Cursor, Windsurf, Codium, Trae, Kiro, Positron, Void and Qoder
 - every editor built on the same base that is present gets the
 panel. Use `--dry-run` to preview, or
 `--extensions-dir <path>` for a non-default extensions directory.
