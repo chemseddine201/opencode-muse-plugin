@@ -199,12 +199,13 @@
     return `Last: ${children[children.length - 1].title} \u00b7 ${steps}`;
   }
 
-  // ---- Muse sidebar model (owner's screenshots, 2026-12-28) ----
-  // Header badge + task title, left vertical timeline (Started,
+  // ---- Timeline model (owner's screenshots, 2026-12-28) ----
+  // Header badge + task title, vertical timeline (Started,
   // Launched subagent..., Completed / Working...), then one
-  // SUBAGENT NN section per worker with its real steps; the
-  // selected item's details render on the right. Same layout,
-  // same vocabulary, only data the source actually sent.
+  // SUBAGENT NN section per worker with its real steps. Every
+  // item is collapsible by itself: its details render directly
+  // under it, inline, as Markdown (JSON arguments highlighted).
+  // Only data the source actually sent.
   const badgeText = (turn) => turn?.status === "done" ? "Complete"
     : turn?.status === "error" ? "Failed"
     : turn?.status === "canceled" ? "Canceled" : "In Progress";
@@ -235,7 +236,7 @@
    * first two agents (depth-first order) and collapses the rest,
    * so a long agent list never fills the screen. A collapsed
    * agent shows only its section header; clicking it (panel.js)
-   * opens it and shows its details on the right. */
+   * opens it, its inline detail and its steps under it. */
   const DEFAULT_OPEN_AGENTS = 2;
   function sidebarItems(turn, rows, expanded) {
     const all = [...(rows ?? [])].sort(byOrder);
@@ -385,16 +386,45 @@
     }).join("");
   }
 
-  /** Right pane for the selected sidebar item. */
-  function detailHtml(item) {
+  /** JSON body (tool arguments) pretty-printed and highlighted,
+   * Antigravity-style. Escaped first; only our spans are markup.
+   * Returns "" when the body is not a JSON object/array. */
+  function jsonHtml(text) {
+    const t = String(text ?? "").trim();
+    if (!t.startsWith("{") && !t.startsWith("[")) return "";
+    let parsed;
+    try { parsed = JSON.parse(t); } catch { return ""; }
+    const pretty = esc(JSON.stringify(parsed, null, 2));
+    const highlighted = pretty.replace(
+      /(&quot;(?:[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+      (m, str, colon, kw) => str
+        ? `<span class="${colon ? "json-key" : "json-string"}">${str}</span>${colon ?? ""}`
+        : `<span class="${kw ? "json-kw" : "json-num"}">${m}</span>`);
+    return `<p class="detail-label muted">Tool arguments</p>`
+      + `<div class="json-card"><span class="json-lang muted">json</span>`
+      + `<pre class="json-body">${highlighted}</pre></div>`;
+  }
+
+  /** Inline detail under one timeline item. Markdown body (JSON
+   * arguments highlighted instead), specs, file cards, honest
+   * limits, origin, clock. Inline mode drops the title that
+   * would only repeat the item head above it; Summary keeps
+   * its heading. */
+  function detailHtml(item, opts) {
     if (!item) return "";
     const row = item.row ?? null;
     const title = item.detailTitle
       ?? (item.kind === "launched" ? launchedLabel(row) : item.label);
     const body = item.detail ?? row?.detail ?? row?.task ?? "";
     const clock = clockText(item);
-    return `<h2 class="detail-title">${esc(title)}</h2>`
-      + (body ? `<div class="detail-text md">${bodyHtml(body)}</div>` : "")
+    const showTitle = !opts?.inline || item.kind === "completed";
+    const json = body ? jsonHtml(body) : "";
+    return (showTitle
+        ? `<h2 class="detail-title">${esc(title)}</h2>` : "")
+      + (json || (body
+        ? `<div class="detail-text md">${bodyHtml(body)}</div>` : ""))
+      + (row?.specs?.tool
+        ? '<p class="detail-label muted">Tool arguments</p>' : "")
       + (row ? specsHtml(row) : "")
       + fileCardsHtml(row)
       + (row && isAgentRow(row) ? NOT_FROM_SOURCE : "")
@@ -402,15 +432,16 @@
       + (clock ? `<div class="clock muted">${esc(clock)}</div>` : "");
   }
 
-  const itemSig = (item, selected) => JSON.stringify([item.kind,
+  const itemSig = (item, open) => JSON.stringify([item.kind,
     item.section ?? "", item.sectionId ?? "", item.depth ?? 0,
     item.collapsed ?? false, item.label, item.status, item.startedAt,
     item.detail ?? "", item.row ? rowSig(item.row, false) : "",
-    selected]);
+    open]);
 
   window.MusePanelRender = { ICONS, STATUS_ICON, STATUS_WORD, esc,
     duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
-    detailHtml, itemSig, launchedLabel, bodyHtml, DEFAULT_OPEN_AGENTS };
+    detailHtml, jsonHtml, itemSig, launchedLabel, bodyHtml,
+    DEFAULT_OPEN_AGENTS };
 })();

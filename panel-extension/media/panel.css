@@ -1,10 +1,10 @@
-/* Muse Panel -- Muse sidebar design, one column of task boxes:
-   each task is its own rounded box, content directly under it
-   inside the box (vertical timeline, SUBAGENT NN sections, then
-   Summary/details below). Clicking the task head opens/closes
-   the box. Dark surfaces, green Complete badge, highlighted
-   selected item, file cards. Fixed palette from the sidebar,
-   not editor theme variables, same in every container. */
+/* Muse Panel -- one column of task boxes: each task is its own
+   rounded box, content directly under it inside the box
+   (vertical timeline, SUBAGENT NN sections). Every timeline
+   item collapses/uncollapses by itself, its detail directly
+   under it inline. Dark surfaces, green Complete badge, file
+   cards, highlighted JSON arguments. Fixed palette, not editor
+   theme variables, same in every container. */
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; background: none; border: none;
 .task-duration { font-size: 12px; flex: none; padding-top: 3px;
   font-variant-numeric: tabular-nums; }
 
-/* Inside the box: timeline, then details under it. */
+/* Inside the box: timeline; each item's detail under itself. */
 .task-body { border-top: 1px solid #2b2b2b; }
 .task-body[hidden] { display: none; }
 .side { padding: 12px 12px 6px 16px; position: relative; }
@@ -69,31 +69,37 @@ button { font: inherit; color: inherit; background: none; border: none;
   width: 100%; padding: 7px 10px 7px 2px; border-radius: 8px;
   position: relative; color: #e5e5e5; }
 .side-item:hover { background: #262626; }
-.side-item.selected { background: #2e2e2e; }
+.side-item.open { background: #2e2e2e; }
 .side-icon { width: 18px; height: 18px; flex: none;
   text-align: center; font-size: 13px; line-height: 18px;
   color: #a3a3a3; background: #1e1e1e; border-radius: 50%;
   position: relative; z-index: 1; }
-.side-item.selected .side-icon { background: #2e2e2e; }
+.side-item.open .side-icon { background: #2e2e2e; }
 .side-item.status-done .side-icon { color: #d4d4d4; }
 .side-item.status-error .side-icon { color: #f87171; }
 .side-item.kind-started .side-icon { font-size: 9px; }
 .side-label { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .side-clock { font-size: 11px; font-variant-numeric: tabular-nums;
   white-space: nowrap; padding-top: 2px; }
+.side-caret { width: 14px; flex: none; text-align: center;
+  font-size: 11px; padding-top: 3px; }
 .side-item.kind-section { margin-top: 14px; }
 .side-item.kind-section .side-label { font-size: 11px;
   font-weight: 700; letter-spacing: 0.08em; color: #a3a3a3; }
-.side-item.kind-section.selected .side-label { color: #f5f5f5; }
+.side-item.kind-section.open .side-label { color: #f5f5f5; }
 .spin-true { display: inline-block;
   animation: muse-spin 1.2s linear infinite; }
 @keyframes muse-spin { to { transform: rotate(360deg); } }
 
-/* Details under the timeline, inside the same box. */
-.detail-pane { margin: 8px 12px 14px; padding: 14px 16px;
+/* Inline detail directly under its own item, indented past
+   the timeline rail, inside the same box. */
+.item-detail { margin: 2px 0 10px 30px; padding: 12px 14px;
   border: 1px solid #2b2b2b; border-radius: 12px;
   background: #191919; min-width: 0; }
-.detail-pane:empty { display: none; }
+.item-detail[hidden] { display: none; }
+.item-detail:empty { display: none; }
+.detail-label { font-size: 12px; margin: 12px 0 6px; }
+.detail-label:first-child { margin-top: 0; }
 .detail-title { font-size: 17px; font-weight: 600;
   margin: 0 0 8px; line-height: 1.3; overflow-wrap: anywhere; }
 .detail-text { white-space: pre-wrap; overflow-wrap: anywhere;
@@ -135,7 +141,7 @@ button { font: inherit; color: inherit; background: none; border: none;
   .tasks { padding: 8px 8px 16px; }
   .task-title { font-size: 14px; }
   .detail-title { font-size: 15px; }
-  .detail-pane { padding: 12px; }
+  .item-detail { margin-left: 22px; padding: 10px 12px; }
   .side { padding-left: 10px; }
   .side::before { left: 19px; }
   .side-clock { display: none; }
@@ -172,3 +178,18 @@ button { font: inherit; color: inherit; background: none; border: none;
 .md th, .md td { border: 1px solid #333; padding: 6px 10px;
   overflow-wrap: anywhere; }
 .md th { background: #242424; font-weight: 600; }
+
+/* Tool arguments JSON card, highlighted like the reference. */
+.json-card { border: 1px solid #333; border-radius: 12px;
+  background: #141414; overflow: hidden; }
+.json-lang { display: block; padding: 8px 14px 0;
+  font-size: 11px; font-family: ui-monospace, Menlo, Consolas,
+  monospace; }
+.json-body { margin: 0; padding: 8px 14px 12px; overflow: auto;
+  white-space: pre; font-family: ui-monospace, SFMono-Regular,
+  Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55;
+  color: #e5e5e5; }
+.json-key { color: #f472b6; }
+.json-string { color: #a3e635; }
+.json-num { color: #c084fc; }
+.json-kw { color: #7cc4ff; }

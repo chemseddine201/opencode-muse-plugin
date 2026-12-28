@@ -1,4 +1,4 @@
-# Muse Panel (0.8.2)
+# Muse Panel (0.8.3)
 
 Progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn
@@ -107,3 +107,8 @@ under its parent, first two open, the rest collapsed.
 chronological order with its timeline, subagents and
 Summary/details directly under it inside the box (no side-by-side
 pane, no tabs); clicking the task head opens/collapses it.
+
+0.8.3: every timeline item collapses/uncollapses by itself --
+Started, Working..., each step and each SUBAGENT section opens
+its details directly under itself, inline (Markdown rendered,
+JSON tool arguments highlighted), no separate detail pane.

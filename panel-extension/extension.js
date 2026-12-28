@@ -1,4 +1,4 @@
-// Muse Panel extension host (0.8.2).
+// Muse Panel extension host (0.8.3).
 // Two inputs, one state, every event applied once (by its eid):
 //   - live: SSE from the standalone plugin server (live-client.js),
 //     each event the moment it is published;

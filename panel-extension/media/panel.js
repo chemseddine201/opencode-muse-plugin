@@ -1,12 +1,15 @@
-// Muse Panel webview: one column of task boxes, Muse sidebar
-// model. Every task has its own box; its content lives directly
-// under it, inside the box -- timeline (Started, Launched
-// subagent..., Completed / Working..., SUBAGENT NN sections with
-// nested workers), then the selected item's details (Summary,
-// step text, file cards, clock) below the timeline. Clicking a
-// task head opens/closes its box; several tasks (2, 3, 4...)
-// stack in chronological order without mixing. Running tasks and
-// the newest task open by default, older finished ones collapse.
+// Muse Panel webview: one column of task boxes. Every task has
+// its own box; its content lives directly under it, inside the
+// box -- a timeline (Started, Launched subagent..., steps,
+// Completed / Working..., SUBAGENT NN sections with nested
+// workers). EVERY timeline item is collapsible by itself:
+// clicking Started / Working... / any step opens its details
+// directly under that item, inline (Summary, Markdown text, file
+// cards, clock); clicking again closes it. No side pane, no
+// separate detail column. Clicking a task head opens/closes its
+// box; several tasks (2, 3, 4...) stack in chronological order
+// without mixing. Running tasks and the newest task open by
+// default, older finished ones collapse.
 // Rendering is atomic per task: a message names the task and the
 // items that changed, and only those elements are touched
 // (signatures gate every rewrite). The 1s tick touches only
@@ -52,14 +55,13 @@
       </button>
       <div class="task-body" hidden>
         <nav class="side" aria-label="Progress"></nav>
-        <div class="detail-pane"></div>
       </div>`;
     const task = {
       turnId, turn: null, title: "",
       stagesById: new Map(), rowsById: new Map(),
       expanded: null, // null: running/newest open, rest collapsed
       expandedSections: null, // null: first two agents open
-      selectedId: null, userSelected: false, detailSig: null,
+      openItems: new Map(), // itemId -> user open/closed override
       lastItems: [], itemEls: new Map(), headSig: null,
       el, headEl: el.querySelector(".task-head"),
       chevronEl: el.querySelector(".task-chevron"),
@@ -69,7 +71,6 @@
       durationEl: el.querySelector(".task-duration"),
       bodyEl: el.querySelector(".task-body"),
       sideEl: el.querySelector(".side"),
-      detailEl: el.querySelector(".detail-pane"),
     };
     task.headEl.dataset.toggleTask = turnId;
     tasks.set(turnId, task);
@@ -109,36 +110,66 @@
     return R.STATUS_ICON[item.status] ?? "\u2022";
   }
 
-  function upsertItem(task, item, selected) {
+  // Is this item's inline detail open? User override wins;
+  // otherwise Completed / Working... / a running step start
+  // open, a SUBAGENT section follows its children (open section
+  // shows its detail under its header, then its steps), and
+  // everything else (Started, finished steps, launches) starts
+  // collapsed until clicked.
+  function isItemOpen(task, item) {
+    if (item.kind === "section") return !item.collapsed;
+    if (task.openItems.has(item.id)) return task.openItems.get(item.id);
+    return item.kind === "completed" || item.kind === "working"
+      || item.status === "running";
+  }
+
+  function upsertItem(task, item) {
     let rec = task.itemEls.get(item.id);
     if (!rec) {
-      const el = document.createElement("button");
-      el.className = "side-item";
-      el.dataset.selectItem = item.id;
-      el.innerHTML = `<span class="side-icon"></span>`
-        + `<span class="side-label"></span>`
-        + `<span class="side-clock muted"></span>`;
+      const el = document.createElement("div");
+      el.className = "side-item-wrap";
+      const safeId = String(item.id).replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;").replace(/</g, "&lt;");
+      el.innerHTML = `<button class="side-item" data-select-item="${safeId}"
+          aria-expanded="false">
+          <span class="side-icon"></span>
+          <span class="side-label"></span>
+          <span class="side-clock muted"></span>
+          <span class="side-caret muted"></span>
+        </button>
+        <div class="item-detail" hidden></div>`;
       rec = { el, sig: null,
+        headEl: el.querySelector(".side-item"),
         iconEl: el.querySelector(".side-icon"),
         labelEl: el.querySelector(".side-label"),
-        clockEl: el.querySelector(".side-clock") };
+        clockEl: el.querySelector(".side-clock"),
+        caretEl: el.querySelector(".side-caret"),
+        detailEl: el.querySelector(".item-detail") };
       task.itemEls.set(item.id, rec);
     }
-    const sig = R.itemSig(item, selected);
+    const open = isItemOpen(task, item);
+    const sig = R.itemSig(item, open);
     if (rec.sig !== sig) {
       rec.sig = sig;
-      rec.el.className = `side-item kind-${item.kind} status-${item.status}`
-        + (selected ? " selected" : "");
+      rec.headEl.className = `side-item kind-${item.kind} status-${item.status}`
+        + (open ? " open" : "");
+      rec.headEl.setAttribute("aria-expanded", String(open));
       rec.iconEl.textContent = itemIcon(item);
       rec.iconEl.className = "side-icon spin-"
         + (item.status === "running" && item.kind === "working");
       rec.labelEl.textContent = item.label;
       rec.clockEl.textContent = R.clockText(item);
+      rec.caretEl.textContent = open ? "\u25be" : "\u25b8";
       // Hierarchy indent; capped visually so deep nesting keeps
       // the label readable, depth itself is unlimited.
       const indent = Math.min(item.depth ?? 0, 8) * 14;
       rec.el.style.marginLeft = `${indent}px`;
       rec.el.style.width = `calc(100% - ${indent}px)`;
+      // Detail directly under this item, inline. Closed items
+      // hold no detail markup at all.
+      rec.detailEl.hidden = !open;
+      rec.detailEl.innerHTML = open
+        ? R.detailHtml(item, { inline: true }) : "";
     }
     return rec;
   }
@@ -149,30 +180,13 @@
     const items = R.sidebarItems(task.turn,
       [...task.rowsById.values()], task.expandedSections);
     task.lastItems = items;
-    if (!task.userSelected
-        || !items.some((i) => i.id === task.selectedId)) {
-      const done = items.find((i) => i.kind === "completed");
-      const live = [...items].reverse()
-        .find((i) => i.status === "running" && i.kind === "step");
-      task.selectedId = done?.id ?? live?.id
-        ?? items.find((i) => i.kind === "working")?.id
-        ?? items[items.length - 1]?.id ?? null;
-    }
     const seen = new Set();
     for (const item of items) {
       seen.add(item.id);
-      task.sideEl.append(
-        upsertItem(task, item, item.id === task.selectedId).el);
+      task.sideEl.append(upsertItem(task, item).el);
     }
     for (const [id, rec] of task.itemEls) {
       if (!seen.has(id)) { rec.el.remove(); task.itemEls.delete(id); }
-    }
-    const selected = items.find((i) => i.id === task.selectedId)
-      ?? null;
-    const sig = selected ? R.itemSig(selected, true) : "";
-    if (sig !== task.detailSig) {
-      task.detailSig = sig;
-      task.detailEl.innerHTML = R.detailHtml(selected);
     }
   }
 
@@ -292,12 +306,11 @@
     const task = box ? tasks.get(box.dataset.turnId) : null;
     const itemBtn = event.target.closest("[data-select-item]");
     if (itemBtn && task) {
-      task.selectedId = itemBtn.dataset.selectItem;
-      task.userSelected = true;
-      // A section header toggles its agent open/collapsed and
-      // selects it, so its details show under the timeline.
+      // Every item collapses/uncollapses by itself: its detail
+      // opens directly under it, inline. A SUBAGENT section
+      // header toggles its children with it.
       const item = task.lastItems
-        .find((i) => i.id === task.selectedId);
+        .find((i) => i.id === itemBtn.dataset.selectItem);
       if (item?.kind === "section") {
         if (task.expandedSections == null) {
           task.expandedSections = new Set(task.lastItems
@@ -307,6 +320,8 @@
         if (task.expandedSections.has(item.agentId)) {
           task.expandedSections.delete(item.agentId);
         } else task.expandedSections.add(item.agentId);
+      } else if (item) {
+        task.openItems.set(item.id, !isItemOpen(task, item));
       }
       render();
       return;
