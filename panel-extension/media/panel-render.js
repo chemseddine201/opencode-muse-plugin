@@ -86,8 +86,9 @@
     if (s.tool) add("Tool", `<code>${esc(s.tool)}</code>`);
     if (s.files?.length) {
       add(s.files.length > 1 ? "Files" : "File", s.files.map((f, i) =>
-        `<button class="target" data-open-file="${esc(row.id)}" data-index="${i}">${
-          esc(fileLabel(f))}</button>`).join(", ")
+        `<button class="target" data-open-file-path="${esc(f.path)}"${
+          f.line ? ` data-open-line="${esc(f.line)}"` : ""
+          } title="Open file">${esc(fileLabel(f))}</button>`).join(", ")
         + (s.moreFiles ? ` <span class="muted">(+${esc(s.moreFiles)} more not listed by the agent)</span>` : ""));
     }
     if (s.command) add("Command", `<code>${esc(s.command)}</code>`);
@@ -274,9 +275,10 @@
       ? new Set(dfsOrder.slice(0, DEFAULT_OPEN_AGENTS))
       : new Set(expanded);
     const final = all.find((r) => r.entry === "final");
-    const items = [{ id: "__started", kind: "started", label: "Started",
-      status: "done", startedAt: turn?.startedAt ?? null, depth: 0,
-      detailTitle: "Started",
+    const items = [{ id: "__started", kind: "started",
+      label: "Prompt sent", status: "done",
+      startedAt: turn?.startedAt ?? null, depth: 0,
+      detailTitle: "Prompt sent",
       detail: turn?.prompt ?? "" }];
     // Main timeline: main-agent steps, comments and root launches
     // in creation order. An agent's own steps and its nested
@@ -304,11 +306,12 @@
           ?.title ?? "" });
     } else {
       items.push({ id: "__completed", kind: "completed",
-        label: turn.status === "done" ? "Completed"
-          : turn.status === "error" ? "Failed" : "Canceled",
+        label: turn.status === "done" ? "Completed \u00b7 Final response"
+          : turn.status === "error" ? "Failed \u00b7 Final response"
+          : "Canceled",
         status: turn.status === "done" ? "done" : turn.status, depth: 0,
         startedAt: turn.endedAt ?? final?.startedAt ?? null,
-        row: final ?? null, detailTitle: "Summary",
+        row: final ?? null, detailTitle: "Final response",
         detail: final?.detail ?? final?.title ?? "" });
     }
     const emitted = new Set();
@@ -379,8 +382,9 @@
         : "";
       return `<div class="file-card">${preview}<div class="file-meta">`
         + `<span class="file-icon">{ }</span><span class="file-name">`
-        + `<button class="target" data-open-file="${esc(row.id)}" `
-        + `data-index="${i}">${esc(name)}</button>`
+        + `<button class="target" data-open-file-path="${esc(f.path)}"`
+        + (f.line ? ` data-open-line="${esc(f.line)}"` : "")
+        + ` title="Open file">${esc(name)}</button>`
         + `<span class="file-ext muted">${esc(ext)}</span></span>`
         + `<span class="file-more muted">\u2026</span></div></div>`;
     }).join("");
@@ -408,8 +412,8 @@
   /** Inline detail under one timeline item. Markdown body (JSON
    * arguments highlighted instead), specs, file cards, honest
    * limits, origin, clock. Inline mode drops the title that
-   * would only repeat the item head above it; Summary keeps
-   * its heading. */
+   * would only repeat the item head above it; Prompt sent and
+   * Final response keep their headings. */
   function detailHtml(item, opts) {
     if (!item) return "";
     const row = item.row ?? null;
@@ -417,12 +421,22 @@
       ?? (item.kind === "launched" ? launchedLabel(row) : item.label);
     const body = item.detail ?? row?.detail ?? row?.task ?? "";
     const clock = clockText(item);
-    const showTitle = !opts?.inline || item.kind === "completed";
-    const json = body ? jsonHtml(body) : "";
+    const showTitle = !opts?.inline || item.kind === "completed"
+      || item.kind === "started";
+    const json = item.kind === "started" || item.kind === "completed"
+      ? "" : (body ? jsonHtml(body) : "");
+    const bodyClass = item.kind === "started" ? " prompt-text"
+      : item.kind === "completed" ? " response-text" : "";
+    const emptyNote = !body && item.kind === "started"
+      ? "Prompt not available from the source."
+      : !body && item.kind === "completed"
+        ? "Final response not available from the source." : "";
     return (showTitle
         ? `<h2 class="detail-title">${esc(title)}</h2>` : "")
       + (json || (body
-        ? `<div class="detail-text md">${bodyHtml(body)}</div>` : ""))
+        ? `<div class="detail-text md${bodyClass}">${bodyHtml(body)}</div>`
+        : emptyNote
+          ? `<p class="muted">${esc(emptyNote)}</p>` : ""))
       + (row?.specs?.tool
         ? '<p class="detail-label muted">Tool arguments</p>' : "")
       + (row ? specsHtml(row) : "")

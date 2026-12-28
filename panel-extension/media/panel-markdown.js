@@ -2,8 +2,10 @@
 // (headings, lists, code, tables, links, quotes) instead of raw
 // text. Safe by construction: the source is HTML-escaped first
 // and only our own tags are emitted; link targets are limited
-// to http/https and rendered as buttons the host opens, so a
-// response can never inject markup or a javascript: URL.
+// to http/https, and local file references (relative paths,
+// file:// URLs, optional :line) rendered as buttons the host
+// resolves to a real file before opening, so a response can
+// never inject markup or a javascript: URL.
 // Loaded before panel-render.js; exposes window.MusePanelMarkdown.
 (function () {
   "use strict";
@@ -14,23 +16,61 @@
       "'": "&#39;" }[c]));
   }
 
+
+  // A conservative local-file reference: path-like, no spaces,
+  // optional :line[:column] or #Lline suffix. Returns the button
+  // attributes or null. The host re-validates and only opens a
+  // file that really exists.
+  function fileRef(raw) {
+    let ref = String(raw ?? "").trim();
+    if (!ref || /[\s"'<>]/.test(ref)) return null;
+    let line = null;
+    const hash = ref.match(/#L(\d+)(?:-L?\d+)?$/i);
+    if (hash) { line = hash[1]; ref = ref.slice(0, hash.index); }
+    const suffix = ref.match(/^(.*?):(\d+)(?::(\d+))?$/);
+    if (suffix && !/^[a-zA-Z]:$/.test(suffix[1])
+        && !/^file:$/i.test(suffix[1])) {
+      ref = suffix[1]; line ??= suffix[2];
+    }
+    const isFileUrl = /^file:\/\//i.test(ref);
+    const isWin = /^[a-zA-Z]:[\\/]/.test(ref);
+    const isAbs = ref.startsWith("/") && !ref.startsWith("//");
+    const isRel = /^(\.\.?[\\/]|[\w.@-]+[\\/])/.test(ref)
+      || /^[\w.@-]+\.[a-zA-Z][\w]{0,9}$/.test(ref);
+    if (!isFileUrl && !isWin && !isAbs && !isRel) return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref) && !isFileUrl && !isWin) {
+      return null;
+    }
+    return { path: ref, line };
+  }
+  const fileButton = (ref, labelHtml) =>
+    `<button class="md-link md-file" data-md-file="${esc(ref.path)}"`
+    + (ref.line ? ` data-md-line="${esc(ref.line)}"` : "")
+    + ` title="Open file">${labelHtml}</button>`;
+
   // Inline markup on already-escaped text. Code spans are lifted
   // out first so their contents stay literal.
   function inline(text) {
     const codes = [];
     let s = esc(text).replace(/``([^`]+)``|`([^`\n]+)`/g,
       (_, a, b) => {
-        codes.push(`<code>${a ?? b}</code>`);
+        const text = a ?? b;
+        const ref = fileRef(text.replace(/&amp;/g, "&"));
+        codes.push(ref ? fileButton(ref, `<code>${text}</code>`)
+          : `<code>${text}</code>`);
         return `\u0000${codes.length - 1}\u0000`;
       });
-    // Images and links: http/https only, opened by the host.
+    // Images and links: http/https opened by the host; local
+    // file references open the file in the editor.
     s = s.replace(/!?\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
       (whole, label, url) => {
         const clean = url.replace(/&amp;/g, "&");
-        if (!/^https?:\/\//i.test(clean)
-            || /["'<>]/.test(clean)) return label;
-        return `<button class="md-link" data-md-url="${esc(clean)}">`
-          + `${label || esc(clean)}</button>`;
+        if (/^https?:\/\//i.test(clean) && !/["'<>]/.test(clean)) {
+          return `<button class="md-link" data-md-url="${esc(clean)}">`
+            + `${label || esc(clean)}</button>`;
+        }
+        const ref = whole.startsWith("!") ? null : fileRef(clean);
+        return ref ? fileButton(ref, label || esc(clean)) : label;
       });
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,
       (_, pre, url) => `${pre}<button class="md-link" `
@@ -186,5 +226,5 @@
     return out.join("");
   }
 
-  window.MusePanelMarkdown = { mdHtml, esc };
+  window.MusePanelMarkdown = { mdHtml, esc, fileRef };
 })();

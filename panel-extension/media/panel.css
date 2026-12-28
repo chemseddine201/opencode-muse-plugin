@@ -193,3 +193,12 @@ button { font: inherit; color: inherit; background: none; border: none;
 .json-string { color: #a3e635; }
 .json-num { color: #c084fc; }
 .json-kw { color: #7cc4ff; }
+
+/* Sent prompt and final response: clearly framed blocks. */
+.prompt-text, .response-text { border-left: 3px solid #2c4258;
+  background: #1b2430; border-radius: 0 10px 10px 0;
+  padding: 10px 12px; }
+.response-text { border-left-color: #1f5138; background: #16241c; }
+.md-file { text-align: left; }
+.md-file:hover code { border-color: #7cc4ff; }
+.file-name .target:hover { color: #7cc4ff; text-decoration: underline; }

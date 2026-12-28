@@ -1,4 +1,4 @@
-// Muse Panel extension host (0.8.3).
+// Muse Panel extension host (0.8.4).
 // Two inputs, one state, every event applied once (by its eid):
 //   - live: SSE from the standalone plugin server (live-client.js),
 //     each event the moment it is published;
@@ -85,6 +85,83 @@ function snapshot(state) {
   return { turnId: state.turnId, title: taskTitle(state),
     turn: state.turn, stages: [...state.stages.values()],
     rows: [...state.rows.values()] };
+}
+
+
+/**
+ * Parse a file reference from the webview: plain path, file://
+ * URL, optional #L<line>[-<end>] and :<line>[:<column>] suffixes.
+ * Returns { path, line, column } or null for anything unsafe or
+ * not a file reference (other schemes, device paths, NUL).
+ */
+function parseFileRef(raw, line, column) {
+  if (typeof raw !== "string") return null;
+  let ref = raw.trim();
+  if (!ref || ref.includes("\0") || ref.length > 4096) return null;
+  let ln = Number.isInteger(line) ? line : null;
+  let col = Number.isInteger(column) ? column : null;
+  const hash = ref.match(/#L(\d+)(?:-L?\d+)?$/i);
+  if (hash) { ln ??= Number(hash[1]); ref = ref.slice(0, hash.index); }
+  if (/^file:/i.test(ref)) {
+    try {
+      const url = new URL(ref);
+      if (url.hostname && url.hostname !== "localhost") return null;
+      ref = decodeURIComponent(url.pathname);
+      if (/^\/[a-zA-Z]:\//.test(ref)) ref = ref.slice(1);
+    } catch { return null; }
+  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref)
+      && !/^[a-zA-Z]:[\\/]/.test(ref)) {
+    return null; // http:, javascript:, data:, ... never files
+  } else {
+    try { ref = decodeURIComponent(ref); } catch { /* keep raw */ }
+  }
+  const suffix = ref.match(/^(.*?):(\d+)(?::(\d+))?$/);
+  if (suffix && !/^[a-zA-Z]:$/.test(suffix[1])) {
+    ref = suffix[1];
+    ln ??= Number(suffix[2]);
+    col ??= suffix[3] ? Number(suffix[3]) : null;
+  }
+  if (!ref || /^\\\\[?.]\\/.test(ref)) return null; // device paths
+  const clamp = (n) => (Number.isFinite(n) && n > 0
+    ? Math.min(Math.floor(n), 10_000_000) : null);
+  return { path: ref, line: clamp(ln), column: clamp(col) };
+}
+
+const isFile = (p) => {
+  try { return fs.statSync(p).isFile(); } catch { return false; }
+};
+
+/**
+ * Resolve a parsed reference to a real file on disk. Absolute
+ * paths must exist as files; relative paths resolve inside the
+ * open workspace folders only (no escaping them), then by a
+ * unique workspace search for the same relative tail.
+ */
+async function resolveFile(ref) {
+  if (!ref) return null;
+  const folders = (host.workspace.workspaceFolders ?? [])
+    .map((f) => f.uri.fsPath);
+  if (path.isAbsolute(ref.path) || /^[a-zA-Z]:[\\/]/.test(ref.path)) {
+    return isFile(ref.path) ? ref.path : null;
+  }
+  const rel = ref.path.replace(/^\.[\\/]/, "");
+  for (const root of folders) {
+    const candidate = path.resolve(root, rel);
+    const inside = candidate === root
+      || candidate.startsWith(root + path.sep);
+    if (inside && isFile(candidate)) return candidate;
+  }
+  if (typeof host.workspace.findFiles === "function"
+      && !rel.includes("..")) {
+    const glob = "**/" + rel.replace(/\\/g, "/")
+      .replace(/[{}\[\]*?]/g, "\\$&");
+    try {
+      const found = await host.workspace.findFiles(glob, null, 2);
+      const files = found.map((u) => u.fsPath).filter(isFile);
+      if (files.length === 1) return files[0];
+    } catch { /* search unavailable; stay unresolved */ }
+  }
+  return null;
 }
 
 class PanelProvider {
@@ -267,11 +344,16 @@ class PanelProvider {
   async onMessage(msg, view) {
     try {
       if (msg?.type === "openFile" && msg.path) {
+        const ref = parseFileRef(msg.path, msg.line, msg.column);
+        const file = await resolveFile(ref);
+        if (!file) return; // only real files open, nothing else
         const doc = await host.workspace.openTextDocument(
-          host.Uri.file(msg.path));
-        const editor = await host.window.showTextDocument(doc);
-        if (msg.line) {
-          const pos = new host.Position(Math.max(0, msg.line - 1), 0);
+          host.Uri.file(file));
+        const editor = await host.window.showTextDocument(doc,
+          { preview: false });
+        if (ref.line) {
+          const pos = new host.Position(ref.line - 1,
+            Math.max(0, (ref.column ?? 1) - 1));
           editor.selection = new host.Selection(pos, pos);
           editor.revealRange(new host.Range(pos, pos),
             host.TextEditorRevealType.InCenter);
@@ -341,4 +423,4 @@ function activate(context) {
 function deactivate() {}
 
 module.exports = { activate, deactivate,
-  _test: { createState, applyEvent, snapshot, taskTitle, eventsFile, PanelProvider } };
+  _test: { createState, applyEvent, snapshot, taskTitle, eventsFile, PanelProvider, parseFileRef, resolveFile } };

@@ -111,16 +111,16 @@
   }
 
   // Is this item's inline detail open? User override wins;
-  // otherwise Completed / Working... / a running step start
-  // open, a SUBAGENT section follows its children (open section
-  // shows its detail under its header, then its steps), and
-  // everything else (Started, finished steps, launches) starts
-  // collapsed until clicked.
+  // otherwise Prompt sent / Completed (final response) /
+  // Working... / a running step start open so the sent prompt
+  // and the final response are always clearly visible, a
+  // SUBAGENT section follows its children, and everything else
+  // (finished steps, launches) starts collapsed until clicked.
   function isItemOpen(task, item) {
     if (item.kind === "section") return !item.collapsed;
     if (task.openItems.has(item.id)) return task.openItems.get(item.id);
-    return item.kind === "completed" || item.kind === "working"
-      || item.status === "running";
+    return item.kind === "started" || item.kind === "completed"
+      || item.kind === "working" || item.status === "running";
   }
 
   function upsertItem(task, item) {
@@ -329,6 +329,20 @@
     const mdBtn = event.target.closest("[data-md-url]");
     if (mdBtn && host) {
       host.postMessage({ type: "openUrl", url: mdBtn.dataset.mdUrl });
+      return;
+    }
+    const mdFile = event.target.closest("[data-md-file]");
+    if (mdFile && host) {
+      host.postMessage({ type: "openFile",
+        path: mdFile.dataset.mdFile,
+        line: Number(mdFile.dataset.mdLine) || undefined });
+      return;
+    }
+    const pathBtn = event.target.closest("[data-open-file-path]");
+    if (pathBtn && host) {
+      host.postMessage({ type: "openFile",
+        path: pathBtn.dataset.openFilePath,
+        line: Number(pathBtn.dataset.openLine) || undefined });
       return;
     }
     if (!host || !task) return;

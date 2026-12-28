@@ -1,4 +1,4 @@
-# Muse Panel (0.8.3)
+# Muse Panel (0.8.4)
 
 Progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn
@@ -112,3 +112,10 @@ pane, no tabs); clicking the task head opens/collapses it.
 Started, Working..., each step and each SUBAGENT section opens
 its details directly under itself, inline (Markdown rendered,
 JSON tool arguments highlighted), no separate detail pane.
+
+0.8.4: the sent prompt ("Prompt sent") and the final response
+("Completed · Final response") are framed and open by default in
+every task box. File cards, file specs and Markdown file links /
+code paths open the real file in the editor at its line; the host
+only opens paths that resolve to an existing file (relative paths
+inside the workspace), never other schemes.
