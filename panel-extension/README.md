@@ -25,19 +25,18 @@ Disable the bus with `OPENCODE_MUSE_PLUGIN_PANEL=off`. Override the
 file with `OPENCODE_MUSE_PLUGIN_PANEL_FILE` (plugin side) or the
 `musePanel.eventsFile` setting (extension side).
 
-## Install (local)
+## Install (automatic)
 
-Copy this folder into your editor's extensions directory, e.g. on
-Windows for VS Code:
-
-```text
-%USERPROFILE%\.vscode\extensions\chemseddine201.muse-panel-0.1.0
+```bash
+npx opencode-muse-plugin install-panel
 ```
 
-then restart the editor. The **Muse** icon appears in the activity
-bar. For development: open this folder and press F5
-(Extension Development Host), or package with `npx @vscode/vsce package`.
+The command copies this extension into the editor's extensions
+directory for you (backing up any previous install first) - no
+manual copy. Then restart the editor; the **Muse** icon appears
+in the activity bar. Use `--dry-run` to preview, or
+`--extensions-dir <path>` for a non-default extensions directory.
 
-Works in VS Code and Antigravity IDE (VS Code fork). Inside
+Works in the editor and Antigravity IDE. Inside
 Antigravity's own chat the markdown checklist remains the fallback;
 this panel is the native-grade surface beside it.

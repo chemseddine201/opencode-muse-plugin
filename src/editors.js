@@ -5,11 +5,11 @@
 // - OpenCode: `plugins` array in ~/.config/opencode/opencode.jsonc accepts
 //   npm package names and local directories (opencode.ai/docs/plugins).
 //   Handled in installer.js.
-// - VS Code (native Copilot Chat): documented "Custom Endpoint" BYOK
+// - The editor (native Copilot Chat): documented "Custom Endpoint" BYOK
 //   provider configured in chatLanguageModels.json next to settings.json
-//   (code.visualstudio.com/docs/agent-customization/model-providers).
-//   Auto-merged when the VS Code user dir exists.
-// - Continue (VS Code/JetBrains extension): ~/.continue/config.yaml model
+//   (the editor's model-provider docs).
+//   Auto-merged when the editor user dir exists.
+// - Continue (the editor/JetBrains extension): ~/.continue/config.yaml model
 //   entries with provider: openai + apiBase. Auto-merged when ~/.continue
 //   exists.
 // - Antigravity: documented Enterprise Gateway user config
@@ -26,14 +26,14 @@
 //   unofficial local Cloud Code proxy; Muse Desktop appears ALONGSIDE
 //   native models. Explicit opt-in only, ToS/account risk, see that file.
 // - Cline / Roo Code / ZooCode: documented "OpenAI Compatible" provider,
-//   but settings (incl. API key) live in the extension UI / VS Code secret
+//   but settings (incl. API key) live in the extension UI / the editor secret
 //   storage, not a config file we can merge. Snippet/manual steps only.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MODEL_ID, MODEL_NAME, discoverModels } from "./core.js";
 import { proxyBaseUrl } from "./local-config.js";
 
-export function vscodeUserDir(platform = process.platform, env = process.env, home = homedir()) {
+export function editorUserDir(platform = process.platform, env = process.env, home = homedir()) {
   if (platform === "win32") {
     return join(env.APPDATA || join(home, "AppData", "Roaming"), "Code", "User");
   }
@@ -43,8 +43,8 @@ export function vscodeUserDir(platform = process.platform, env = process.env, ho
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "Code", "User");
 }
 
-export function vscodeConfigPath(platform, env, home) {
-  return join(vscodeUserDir(platform, env, home), "chatLanguageModels.json");
+export function editorConfigPath(platform, env, home) {
+  return join(editorUserDir(platform, env, home), "chatLanguageModels.json");
 }
 
 export function continueConfigPath(home = homedir()) {
@@ -55,7 +55,7 @@ export function antigravityConfigPath(home = homedir()) {
   return join(home, ".gemini", "config", "config.json");
 }
 
-export function vscodeGroup({ token, port, models = discoverModels() }) {
+export function editorGroup({ token, port, models = discoverModels() }) {
   return {
     name: MODEL_NAME,
     vendor: "customendpoint",
@@ -80,11 +80,11 @@ export function stripBom(text) {
 }
 
 /** Merge our group into chatLanguageModels.json text. Throws on bad JSON. */
-export function mergeVsCodeConfig(text, { token, port, models }) {
+export function mergeEditorConfig(text, { token, port, models }) {
   const clean = stripBom(text);
   const groups = clean && clean.trim() ? JSON.parse(clean) : [];
   if (!Array.isArray(groups)) throw new Error("chatLanguageModels.json is not a JSON array");
-  const group = vscodeGroup({ token, port, models });
+  const group = editorGroup({ token, port, models });
   const idx = groups.findIndex((g) => g && g.vendor === "customendpoint" && g.name === MODEL_NAME);
   const changed = idx === -1 || JSON.stringify(groups[idx]) !== JSON.stringify(group);
   if (idx === -1) groups.push(group);
@@ -253,7 +253,7 @@ export function removeAntigravityOurs(text, { token = null, port = null, models 
 export function snippetFiles({ token, port, models = discoverModels() }) {
   const base = proxyBaseUrl(port);
   return {
-    "vscode-chatLanguageModels.json": JSON.stringify([vscodeGroup({ token, port, models })], null, 2) + "\n",
+    "editor-chatLanguageModels.json": JSON.stringify([editorGroup({ token, port, models })], null, 2) + "\n",
     "continue-config.yaml":
       `name: Local Config\nversion: 1.0.0\nschema: v1\nmodels:\n${continueModelYaml({ token, port, models })}`,
     "antigravity-gateway.json": JSON.stringify(antigravityGateway({ token, port, models }), null, 2) + "\n",
@@ -300,13 +300,13 @@ curl test:
  *   --with-<editor>    replace-mode integration (only where extend is
  *                      impossible), explicit opt-in with a loud warning.
  * Editors that natively support adding a model alongside (OpenCode,
- * VS Code, Continue) already extend by default, so they need no flag;
+ * the editor, Continue) already extend by default, so they need no flag;
  * only real flags exist — no dead --extend-* switches.
  */
 export const EDITOR_CAPABILITIES = [
   { editor: "opencode", mode: "extend", flag: null,
     note: "Plugin entry added alongside existing providers/models." },
-  { editor: "vscode", mode: "extend", flag: null,
+  { editor: "editor", mode: "extend", flag: null,
     note: "Custom Endpoint group added alongside existing models." },
   { editor: "continue", mode: "extend", flag: null,
     note: "Model entry appended alongside existing models." },

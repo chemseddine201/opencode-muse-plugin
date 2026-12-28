@@ -2,7 +2,7 @@
 
 **English** | [العربية](#النسخة-العربية)
 
-**OpenCode Muse plugin: use your personal Muse agent in OpenCode, VS Code
+**OpenCode Muse plugin: use your personal Muse agent in OpenCode, the editor
 and Antigravity via muse-cli — no Muse Code subscription or API key.**
 
 ```bash
@@ -30,7 +30,7 @@ OpenAI-compatible endpoint.
 | Streaming | Buffered reply with progress heartbeats (since 0.9.0) | Native token streaming |
 | Tool calls | Strict-JSON text envelope, editor executes | Native structured tool calls |
 | Model catalog | Muse Desktop only (no discovery source yet) | Account catalog with variants |
-| Editors | OpenCode, VS Code, Antigravity, Continue, Cline | Mostly OpenCode |
+| Editors | OpenCode, the editor, Antigravity, Continue, Cline | Mostly OpenCode |
 
 > [!CAUTION]
 > **Do not use versions up to 0.6.0 — use 0.9.2.** Previous versions
@@ -69,7 +69,7 @@ OpenAI-compatible endpoint.
 
 ## Quick install
 
-One command installs and links everything (OpenCode, VS Code, Continue,
+One command installs and links everything (OpenCode, the editor, Continue,
 editor snippets, local proxy token). Antigravity is **not** touched by
 default (see the warning above):
 
@@ -91,7 +91,7 @@ version exists on npm; nothing is ever downloaded without the explicit
 | Editor | Auto-link on install/update |
 |---|---|
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
-| VS Code | Yes, when the VS Code user directory is detected |
+| The editor | Yes, when the editor user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
 | Antigravity | **No — explicit opt-in only.** `--extend-antigravity`: Muse Desktop **alongside** native models (unofficial, ToS risk). `--with-antigravity`: gateway **replace** (takes over ALL inference, disables Google models). A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
@@ -106,7 +106,7 @@ alongside already extend by default, so they need no flag.
 | Editor | Mode | Flag |
 |---|---|---|
 | OpenCode | extend (default) | — |
-| VS Code | extend (default, when detected) | — |
+| The editor | extend (default, when detected) | — |
 | Continue | extend (default, when detected) | — |
 | Antigravity | extend (opt-in, unofficial) | `--extend-antigravity` |
 | Antigravity | replace / gateway (opt-in) | `--with-antigravity` |
@@ -136,7 +136,7 @@ The `npx opencode-muse-plugin install` command:
 4. Generates a local proxy token (stored in
    `~/.config/opencode-muse-plugin/token`, mode `0600`) and writes
    ready-to-paste editor snippets next to it.
-5. Auto-links **VS Code** (native Copilot Chat "Custom Endpoint") and
+5. Auto-links **the editor** (native Copilot Chat "Custom Endpoint") and
    **Continue** when they are detected on your machine (see the table
    above). **Antigravity is never written to by default** — only with
    the explicit `--with-antigravity` opt-in — and any gateway damage
@@ -220,7 +220,7 @@ agent's available models, so the picker shows **only the default model**:
 | **Muse Desktop** | `muse-desktop` | Default model |
 
 This applies everywhere: `/models` in OpenCode
-(`opencode-muse-plugin/muse-desktop`), the model lists written for VS Code,
+(`opencode-muse-plugin/muse-desktop`), the model lists written for the editor,
 Continue and Antigravity, and the proxy's `GET /v1/models`.
 
 When a real model list becomes available (a future `muse-cli` command or
@@ -256,18 +256,18 @@ included; replies are buffered because muse-cli returns complete turns).
 Keep it running while you use the editors below, and never expose the
 port publicly — anyone with the token can spend your Muse quota.
 
-### VS Code (auto-linked when detected)
+### The editor (auto-linked when detected)
 
-VS Code's native chat supports BYOK "Custom Endpoint" models configured
+The editor's native chat supports BYOK "Custom Endpoint" models configured
 in `chatLanguageModels.json`
-([docs](https://code.visualstudio.com/docs/agent-customization/model-providers)).
+(the editor's model-provider docs).
 The installer merges a **Muse Desktop** group into that file when your
-VS Code user directory exists (Windows `%APPDATA%\Code\User`, macOS
+editor user directory exists (Windows `%APPDATA%\Code\User`, macOS
 `~/Library/Application Support/Code/User`, Linux `~/.config/Code/User`).
-Restart VS Code, start `serve`, and pick the model in the chat model
+Restart the editor, start `serve`, and pick the model in the chat model
 picker. Manual route: snippet in
-`~/.config/opencode-muse-plugin/snippets/vscode-chatLanguageModels.json`
-or `examples/vscode-chatLanguageModels.json`, or use
+`~/.config/opencode-muse-plugin/snippets/editor-chatLanguageModels.json`
+or `examples/editor-chatLanguageModels.json`, or use
 **Chat: Manage Language Models → Add Models → Custom Endpoint**
 (Chat Completions) in the UI. Note: BYOK covers chat/agent, not inline
 completions.
@@ -373,7 +373,7 @@ hub bypassed the proxy — check `CLOUD_CODE_URL`/the setting and restart.
 > `jetski.cloudCodeUrl`, in which case Muse Desktop simply will not
 > appear. It has not been verified by us on a real Windows/Antigravity
 > install. Use `--with-antigravity` (documented gateway, replace) or
-> OpenCode/VS Code if you do not accept this risk.
+> OpenCode/the editor if you do not accept this risk.
 
 
 To undo a gateway write or extend mode — including damage left by versions ≤ 0.6.0,
@@ -397,7 +397,7 @@ recovery is the same edits by hand, or restoring that `.bak-*` backup.
 ### Cline / Roo Code / ZooCode (manual — UI-only settings)
 
 These extensions support an "OpenAI Compatible" provider, but their
-settings (including the API key) live in the extension UI / VS Code
+settings (including the API key) live in the extension UI / the editor
 secret storage, not in a mergeable config file. With `serve` running:
 open the extension settings → API Provider **OpenAI Compatible** →
 Base URL `http://127.0.0.1:8787/v1` → API Key = your local proxy token
@@ -414,7 +414,7 @@ model `muse-desktop`.
 ```text
 OpenCode ──plugin──┐
                    ├─► serialize conversation + tool schemas into one prompt
-VS Code / Continue ├─► local proxy (127.0.0.1, bearer token)
+The editor / Continue ├─► local proxy (127.0.0.1, bearer token)
 Antigravity / Cline┘        │
                             ▼
                    muse-cli send "<prompt>" --thread <side-chat> --wait N
@@ -568,7 +568,7 @@ it at all — that is the safest option.
 ## Muse Panel extension (0.1.0, unreleased)
 
 Antigravity-style progress surface for Muse Desktop: a sidebar
-webview (`vscode-extension/`) renders each turn as stages with
+webview (`panel-extension/`) renders each turn as stages with
 expandable action rows and clickable files. The plugin's existing
 event-driven progress stream (watch + history detail, no polling)
 is tapped in `sendToMuse`, mapped to typed/statused rows
@@ -576,9 +576,13 @@ is tapped in `sendToMuse`, mapped to typed/statused rows
 `~/.config/opencode-muse-plugin/panel-events.ndjson`
 (`src/panel-bus.js`); the extension watches that file and updates
 rows in place. Disable with `OPENCODE_MUSE_PLUGIN_PANEL=off`.
-Install: copy `vscode-extension/` to
-`%USERPROFILE%\.vscode\extensions\chemseddine201.muse-panel-0.1.0`
-and restart the editor (VS Code or Antigravity IDE). Inside
+Install automatically (no manual copy):
+
+```bash
+npx opencode-muse-plugin install-panel
+```
+
+then restart the editor (Antigravity IDE). Inside
 Antigravity's own chat the markdown checklist remains the fallback.
 
 ## Doctor
@@ -605,8 +609,7 @@ npx opencode-muse-plugin doctor --subagents-shape
 - Node.js ≥ 18 (developed/tested on Node 24; zero dependencies).
 - OpenCode V2 plugin registration (`LanguageModelV3` via the AI SDK hook);
   OpenCode 1.x via `examples/opencode-v1.jsonc`.
-- Windows, macOS, Linux. Antigravity extend targets the VS Code-based
-  Antigravity IDE (`jetski.cloudCodeUrl` + hub env `CLOUD_CODE_URL`).
+- Windows, macOS, Linux. Antigravity extend targets the Antigravity IDE (`jetski.cloudCodeUrl` + hub env `CLOUD_CODE_URL`).
 
 ## Limitations (honest)
 
@@ -665,7 +668,7 @@ fallback.
 
 Installer/update flags: `--dry-run`, `--yes`, `--config <path>`,
 `--plugin-entry <value>`, `--port <n>`,
-`--editors opencode,vscode,continue` (adding `antigravity` there is an
+`--editors opencode,editor,continue` (adding `antigravity` there is an
 explicit opt-in to writing its gateway config), `--with-antigravity`
 (Antigravity gateway replace opt-in), `--extend-antigravity`
 (Antigravity extend opt-in, unofficial — see above; mutually exclusive
@@ -679,7 +682,7 @@ the fresh install. Run `npx opencode-muse-plugin --help` for details.
 Remove the plugin entry from `~/.config/opencode/opencode.jsonc`, delete
 `~/.config/opencode/opencode-muse-plugin/` and
 `~/.config/opencode-muse-plugin/` (token + snippets), remove the
-**Muse Desktop** group from VS Code's `chatLanguageModels.json` and the
+**Muse Desktop** group from the editor's `chatLanguageModels.json` and the
 model from `~/.continue/config.yaml`. If you ever opted in to
 Antigravity gateway or extend mode, run
 `npx opencode-muse-plugin restore-antigravity` to remove this plugin's
@@ -723,7 +726,7 @@ MIT © chemseddine201
 > ذلك الملف.
 
 استخدم **وكيلك الشخصي على [muse.ai](https://muse.ai)** بوصفه نموذجًا
-للبرمجة — **Muse Desktop** — داخل **OpenCode وVS Code وAntigravity
+للبرمجة — **Muse Desktop** — داخل **OpenCode والمحرر وAntigravity
 وContinue وCline**، وفي أي محرر يدعم نقطة نهاية مخصصة متوافقة مع واجهة
 OpenAI.
 
@@ -740,7 +743,7 @@ Muse الخاص بك. لا يلزم اشتراك في Muse Code ولا مفتا�
 
 ## التثبيت السريع
 
-أمر واحد يثبّت كل شيء ويربطه (OpenCode وVS Code وContinue ومقتطفات
+أمر واحد يثبّت كل شيء ويربطه (OpenCode والمحرر وContinue ومقتطفات
 المحررات ورمز الوكيل المحلي)، دون تثبيت عام. ولا يُمسّ Antigravity
 افتراضيًا (انظر التحذير أعلاه):
 
@@ -782,7 +785,7 @@ npx opencode-muse-plugin doctor
 | Editor | Auto-link on install/update |
 |---|---|
 | OpenCode | Yes — plugin entry merged into `opencode.jsonc` (backup kept) |
-| VS Code | Yes, when the VS Code user directory is detected |
+| The editor | Yes, when the editor user directory is detected |
 | Continue | Yes, when `~/.continue` exists |
 | Antigravity | **No — explicit opt-in only.** `--extend-antigravity`: Muse Desktop **alongside** native models (unofficial, ToS risk). `--with-antigravity`: gateway **replace** (takes over ALL inference, disables Google models). A default install writes nothing there and cleans up damage left by versions ≤ 0.6.0 |
 | Cline / Roo / Zoo | No — manual snippet only (settings live in the extension UI / secret storage) |
@@ -801,7 +804,7 @@ Muse Desktop **إلى جوار** نماذج المحرر الموجودة دون
 | Editor | Mode | Flag |
 |---|---|---|
 | OpenCode | extend (default) | — |
-| VS Code | extend (default, when detected) | — |
+| The editor | extend (default, when detected) | — |
 | Continue | extend (default, when detected) | — |
 | Antigravity | extend (opt-in, unofficial) | `--extend-antigravity` |
 | Antigravity | replace / gateway (opt-in) | `--with-antigravity` |
@@ -839,7 +842,7 @@ opencode plugin add opencode-muse-plugin
 4. يولّد رمزًا (token) للوكيل المحلي ويحفظه في
    `~/.config/opencode-muse-plugin/token` بصلاحيات `0600`، ويكتب إلى
    جواره مقتطفات إعداد جاهزة للنسخ خاصة بالمحررات.
-5. يربط تلقائيًا محرر **VS Code** (عبر ميزة «Custom Endpoint» الأصلية في
+5. يربط تلقائيًا المحرر (عبر ميزة «Custom Endpoint» الأصلية في
    Copilot Chat) وأداة **Continue** عند اكتشافهما على جهازك (انظر
    الجدول أعلاه). **ولا يُكتب في إعدادات Antigravity افتراضيًا أبدًا**،
    بل باختيارك الصريح عبر الخيار `--with-antigravity` فقط، كما يُنظَّف
@@ -953,7 +956,7 @@ opencode run --model opencode-muse-plugin/muse-desktop "Explain this repo's stru
 </div>
 
 ويسري هذا في كل مكان: الأمر `/models` في OpenCode
-(`opencode-muse-plugin/muse-desktop`)، وقوائم النماذج المكتوبة لـ VS Code
+(`opencode-muse-plugin/muse-desktop`)، وقوائم النماذج المكتوبة للمحرر
 وContinue وAntigravity، ومسار `GET /v1/models` في الوكيل المحلي.
 
 ومتى توفّرت قائمة نماذج حقيقية (أمر مستقبلي في `muse-cli` أو بيانات
@@ -998,20 +1001,20 @@ npx opencode-muse-plugin serve          # http://127.0.0.1:8787/v1
 أثناء استخدام المحررات الآتية، ولا تعرّض المنفذ للعامة أبدًا؛ إذ يستطيع
 أي شخص يمتلك الرمز استهلاك حصة Muse الخاصة بك.
 
-### VS Code (يُربط تلقائيًا عند اكتشافه)
+### المحرر (يُربط تلقائيًا عند اكتشافه)
 
-تدعم الدردشة الأصلية في VS Code نماذج «Custom Endpoint» بنظام «أحضر
+تدعم الدردشة الأصلية في المحرر نماذج «Custom Endpoint» بنظام «أحضر
 مفتاحك الخاص» (BYOK)، وتُضبط في ملف `chatLanguageModels.json`
-([الوثائق](https://code.visualstudio.com/docs/agent-customization/model-providers)).
+([الوثائق](https://the editor's model-provider docs)).
 يدمج برنامج التثبيت مجموعة **Muse Desktop** في هذا الملف عند وجود مجلد
-مستخدم VS Code (في Windows:
+مستخدم المحرر (في Windows:
 `%APPDATA%\Code\User`، وفي macOS:
 `~/Library/Application Support/Code/User`، وفي Linux:
 `~/.config/Code/User`).
-أعد تشغيل VS Code، وشغّل أمر `serve`، ثم اختر النموذج من قائمة اختيار
+أعد تشغيل the editor، وشغّل أمر `serve`، ثم اختر النموذج من قائمة اختيار
 نماذج الدردشة. أما الطريقة اليدوية فتتم عبر المقتطف الموجود في
-`~/.config/opencode-muse-plugin/snippets/vscode-chatLanguageModels.json`
-أو في `examples/vscode-chatLanguageModels.json`، أو عبر واجهة المستخدم:
+`~/.config/opencode-muse-plugin/snippets/editor-chatLanguageModels.json`
+أو في `examples/editor-chatLanguageModels.json`، أو عبر واجهة المستخدم:
 **Chat: Manage Language Models → Add Models → Custom Endpoint**
 (Chat Completions). ملاحظة: يغطي نظام BYOK الدردشة والوكيل، ولا يغطي
 الإكمال المضمّن (inline completions).
@@ -1143,7 +1146,7 @@ npx opencode-muse-plugin serve-extend   # keep running while Antigravity is open
 > `jetski.cloudCodeUrl`، وعندها لن يظهر نموذج Muse Desktop ببساطة.
 > ولم نتحقق منه بأنفسنا على تثبيت حقيقي في Windows وAntigravity.
 > فإن لم تقبل هذا الخطر، فاستخدم الخيار `--with-antigravity`
-> (البوابة الموثقة، بوضع الاستبدال) أو محرري OpenCode وVS Code.
+> (البوابة الموثقة، بوضع الاستبدال) أو محرري OpenCode والمحرر.
 
 
 وللتراجع عن أي كتابة في وضع البوابة أو وضع التمديد — بما في ذلك الضرر الذي تركته
@@ -1171,7 +1174,7 @@ npx opencode-muse-plugin restore-antigravity
 ### Cline وRoo Code وZooCode (يدويًا — إعدادات داخل الواجهة فقط)
 
 تدعم هذه الإضافات مزود «OpenAI Compatible»، لكن إعداداتها (بما في ذلك
-مفتاح الواجهة) محفوظة داخل واجهة الإضافة وتخزين VS Code السري، لا في ملف
+مفتاح الواجهة) محفوظة داخل واجهة الإضافة وتخزين المحرر السري، لا في ملف
 إعداد قابل للدمج. أثناء تشغيل `serve`: افتح إعدادات الإضافة ← مزود
 الواجهة (API Provider) **OpenAI Compatible** ← العنوان الأساسي
 (Base URL): `http://127.0.0.1:8787/v1` ← مفتاح الواجهة: رمز الوكيل
@@ -1190,7 +1193,7 @@ npx opencode-muse-plugin restore-antigravity
 ```text
 OpenCode ──plugin──┐
                    ├─► serialize conversation + tool schemas into one prompt
-VS Code / Continue ├─► local proxy (127.0.0.1, bearer token)
+the editor / Continue ├─► local proxy (127.0.0.1, bearer token)
 Antigravity / Cline┘        │
                             ▼
                    muse-cli send "<prompt>" --thread <side-chat> --wait N
@@ -1360,7 +1363,7 @@ npx opencode-muse-plugin computer-use read "<path>"
 
 خيارات برنامجي التثبيت والتحديث: `--dry-run` و`--yes` و`--config <path>` و
 `--plugin-entry <value>` و`--port <n>` و
-`--editors opencode,vscode,continue` (وإضافة `antigravity` إلى هذه
+`--editors opencode,editor,continue` (وإضافة `antigravity` إلى هذه
 القائمة اختيار صريح للكتابة في إعدادات البوابة الخاصة به) و
 `--with-antigravity` (اختيار صريح لوضع بوابة Antigravity بالاستبدال) و
 `--extend-antigravity` (اختيار صريح لوضع تمديد Antigravity، وهو غير
@@ -1374,7 +1377,7 @@ npx opencode-muse-plugin computer-use read "<path>"
 احذف إدخال الإضافة من ملف `~/.config/opencode/opencode.jsonc`، واحذف
 المجلدين `~/.config/opencode/opencode-muse-plugin/` و
 `~/.config/opencode-muse-plugin/` (الرمز والمقتطفات)، واحذف مجموعة
-**Muse Desktop** من ملف `chatLanguageModels.json` الخاص بـ VS Code،
+**Muse Desktop** من ملف `chatLanguageModels.json` الخاص بالمحرر،
 والنموذج من ملف `~/.continue/config.yaml`. وإذا كنت قد اخترت يومًا
 تفعيل وضع البوابة أو وضع التمديد في Antigravity، فنفّذ الأمر
 `npx opencode-muse-plugin restore-antigravity` لإزالة إدخالات البوابة

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, mergePluginEntry, parseArgs, restoreAntigravity } from "../src/installer.js";
 import {
-  mergeAntigravityConfig, mergeContinueConfig, mergeVsCodeConfig,
+  mergeAntigravityConfig, mergeContinueConfig, mergeEditorConfig,
   removeAntigravityOurs,
 } from "../src/editors.js";
 import { resolveOptions } from "../src/muse-cli.js";
@@ -95,7 +95,7 @@ test("install dry-run changes and runs nothing", () => {
   assert.equal(summary.editors.antigravity, "snippet-only");
 });
 
-test("install writes config with backup, token, snippets; auto-links VS Code + Continue", () => {
+test("install writes config with backup, token, snippets; auto-links the editor + Continue", () => {
   const home = tempHome();
   const configDir = join(home, ".config", "opencode");
   mkdirSync(configDir, { recursive: true });
@@ -111,17 +111,17 @@ test("install writes config with backup, token, snippets; auto-links VS Code + C
   assert.match(config, /opencode-muse-plugin/);
   assert.ok(summary.backupPath && existsSync(summary.backupPath));
   assert.equal(summary.verified, true);
-  assert.equal(summary.editors.vscode, "auto-linked");
+  assert.equal(summary.editors.editor, "auto-linked");
   assert.equal(summary.editors.continue, "auto-linked");
   assert.equal(summary.editors.antigravity, "snippet-only");
   assert.equal(summary.editors.cline, "manual-snippet");
   assert.ok(existsSync(summary.tokenPath));
   const token = readFileSync(summary.tokenPath, "utf8").trim();
   assert.match(token, /^chd_[0-9a-f]{64}$/);
-  const vscode = JSON.parse(readFileSync(join(home, ".config", "Code", "User", "chatLanguageModels.json"), "utf8"));
-  assert.equal(vscode[0].vendor, "customendpoint");
-  assert.equal(vscode[0].apiKey, token);
-  assert.equal(vscode[0].models[0].id, "muse-desktop");
+  const editorConfig = JSON.parse(readFileSync(join(home, ".config", "Code", "User", "chatLanguageModels.json"), "utf8"));
+  assert.equal(editorConfig[0].vendor, "customendpoint");
+  assert.equal(editorConfig[0].apiKey, token);
+  assert.equal(editorConfig[0].models[0].id, "muse-desktop");
   const cont = readFileSync(join(home, ".continue", "config.yaml"), "utf8");
   assert.match(cont, /apiBase: http:\/\/127\.0\.0\.1:8787\/v1/);
   assert.ok(readdirSync(summary.snippetsDir).includes("antigravity-gateway.json"));
@@ -163,7 +163,7 @@ test("antigravity merge only via opt-in editors list", () => {
 });
 
 test("editor merges preserve existing entries", () => {
-  const vs = mergeVsCodeConfig(JSON.stringify([{ name: "Other", vendor: "openai", models: [] }]),
+  const vs = mergeEditorConfig(JSON.stringify([{ name: "Other", vendor: "openai", models: [] }]),
     { token: "t", port: 8787 });
   assert.equal(JSON.parse(vs.text).length, 2);
   const cont = mergeContinueConfig("name: X\nversion: 1.0.0\nschema: v1\nmodels:\n  - name: A\n    provider: openai\n    model: a\n    apiBase: https://example.com/v1\n    apiKey: k\n",

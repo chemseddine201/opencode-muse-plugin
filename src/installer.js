@@ -21,8 +21,8 @@ import {
 import { appConfigDir, ensureToken, proxyPort } from "./local-config.js";
 import {
   antigravityConfigPath, continueConfigPath, mergeAntigravityConfig,
-  mergeContinueConfig, mergeVsCodeConfig, snippetFiles, vscodeConfigPath,
-  vscodeUserDir,
+  mergeContinueConfig, mergeEditorConfig, snippetFiles, editorConfigPath,
+  editorUserDir,
 } from "./editors.js";
 import {
   EXTEND_WARNING, applyAntigravityExtend, cleanupAntigravity,
@@ -206,7 +206,7 @@ export function install(options = {}) {
   // 3b. Local proxy token + editor auto-linking / snippets.
   const port = proxyPort(env, options.port ?? undefined);
   summary.port = port;
-  const editors = new Set(options.editors ?? ["opencode", "vscode", "continue"]);
+  const editors = new Set(options.editors ?? ["opencode", "editor", "continue"]);
   // Antigravity is explicit opt-in ONLY: gateway mode takes over all of
   // its inference and disables Google models, so merely detecting it (or
   // it being in the default editor list) must never write there.
@@ -223,9 +223,9 @@ export function install(options = {}) {
   summary.editors.opencode = editors.has("opencode") ? "auto-linked" : "skipped";
   if (dryRun) {
     plan(`Would generate/reuse the local proxy token in ${appConfigDir(env, home)}`);
-    plan(`Would write editor snippets (VS Code, Continue, Antigravity, Cline/Roo)`);
+    plan(`Would write editor snippets (the editor, Continue, Antigravity, Cline/Roo)`);
     plan(`  to ${join(appConfigDir(env, home), "snippets")} (contains the token).`);
-    if (editors.has("vscode")) plan(`Would auto-link VS Code if ${vscodeUserDir(platform, env, home)} exists.`);
+    if (editors.has("editor")) plan(`Would auto-link the editor if ${editorUserDir(platform, env, home)} exists.`);
     if (editors.has("continue")) plan(`Would auto-link Continue if ${join(home, ".continue")} exists.`);
     if (antigravityExtend) {
       for (const line of EXTEND_WARNING) plan(line);
@@ -238,7 +238,7 @@ export function install(options = {}) {
       cleanupAntigravity({ home, env, port, dryRun: true, log: say, now });
     }
     plan("Cline/Roo: manual snippet only (settings live in the extension UI).");
-    summary.editors.vscode = "dry-run";
+    summary.editors.editor = "dry-run";
     summary.editors.continue = "dry-run";
     summary.editors.antigravity = antigravityExtend ? "extend-dry-run" : antigravityAuto ? "dry-run" : "snippet-only";
     summary.editors.cline = "manual-snippet";
@@ -287,14 +287,14 @@ export function install(options = {}) {
       }
     };
 
-    if (editors.has("vscode")) {
-      summary.editors.vscode = existsSync(vscodeUserDir(platform, env, home))
-        ? mergeFile("VS Code", vscodeConfigPath(platform, env, home), mergeVsCodeConfig)
+    if (editors.has("editor")) {
+      summary.editors.editor = existsSync(editorUserDir(platform, env, home))
+        ? mergeFile("the editor", editorConfigPath(platform, env, home), mergeEditorConfig)
         : "not-detected";
-      if (summary.editors.vscode === "not-detected") {
-        say("! VS Code user directory not detected; snippet generated instead.");
+      if (summary.editors.editor === "not-detected") {
+        say("! the editor user directory not detected; snippet generated instead.");
       }
-    } else summary.editors.vscode = "skipped";
+    } else summary.editors.editor = "skipped";
 
     if (editors.has("continue")) {
       summary.editors.continue = existsSync(join(home, ".continue"))
@@ -351,7 +351,7 @@ export function install(options = {}) {
     }
     summary.editors.cline = "manual-snippet";
     say("Cline/Roo: manual steps in snippets/cline-roo-manual.md (UI-only settings).");
-    say(`Start the proxy for VS Code/Continue/Antigravity/Cline with:`);
+    say(`Start the proxy for the editor/Continue/Antigravity/Cline with:`);
     say(`  npx opencode-muse-plugin serve   # http://127.0.0.1:${port}/v1`);
   }
 

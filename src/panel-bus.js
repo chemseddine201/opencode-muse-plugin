@@ -1,7 +1,7 @@
 // Panel event bus (panel 0.1.0): append-only NDJSON in the per-user
 // config dir. The serve process (OpenCode / Antigravity extend / proxy
 // legs all funnel through sendToMuse) appends one small line per
-// progress event; the VS Code extension watches the file with
+// progress event; the editor extension watches the file with
 // fs.watch — event-driven on both sides, no polling, no sockets, no
 // extra process. Best-effort: a bus failure never breaks a turn.
 // Disable with OPENCODE_MUSE_PLUGIN_PANEL=off. Override the file with

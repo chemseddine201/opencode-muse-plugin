@@ -149,7 +149,7 @@ export function subagentStatusLines(json, state = new Map()) {
 
 /**
  * Shared progress renderer for Antigravity (visible text) and
- * OpenCode/VS Code (reasoning deltas). Owner-verified 2026-12-28:
+ * OpenCode/the editor (reasoning deltas). Owner-verified 2026-12-28:
  * plain "[29s] text\n" lines render as ONE wall of text in
  * Antigravity because markdown collapses single newlines, identical
  * lines repeat ("Running audit tests" x3), and "Still working…"

@@ -134,7 +134,7 @@ export async function runUpdate(opts = {}, seams = {}) {
       log(`! Update install exited with code ${res.status}. Your existing setup is unchanged.`);
       return { updated: false, current, latest, error: `exit-${res.status}` };
     }
-    log(`✓ Updated to ${latest} and re-linked editors. Restart OpenCode/VS Code/Antigravity.`);
+    log(`✓ Updated to ${latest} and re-linked editors. Restart OpenCode/the editor/Antigravity.`);
     return { updated: true, current, latest };
   }
   // Never downgrade: when the running package is ahead of npm latest

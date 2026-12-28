@@ -6,13 +6,13 @@
 // All rendering code is ours; no Google code or assets.
 
 "use strict";
-const vscode = require("vscode");
+const host = require("vscode");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 function eventsFile() {
-  const configured = vscode.workspace
+  const configured = host.workspace
     .getConfiguration("musePanel").get("eventsFile");
   if (configured) return configured;
   const base = process.env.XDG_CONFIG_HOME
@@ -109,7 +109,7 @@ class PanelProvider {
   resolveWebviewView(view) {
     this.view = view;
     view.webview.options = { enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(
+      localResourceRoots: [host.Uri.joinPath(
         this.context.extensionUri, "media")] };
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((msg) => this.onMessage(msg));
@@ -119,17 +119,17 @@ class PanelProvider {
   async onMessage(msg) {
     try {
       if (msg?.type === "openFile" && msg.path) {
-        const doc = await vscode.workspace.openTextDocument(
-          vscode.Uri.file(msg.path));
-        const editor = await vscode.window.showTextDocument(doc);
+        const doc = await host.workspace.openTextDocument(
+          host.Uri.file(msg.path));
+        const editor = await host.window.showTextDocument(doc);
         if (msg.line) {
-          const pos = new vscode.Position(Math.max(0, msg.line - 1), 0);
-          editor.selection = new vscode.Selection(pos, pos);
-          editor.revealRange(new vscode.Range(pos, pos),
-            vscode.TextEditorRevealType.InCenter);
+          const pos = new host.Position(Math.max(0, msg.line - 1), 0);
+          editor.selection = new host.Selection(pos, pos);
+          editor.revealRange(new host.Range(pos, pos),
+            host.TextEditorRevealType.InCenter);
         }
       } else if (msg?.type === "openUrl" && /^https?:\/\//.test(msg.url)) {
-        await vscode.env.openExternal(vscode.Uri.parse(msg.url));
+        await host.env.openExternal(host.Uri.parse(msg.url));
       } else if (msg?.type === "ready") {
         this.post();
       }
@@ -139,7 +139,7 @@ class PanelProvider {
   html(webview) {
     const nonce = Math.random().toString(36).slice(2)
       + Math.random().toString(36).slice(2);
-    const media = (name) => webview.asWebviewUri(vscode.Uri.joinPath(
+    const media = (name) => webview.asWebviewUri(host.Uri.joinPath(
       this.context.extensionUri, "media", name));
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -157,9 +157,9 @@ class PanelProvider {
 function activate(context) {
   const provider = new PanelProvider(context);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("muse.panel", provider),
-    // muse.panel.focus is auto-provided by VS Code for the view id.
-    vscode.commands.registerCommand("muse.panel.clear", () =>
+    host.window.registerWebviewViewProvider("muse.panel", provider),
+    // muse.panel.focus is auto-provided by the editor for the view id.
+    host.commands.registerCommand("muse.panel.clear", () =>
       provider.clear()),
     provider,
   );

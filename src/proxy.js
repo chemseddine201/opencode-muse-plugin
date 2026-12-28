@@ -1,5 +1,5 @@
 // Local OpenAI-compatible proxy: lets any editor that supports a custom
-// OpenAI-compatible endpoint (VS Code Custom Endpoint, Continue, Cline,
+// OpenAI-compatible endpoint (the editor Custom Endpoint, Continue, Cline,
 // Antigravity Enterprise Gateway in `openai` wire mode, ...) talk to your
 // personal muse.ai agent through muse-cli.
 //

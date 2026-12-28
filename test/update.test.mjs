@@ -40,8 +40,8 @@ test("update notice prints only when newer, never installs", async () => {
 
 test("forwardedInstallArgs forwards flags", () => {
   assert.deepEqual(
-    forwardedInstallArgs({ yes: true, withAntigravity: true, port: 9999, editors: ["vscode"] }),
-    ["--yes", "--with-antigravity", "--port", "9999", "--editors", "vscode"]);
+    forwardedInstallArgs({ yes: true, withAntigravity: true, port: 9999, editors: ["editor"] }),
+    ["--yes", "--with-antigravity", "--port", "9999", "--editors", "editor"]);
   assert.deepEqual(forwardedInstallArgs({ noAntigravity: true }), ["--no-antigravity"]);
   assert.equal(parseArgs(["update", "--no-antigravity"]).command, "update");
   assert.equal(parseArgs(["update", "--no-antigravity"]).noAntigravity, true);

@@ -6,7 +6,7 @@
 // in place by id. All code and styling are ours.
 (function () {
   "use strict";
-  const vscode = typeof acquireVsCodeApi === "function"
+  const host = typeof acquireVsCodeApi === "function"
     ? acquireVsCodeApi() : null;
   const app = document.getElementById("app");
   const collapsedStages = new Set();
@@ -125,13 +125,13 @@
       return;
     }
     const openBtn = event.target.closest("[data-open]");
-    if (openBtn && vscode) {
+    if (openBtn && host) {
       const row = state.rows.find((r) => r.id === openBtn.dataset.open);
       if (row?.target?.kind === "file") {
-        vscode.postMessage({ type: "openFile", path: row.target.path,
+        host.postMessage({ type: "openFile", path: row.target.path,
           line: row.target.line });
       } else if (row?.target?.kind === "url") {
-        vscode.postMessage({ type: "openUrl", url: row.target.url });
+        host.postMessage({ type: "openUrl", url: row.target.url });
       }
     }
   });
@@ -144,5 +144,5 @@
   });
 
   render();
-  if (vscode) vscode.postMessage({ type: "ready" });
+  if (host) host.postMessage({ type: "ready" });
 })();
