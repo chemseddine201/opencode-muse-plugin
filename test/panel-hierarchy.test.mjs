@@ -247,14 +247,18 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
     "Started",
     "Launched subagent to install panel and reload server",
     "Completed",
+    "SUBAGENT 01 \u00b7 worker-1",
     "Read workspace/pc.py",
     "Install-panel failed",
   ].join(" | "));
+  assert.equal(items[3].kind, "section");
   assert.equal(items[3].section, "SUBAGENT 01");
+  assert.equal(items[3].collapsed, false, "first agent open");
+  assert.equal(items[4].section, "SUBAGENT 01");
   const summary = R.detailHtml(items.find((i) => i.kind === "completed"));
   assert.match(summary, /<h2 class="detail-title">Summary<\/h2>/);
   assert.match(summary, /server was reloaded/);
-  const step = R.detailHtml(items[3]);
+  const step = R.detailHtml(items[4]);
   assert.match(step, /Read workspace\/pc\.py/);
   assert.match(step, /file-card/);
   assert.match(step, /pc\.py/);
@@ -275,4 +279,102 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.ok(css.includes(".badge-done") && css.includes(".section-head")
     && css.includes(".file-card") && css.includes(".side-item.selected"),
   "sidebar design: badge, sections, file cards, selected item");
+});
+
+test("hierarchy: 7+ nested agents, first two open, rest collapsed", () => {
+  const win = {};
+  vm.runInNewContext(readFileSync(
+    join(panelSourceDir(), "media", "panel-render.js"), "utf8"),
+  { window: win });
+  const R = win.MusePanelRender;
+  // Orchestrator chain a1 -> a2 -> ... -> a9 (depth 8), each with
+  // one real step, plus 12 extra root agents: 21 agents total.
+  const rows = [];
+  let order = 0;
+  for (let i = 1; i <= 9; i++) {
+    rows.push({ id: `a${i}`, type: "subagent", agent: `agent-${i}`,
+      task: `level ${i} work`, status: "running",
+      title: `Subagent: agent-${i}`, order: ++order,
+      startedAt: order * 1000,
+      ...(i > 1 ? { parentId: `a${i - 1}`,
+        parentAgent: `agent-${i - 1}` } : {}) });
+    rows.push({ id: `s${i}`, type: "run_command", agent: `agent-${i}`,
+      parentId: `a${i}`, status: "done", title: `Step of agent-${i}`,
+      order: ++order, startedAt: order * 1000,
+      detail: `detail of agent-${i}` });
+  }
+  for (let i = 1; i <= 12; i++) {
+    rows.push({ id: `r${i}`, type: "subagent", agent: `root-${i}`,
+      task: `root work ${i}`, status: "done",
+      title: `Subagent: root-${i}`, order: ++order,
+      startedAt: order * 1000 });
+  }
+  const turn = { status: "running", prompt: "orchestrate", startedAt: 0 };
+  const items = R.sidebarItems(turn, rows);
+  const sections = items.filter((i) => i.kind === "section");
+  // No count limit: every root header shows; nested headers under
+  // a collapsed agent wait until it is opened.
+  assert.equal(sections.filter((i) => i.depth === 0).length, 13);
+  assert.equal(sections.filter((i) => !i.collapsed)
+    .map((i) => i.agentId).join(","), "a1,a2",
+  "first two agents open by default, the rest collapsed");
+  assert.equal(items.find((i) => i.id === "section:a2").depth, 1,
+    "child section nested under its parent");
+  assert.ok(items.some((i) => i.label === "Step of agent-2"),
+    "open agent shows its steps");
+  assert.ok(!items.some((i) => i.label === "Step of agent-3"),
+    "collapsed agent hides its steps");
+  assert.ok(!items.some((i) => i.id === "section:a4"),
+    "descendants of a collapsed agent stay hidden");
+  // Opening the chain reveals every level, depth unlimited.
+  const openAll = new Set(rows.filter((r) => r.type === "subagent")
+    .map((r) => r.id));
+  const full = R.sidebarItems(turn, rows, openAll);
+  const fullSections = full.filter((i) => i.kind === "section");
+  assert.equal(fullSections.length, 21, "no agent count limit");
+  assert.equal(full.find((i) => i.id === "section:a9").depth, 8);
+  assert.equal(full.find((i) => i.id === "section:a9").section,
+    "SUBAGENT 09", "numbered depth-first under the parent");
+  assert.ok(full.some((i) => i.label === "Step of agent-9"));
+  // Clicking a section shows that agent's details on the right.
+  const detail = R.detailHtml(full.find((i) => i.id === "section:a9"));
+  assert.match(detail, /level 9 work/);
+  // A cycle in bad data terminates and loses nobody.
+  const cyclic = R.sidebarItems(turn, [
+    { id: "x", type: "subagent", agent: "x", parentId: "y",
+      status: "done", title: "Subagent: x", order: 1, startedAt: 1 },
+    { id: "y", type: "subagent", agent: "y", parentId: "x",
+      status: "done", title: "Subagent: y", order: 2, startedAt: 2 },
+  ], new Set(["x", "y"]));
+  assert.equal(cyclic.filter((i) => i.kind === "section").length, 2);
+  const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
+    "utf8");
+  assert.ok(src.includes("expandedSections")
+    && src.includes('item?.kind === "section"'),
+  "section header click toggles collapse and selects details");
+});
+
+test("mapper: deep chain links even when children arrive first", () => {
+  const m = mapper();
+  m.turnStart();
+  // Leaf first, then each parent naming its own parent: depth 9.
+  const seen = new Map();
+  const collect = (out) => {
+    for (const e of out) if (e.type === "subagent") seen.set(e.agent, e);
+  };
+  collect(m.push({ kind: "action", agent: "lvl-9",
+    parentAgent: "lvl-8", text: "Browsing \\u2014 tool: browser" }));
+  for (let i = 8; i >= 2; i--) {
+    collect(m.push({ kind: "subagent", agent: `lvl-${i}`,
+      parentAgent: `lvl-${i - 1}`,
+      text: `lvl-${i}: running \\u2014 task: level ${i}` }));
+  }
+  collect(m.push({ kind: "subagent", agent: "lvl-1",
+    text: "lvl-1: running \\u2014 task: orchestrate" }));
+  for (let i = 2; i <= 9; i++) {
+    assert.equal(seen.get(`lvl-${i}`).parentAgent, `lvl-${i - 1}`,
+      `lvl-${i} nested under lvl-${i - 1}`);
+    assert.equal(seen.get(`lvl-${i}`).parentId,
+      seen.get(`lvl-${i - 1}`).id);
+  }
 });
