@@ -382,7 +382,8 @@ class PanelProvider {
 </head><body>
 <div id="app"><p class="empty">Waiting for a Muse turn…</p></div>
 <script nonce="${nonce}" src="${media("panel-markdown.js")}"></script>
-<script nonce="${nonce}" src="${media("panel-render.js")}"></script>
+<script nonce="${nonce}" src="${media("panel-calls.js")}"></script>
+  <script nonce="${nonce}" src="${media("panel-render.js")}"></script>
 <script nonce="${nonce}" src="${media("panel.js")}"></script>
 </body></html>`;
   }

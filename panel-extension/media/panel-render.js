@@ -91,13 +91,13 @@
           } title="Open file">${esc(fileLabel(f))}</button>`).join(", ")
         + (s.moreFiles ? ` <span class="muted">(+${esc(s.moreFiles)} more not listed by the agent)</span>` : ""));
     }
-    if (s.command) add("Command", `<code>${esc(s.command)}</code>`);
-    if (s.query) add("Query", esc(s.query));
+    if (s.command) add("Command", inlineHtml(s.command));
+    if (s.query) add("Query", inlineHtml(s.query));
     if (s.url) {
       add("URL", `<button class="target" data-open-url="${esc(row.id)}">${
         esc(s.url)}</button>`);
     }
-    if (s.task && row.type !== "subagent") add("Task", esc(s.task));
+    if (s.task && row.type !== "subagent") add("Task", inlineHtml(s.task));
     return items.length ? `<span class="specs">${items.join("")}</span>` : "";
   }
 
@@ -150,7 +150,8 @@
             : row.target.url)}</button>`
       : "";
     const detail = row.detail && row.detail !== row.title
-      ? `<pre class="detail">${esc(row.detail)}</pre>` : "";
+      ? `<div class="detail md">${toolCallsHtml(row.detail)
+          || jsonHtml(row.detail) || bodyHtml(row.detail)}</div>` : "";
     const message = isAgentRow(row)
       ? `<p class="agent-message-head muted">Message from ${
           esc(row.agent)}</p>` : "";
@@ -169,6 +170,24 @@
   function bodyHtml(text) {
     const md = window.MusePanelMarkdown;
     return md ? md.mdHtml(text) : esc(text);
+  }
+
+  const inlineHtml = (text) => window.MusePanelMarkdown?.inlineHtml
+    ? window.MusePanelMarkdown.inlineHtml(text) : esc(text);
+  // Editor agent tags (<USER_REQUEST> + ADDITIONAL_METADATA /
+  // USER_SETTINGS_CHANGE blocks) never render: user text only.
+  const AGENT_BLOCK = /<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|SYSTEM_INFORMATION|WORKSPACE_INFORMATION|USER_INFORMATION|ENVIRONMENT_DETAILS|SYSTEM_REMINDER|additional_metadata|user_settings_change|system-reminder)[^>]*>[\s\S]*?<\/\1>/gi;
+  function cleanPrompt(text) {
+    let s = String(text ?? "");
+    const reqs = [...s.matchAll(
+      /<USER_REQUEST[^>]*>([\s\S]*?)<\/USER_REQUEST>/gi)];
+    if (reqs.length) {
+      s = reqs.map((m) => m[1].trim()).filter(Boolean).join("\n\n");
+    } else {
+      s = s.replace(AGENT_BLOCK, "")
+        .replace(/<\/?USER_REQUEST[^>]*>/gi, "");
+    }
+    return s.trim();
   }
 
   /** Comment / final report entry: Markdown, always visible. */
@@ -219,7 +238,7 @@
         return String(r.task);
       }
     }
-    const first = String(turn?.prompt ?? "").split("\n")
+    const first = cleanPrompt(turn?.prompt).split("\n")
       .map((s) => s.trim()).find(Boolean);
     return first ? (first.length > 64 ? first.slice(0, 63) + "\u2026" : first)
       : "Muse";
@@ -279,7 +298,7 @@
       label: "Prompt sent", status: "done",
       startedAt: turn?.startedAt ?? null, depth: 0,
       detailTitle: "Prompt sent",
-      detail: turn?.prompt ?? "" }];
+      detail: cleanPrompt(turn?.prompt) }];
     // Main timeline: main-agent steps, comments and root launches
     // in creation order. An agent's own steps and its nested
     // launches live inside its section, under the agent.
@@ -404,10 +423,25 @@
       (m, str, colon, kw) => str
         ? `<span class="${colon ? "json-key" : "json-string"}">${str}</span>${colon ?? ""}`
         : `<span class="${kw ? "json-kw" : "json-num"}">${m}</span>`);
+    const linked = highlighted.replace(
+      /<span class="json-string">&quot;([^&]*(?:&(?!quot;)[^&]*)*)&quot;<\/span>/g,
+      (whole, inner) => {
+        const raw = inner.replace(/&amp;/g, "&").replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">").replace(/&#39;/g, "'");
+        const ref = window.MusePanelMarkdown?.fileRef?.(raw);
+        return ref
+          ? `<button class="md-link md-file" data-md-file="${esc(ref.path)}"`
+            + (ref.line ? ` data-md-line="${esc(ref.line)}"` : "")
+            + ` title="Open file">${whole}</button>`
+          : whole;
+      });
     return `<p class="detail-label muted">Tool arguments</p>`
       + `<div class="json-card"><span class="json-lang muted">json</span>`
-      + `<pre class="json-body">${highlighted}</pre></div>`;
+      + `<pre class="json-body">${linked}</pre></div>`;
   }
+
+  const toolCallsHtml = (text) =>
+    window.MusePanelCalls?.toolCallsHtml(text) ?? "";
 
   /** Inline detail under one timeline item. Markdown body (JSON
    * arguments highlighted instead), specs, file cards, honest
@@ -423,8 +457,11 @@
     const clock = clockText(item);
     const showTitle = !opts?.inline || item.kind === "completed"
       || item.kind === "started";
-    const json = item.kind === "started" || item.kind === "completed"
-      ? "" : (body ? jsonHtml(body) : "");
+    const json = body
+      ? toolCallsHtml(body)
+        || (item.kind === "started" || item.kind === "completed"
+          ? "" : jsonHtml(body))
+      : "";
     const bodyClass = item.kind === "started" ? " prompt-text"
       : item.kind === "completed" ? " response-text" : "";
     const emptyNote = !body && item.kind === "started"
@@ -456,6 +493,7 @@
     duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
-    detailHtml, jsonHtml, itemSig, launchedLabel, bodyHtml,
+    detailHtml, jsonHtml, toolCallsHtml, cleanPrompt, itemSig,
+    launchedLabel, bodyHtml,
     DEFAULT_OPEN_AGENTS };
 })();

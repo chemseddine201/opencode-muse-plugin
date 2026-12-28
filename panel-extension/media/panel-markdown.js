@@ -48,10 +48,16 @@
     + (ref.line ? ` data-md-line="${esc(ref.line)}"` : "")
     + ` title="Open file">${labelHtml}</button>`;
 
-  // Inline markup on already-escaped text. Code spans are lifted
-  // out first so their contents stay literal.
+  // Inline markup on already-escaped text. Code spans, links and
+  // URLs are lifted out first (placeholders) so their contents
+  // stay literal and the plain-path scan below never sees inside
+  // a tag or attribute.
   function inline(text) {
     const codes = [];
+    const hold = (html) => {
+      codes.push(html);
+      return "\u0000" + (codes.length - 1) + "\u0000";
+    };
     let s = esc(text).replace(/``([^`]+)``|`([^`\n]+)`/g,
       (_, a, b) => {
         const text = a ?? b;
@@ -66,15 +72,43 @@
       (whole, label, url) => {
         const clean = url.replace(/&amp;/g, "&");
         if (/^https?:\/\//i.test(clean) && !/["'<>]/.test(clean)) {
-          return `<button class="md-link" data-md-url="${esc(clean)}">`
-            + `${label || esc(clean)}</button>`;
+          return hold(`<button class="md-link" data-md-url="${esc(clean)}">`
+            + `${label || esc(clean)}</button>`);
         }
         const ref = whole.startsWith("!") ? null : fileRef(clean);
-        return ref ? fileButton(ref, label || esc(clean)) : label;
+        return ref ? hold(fileButton(ref, label || esc(clean))) : label;
       });
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,
-      (_, pre, url) => `${pre}<button class="md-link" `
-        + `data-md-url="${url}">${url}</button>`);
+      (_, pre, url) => pre + hold(`<button class="md-link" `
+        + `data-md-url="${url}">${url}</button>`));
+    // Plain-text file paths (prompt, response, details): rendered
+    // as links the host opens in the editor, like an href the IDE
+    // understands. Conservative: a drive/relative path, or a path
+    // or bare name ending in a known file extension, optional
+    // :line[:column] or #Lline. The host still only opens a file
+    // that really exists, so a mention that is not a file is inert.
+    const EXT = "js|mjs|cjs|ts|tsx|jsx|json|jsonc|md|css|scss|html|htm"
+      + "|py|java|c|h|cpp|hpp|cs|go|rs|php|rb|sh|ps1|bat|cmd|yml|yaml"
+      + "|toml|xml|txt|svg|png|jpg|jpeg|gif|webp|pdf|lock|sql|vue|svelte";
+    const PATH_RE = new RegExp(
+      "(^|[\\s(\\[|]|&quot;|&#39;)(@?)("
+      + "[a-zA-Z]:[\\\\/][\\w.@\\-\\\\/]+"
+      + "|\\.{1,2}[\\\\/][\\w.@\\-\\\\/]+"
+      + "|[\\w.@-]+(?:[\\\\/][\\w.@-]+)+?\\.(?:" + EXT + ")"
+      + "|[\\w.@-]+\\.(?:" + EXT + ")"
+      + ")(?::\\d+(?::\\d+)?|#L\\d+(?:-L?\\d+)?)?"
+      + "(?=$|[\\s)\\]\"',;:!?]|\\.(?=\\s|$)|&quot;|&#39;)", "g");
+    s = s.replace(PATH_RE, (whole, pre, at, path) => {
+      let shown = whole.slice(pre.length + at.length);
+      let trail = "";
+      while (/[.,;:!?]$/.test(shown) && !/\.\w+$/.test(shown.slice(0, -1))) {
+        trail = shown.slice(-1) + trail;
+        shown = shown.slice(0, -1);
+      }
+      const ref = fileRef(shown.replace(/&amp;/g, "&"));
+      if (!ref) return whole;
+      return pre + at + hold(fileButton(ref, shown)) + trail;
+    });
     s = s.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g,
       (_, a, b) => `<strong>${a ?? b}</strong>`);
     s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
@@ -226,5 +260,5 @@
     return out.join("");
   }
 
-  window.MusePanelMarkdown = { mdHtml, esc, fileRef };
+  window.MusePanelMarkdown = { mdHtml, esc, fileRef, inlineHtml: inline };
 })();

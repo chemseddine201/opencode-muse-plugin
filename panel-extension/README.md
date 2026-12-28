@@ -1,4 +1,4 @@
-# Muse Panel (0.8.4)
+# Muse Panel (0.8.5)
 
 Progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn
