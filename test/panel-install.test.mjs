@@ -281,7 +281,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
 test("shipped panel coexists with Antigravity, Claude pattern", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.8.3");
+  assert.equal(manifest.version, "0.8.4");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);

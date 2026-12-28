@@ -141,6 +141,16 @@ test("host posts only the items an event changed", () => {
       id: "row-3" }), "row:row-3");
     assert.equal(applyEvent(s, { v: 1, kind: "row", turnId: "old",
       id: "row-9" }), false);
+    const { parseFileRef } = ext._test;
+    assert.deepEqual(parseFileRef("src/panel.js:12:3"),
+      { path: "src/panel.js", line: 12, column: 3 });
+    assert.deepEqual(parseFileRef("D:\\work\\a.js#L7"),
+      { path: "D:\\work\\a.js", line: 7, column: null });
+    assert.deepEqual(parseFileRef("file:///D:/work/a%20b.js", 4),
+      { path: "D:/work/a b.js", line: 4, column: null });
+    assert.equal(parseFileRef("javascript:alert(1)"), null);
+    assert.equal(parseFileRef("https://example.com/a.js"), null);
+    assert.equal(parseFileRef("\\\\?\\C:\\secret"), null);
   } finally { Module._load = orig; }
 });
 
@@ -244,9 +254,9 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.equal(R.turnTitle(turn, rows, ""), "install panel and reload server");
   const items = R.sidebarItems(turn, rows);
   assert.equal(items.map((i) => i.label).join(" | "), [
-    "Started",
+    "Prompt sent",
     "Launched subagent to install panel and reload server",
-    "Completed",
+    "Completed \u00b7 Final response",
     "SUBAGENT 01 \u00b7 worker-1",
     "Read workspace/pc.py",
     "Install-panel failed",
@@ -256,12 +266,19 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.equal(items[3].collapsed, false, "first agent open");
   assert.equal(items[4].section, "SUBAGENT 01");
   const summary = R.detailHtml(items.find((i) => i.kind === "completed"));
-  assert.match(summary, /<h2 class="detail-title">Summary<\/h2>/);
+  assert.match(summary, /<h2 class="detail-title">Final response<\/h2>/);
+  assert.match(summary, /response-text/);
+  const prompt = R.detailHtml(items[0], { inline: true });
+  assert.match(prompt, /<h2 class="detail-title">Prompt sent<\/h2>/);
+  assert.match(prompt, /prompt-text/);
+  assert.match(prompt, /Install and reload server/);
   assert.match(summary, /server was reloaded/);
   const step = R.detailHtml(items[4]);
   assert.match(step, /Read workspace\/pc\.py/);
   assert.match(step, /file-card/);
   assert.match(step, /pc\.py/);
+  assert.match(step, /data-open-file-path="workspace\/pc\.py"/,
+    "file card opens the file in the editor");
   assert.match(step, />PY</);
   // Inline detail: no repeated title; JSON arguments highlighted;
   // Markdown body rendered, not raw text.

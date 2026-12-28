@@ -164,12 +164,25 @@ test("webview: four task boxes, content inside, click toggles", () => {
     "no separate detail pane");
   assert.match(b4.querySelector(".side").textContent,
     /Summary of task 4/, "Completed detail inline under Completed");
-  // Every item collapsible by itself: Started starts collapsed
-  // (prompt hidden), click opens it under Started, click closes.
+  // Prompt sent and final response are clearly visible by
+  // default; each still collapses/uncollapses by itself.
   const wraps4 = b4.querySelector(".side").children;
   const started4 = wraps4.find((w) =>
-    w.querySelector(".side-label")?.textContent === "Started");
-  assert.ok(started4, "Started item exists");
+    w.querySelector(".side-label")?.textContent === "Prompt sent");
+  assert.ok(started4, "Prompt sent item exists");
+  assert.equal(started4.querySelector(".item-detail").hidden, false);
+  assert.match(started4.querySelector(".item-detail").innerHTML,
+    /Prompt sent/);
+  assert.match(started4.querySelector(".item-detail").innerHTML,
+    /Do task 4/, "sent prompt directly under Prompt sent");
+  const completed4 = wraps4.find((w) =>
+    /Final response/.test(
+      w.querySelector(".side-label")?.textContent ?? ""));
+  assert.ok(completed4, "Final response item exists");
+  assert.equal(completed4.querySelector(".item-detail").hidden, false);
+  assert.match(completed4.querySelector(".item-detail").innerHTML,
+    /Final response/);
+  click(started4.querySelector(".side-item"));
   assert.equal(started4.querySelector(".item-detail").hidden, true);
   assert.doesNotMatch(b4.querySelector(".side").textContent,
     /Do task 4/);
@@ -177,12 +190,6 @@ test("webview: four task boxes, content inside, click toggles", () => {
   assert.equal(started4.querySelector(".item-detail").hidden, false);
   assert.equal(started4.querySelector(".side-item")
     .getAttribute("aria-expanded"), "true");
-  assert.match(started4.querySelector(".item-detail").innerHTML,
-    /Do task 4/, "prompt detail directly under Started");
-  click(started4.querySelector(".side-item"));
-  assert.equal(started4.querySelector(".item-detail").hidden, true);
-  assert.doesNotMatch(b4.querySelector(".side").textContent,
-    /Do task 4/);
   // A finished step starts collapsed; click opens it inline.
   const step4 = wraps4.find((w) =>
     /Read file-4/.test(w.querySelector(".side-label")?.textContent ?? ""));

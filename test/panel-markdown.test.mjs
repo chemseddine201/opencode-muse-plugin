@@ -87,7 +87,7 @@ test("markdown: summary/details body renders Markdown, not raw text", () => {
     detailTitle: "Summary", startedAt: 1000,
     detail: "## Done\n\n- panel 0.8.2\n- **four** task boxes" });
   assert.match(html, /<h2 class="detail-title">Summary<\/h2>/);
-  assert.match(html, /<div class="detail-text md">/);
+  assert.match(html, /<div class="detail-text md response-text">/);
   assert.match(html, /<h4 class="md-h">Done<\/h4>/);
   assert.match(html, /<li>panel 0\.8\.2<\/li>/);
   assert.match(html, /<strong>four<\/strong>/);
@@ -99,4 +99,23 @@ test("markdown: summary/details body renders Markdown, not raw text", () => {
   assert.doesNotMatch(inline, /detail-title/);
   assert.match(inline, /<h4 class="md-h">Done<\/h4>/);
   assert.match(inline, /<strong>inline<\/strong>/);
+});
+
+test("markdown: local file links and code paths open in editor", () => {
+  const { MusePanelMarkdown: md } = load();
+  const html = md.mdHtml([
+    "See [panel](panel-extension/media/panel.js:42) and",
+    "`src/panel-events.js#L9` plus [win](D:/work/a.js:3).",
+    "",
+    "[evil](javascript:alert(1)) and `npm test` stay inert.",
+  ].join("\n"));
+  assert.match(html,
+    /data-md-file="panel-extension\/media\/panel\.js" data-md-line="42"/);
+  assert.match(html,
+    /data-md-file="src\/panel-events\.js" data-md-line="9"/);
+  assert.match(html, /data-md-file="D:\/work\/a\.js" data-md-line="3"/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.match(html, /<code>npm test<\/code>/);
+  assert.equal(md.fileRef("https://example.com/a.js"), null);
+  assert.equal(md.fileRef("just words"), null);
 });
