@@ -20,14 +20,6 @@
         "title": "Muse: Focus Progress Panel (Bottom Panel)"
       },
       {
-        "command": "muse.panel.server.start",
-        "title": "Muse: Start Server (serve-extend)"
-      },
-      {
-        "command": "muse.panel.server.stop",
-        "title": "Muse: Stop Server"
-      },
-      {
         "command": "muse.panel.clear",
         "title": "Muse: Clear Progress Panel"
       }
@@ -38,16 +30,6 @@
           "default": "",
           "description": "Path to panel-events.ndjson written by opencode-muse-plugin. Empty = ~/.config/opencode-muse-plugin/panel-events.ndjson",
           "type": "string"
-        },
-        "musePanel.pluginDir": {
-          "default": "",
-          "type": "string",
-          "description": "Plugin directory whose bin/opencode-muse-plugin.js the Start button runs. Empty = the plugin runtime bundled inside this extension by install-panel."
-        },
-        "musePanel.nodePath": {
-          "default": "",
-          "type": "string",
-          "description": "Node executable for the bundled server. Empty = the editor runtime (ELECTRON_RUN_AS_NODE)."
         }
       },
       "title": "Muse Panel"
@@ -103,7 +85,7 @@
       ]
     }
   },
-  "description": "Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events. Includes the plugin server: Start/Stop it from the panel with your own config, no command line. Lives in the secondary side bar beside Antigravity (activity bar on older editors) and the bottom panel.",
+  "description": "Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events. Lives in the secondary side bar beside Antigravity (activity bar on older editors) and the bottom panel.",
   "displayName": "Muse Panel",
   "engines": {
     "vscode": "^1.85.0"
@@ -112,5 +94,5 @@
   "main": "./extension.js",
   "name": "muse-panel",
   "publisher": "chemseddine201",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

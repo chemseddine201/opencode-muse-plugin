@@ -238,7 +238,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
 test("shipped panel coexists with Antigravity, Claude pattern", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.5.0");
+  assert.equal(manifest.version, "0.6.0");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);
@@ -285,30 +285,35 @@ test("panel rendering is atomic, never whole-component", () => {
     "host broadcasts only changed items");
 });
 
-test("vsix bundles the plugin runtime for the Start button", async () => {
-  const { buildVsix, panelManifest, pluginRuntimeFiles } =
-    await import("../src/panel-install.js");
-  const runtime = pluginRuntimeFiles().map((f) => f.rel);
-  assert.ok(runtime.includes("plugin/bin/opencode-muse-plugin.js"));
-  assert.ok(runtime.includes("plugin/src/muse-cli.js"));
-  assert.ok(runtime.includes("plugin/server/pc-agent.js"));
-  const root = mkdtempSync(join(tmpdir(), "panel-vsix-"));
-  const out = join(root, "muse-panel.vsix");
-  buildVsix(panelSourceDir(), panelManifest(panelSourceDir()), out);
-  const text = readFileSync(out).toString("latin1");
-  assert.match(text, /extension\/plugin\/bin\/opencode-muse-plugin\.js/);
-  const manifest = panelManifest(panelSourceDir());
-  const commands = manifest.contributes.commands.map((c) => c.command);
-  assert.ok(commands.includes("muse.panel.server.start"));
-  assert.ok(commands.includes("muse.panel.server.stop"));
-  const host = readFileSync(
-    join(panelSourceDir(), "extension.js"), "utf8");
-  assert.match(host, /serve-extend/);
-  assert.match(host, /ELECTRON_RUN_AS_NODE/);
-  assert.match(host, /cleanServerConfig/);
-  const webview = readFileSync(
-    join(panelSourceDir(), "media", "panel.js"), "utf8");
-  assert.match(webview, /data-server-toggle/);
-  assert.match(webview, /cfg-computer-use/);
-  assert.match(webview, /cfg-log-path/);
-});
+test("panel ships no server: no bundled runtime, commands or config",
+  async () => {
+    const panelInstall = await import("../src/panel-install.js");
+    assert.equal(panelInstall.pluginRuntimeFiles, undefined,
+      "install-panel must not bundle the plugin runtime");
+    const { buildVsix, panelManifest } = panelInstall;
+    const root = mkdtempSync(join(tmpdir(), "panel-vsix-"));
+    const out = join(root, "muse-panel.vsix");
+    buildVsix(panelSourceDir(), panelManifest(panelSourceDir()), out);
+    const text = readFileSync(out).toString("latin1");
+    assert.match(text, /extension\/extension\.js/);
+    assert.doesNotMatch(text, /extension\/plugin\//);
+    const manifest = panelManifest(panelSourceDir());
+    const commands = manifest.contributes.commands.map((c) => c.command);
+    assert.ok(!commands.includes("muse.panel.server.start"));
+    assert.ok(!commands.includes("muse.panel.server.stop"));
+    assert.deepEqual(
+      Object.keys(manifest.contributes.configuration.properties),
+      ["musePanel.eventsFile"]);
+    assert.doesNotMatch(manifest.description, /server/i);
+    const host = readFileSync(
+      join(panelSourceDir(), "extension.js"), "utf8");
+    assert.doesNotMatch(host,
+      /ServerManager|cleanServerConfig|serverArgs|taskkill|spawn|ELECTRON_RUN_AS_NODE/);
+    const webview = readFileSync(
+      join(panelSourceDir(), "media", "panel.js"), "utf8");
+    assert.doesNotMatch(webview,
+      /server-bar|data-server|applyServer|readConfig|cfg-computer-use/);
+    const styles = readFileSync(
+      join(panelSourceDir(), "media", "panel.css"), "utf8");
+    assert.doesNotMatch(styles, /\.server-/);
+  });

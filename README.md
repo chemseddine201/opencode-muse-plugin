@@ -565,7 +565,7 @@ terminal** so you always see what ran. If the token may have leaked,
 rotate it and restart. If you do not need machine access, do not run
 it at all — that is the safest option.
 
-## Muse Panel extension (0.5.0, unreleased)
+## Muse Panel extension (0.6.0, unreleased)
 
 Antigravity-style progress surface for Muse Desktop: a sidebar
 webview (`panel-extension/`) renders each turn as stages with
@@ -582,7 +582,9 @@ Install automatically (no manual copy):
 npx opencode-muse-plugin install-panel
 ```
 
-then restart the editor (Antigravity IDE). Inside
+then restart the editor (Antigravity IDE). The panel only
+renders progress; the plugin server runs separately, outside
+the extension, and the panel never starts or stops it. Inside
 Antigravity's own chat the markdown checklist remains the fallback.
 
 ## Doctor
