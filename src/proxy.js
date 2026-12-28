@@ -24,9 +24,12 @@ import {
   createProgressRenderer, formatProgressCounters, newProgressCounters,
 } from "./progress-events.js";
 import { sendWithDelta } from "./delta.js";
-import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
+import { DEFAULT_PORT, appConfigDir, ensureToken, proxyPort } from "./local-config.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { logRawReply } from "./debug.js";
 import { defaultConversationsFile } from "./conversations.js";
+import { serveEventStream } from "./event-hub.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -307,6 +310,11 @@ export function createProxyServer(options = {}) {
           })),
         }));
       }
+      if (req.method === "GET" && url.pathname === "/v1/muse/events") {
+        // Live panel events (SSE). The panel reads them as they happen;
+        // the panel-events.ndjson file remains the durable record.
+        return serveEventStream(req, res);
+      }
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         let body;
         try {
@@ -363,5 +371,13 @@ export async function startProxy(options = {}) {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
-  return { server, port: server.address().port, token: ensured.token, tokenPath: ensured.path };
+  const actualPort = server.address().port;
+  // Tell the panel where the live event channel is (port only, no token).
+  try {
+    const dir = appConfigDir(env, home);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "server.json"),
+      JSON.stringify({ port: actualPort, pid: process.pid, startedAt: Date.now() }));
+  } catch { /* the panel then tries the default port */ }
+  return { server, port: actualPort, token: ensured.token, tokenPath: ensured.path };
 }

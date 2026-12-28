@@ -11,6 +11,7 @@ import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appConfigDir } from "./local-config.js";
 import { createPanelMapper } from "./panel-events.js";
+import { hubPublish } from "./event-hub.js";
 
 const MAX_BUS_BYTES = 1_000_000; // own log rotation, checked per turn
 
@@ -28,6 +29,8 @@ export function panelEnabled(env = process.env) {
 
 function publish(file, events) {
   if (!events.length) return;
+  // Live copy first (SSE in the standalone server), then the file.
+  try { hubPublish(events); } catch { /* panel is display only */ }
   try {
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file,
@@ -39,6 +42,18 @@ function rotateIfHuge(file) {
   try {
     if (statSync(file).size > MAX_BUS_BYTES) writeFileSync(file, "");
   } catch { /* missing file is fine */ }
+}
+
+/** Where a progress event came from, only fields it really has. */
+export function originOf(ev) {
+  if (!ev || typeof ev !== "object") return { src: "progress" };
+  const o = { src: ev.src ?? ev.kind ?? "progress" };
+  if (ev.event) o.event = String(ev.event);
+  if (ev.seq) o.seq = ev.seq;
+  if (ev.at) o.at = ev.at;
+  if (ev.agent) o.agent = String(ev.agent);
+  if (ev.parentAgent) o.parentAgent = String(ev.parentAgent);
+  return o;
 }
 
 /**
@@ -57,31 +72,39 @@ export function createPanelTurn(options = {}) {
     + Math.random().toString(36).slice(2, 8);
   const mapper = createPanelMapper({ turnId });
   let closed = false;
+  let n = 0;
+  // Full copy: every event carries a unique id and its publish time;
+  // rows and stages also carry where they came from (source, event
+  // name, seq, time), exactly as the source gave it, nothing added.
+  const stamp = (events, ev) => events.map((e) => ({
+    ...e, eid: `${turnId}:${++n}`, at: Date.now(),
+    ...(ev && (e.kind === "row" || e.kind === "stage") ? { origin: originOf(ev) } : {}),
+  }));
   rotateIfHuge(file);
-  publish(file, mapper.turnStart());
+  publish(file, stamp(mapper.turnStart()));
   return {
     wrap(onProgress) {
       return (ev) => {
-        publish(file, mapper.push(ev));
+        publish(file, stamp(mapper.push(ev), ev));
         if (onProgress) onProgress(ev);
       };
     },
     finish(text) {
       if (closed) return;
       closed = true;
-      publish(file, mapper.finish(text));
+      publish(file, stamp(mapper.finish(text)));
     },
     late(text) {
-      publish(file, mapper.late(text));
+      publish(file, stamp(mapper.late(text)));
     },
     close(error) {
       if (closed) return;
       closed = true;
       // finish() runs on every success return, so reaching close()
       // unfinished means the turn threw or was interrupted.
-      publish(file, mapper.fail(error
+      publish(file, stamp(mapper.fail(error
         ? String(error?.message ?? error)
-        : "Turn ended without a final report"));
+        : "Turn ended without a final report")));
     },
   };
 }
