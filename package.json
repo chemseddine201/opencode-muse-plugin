@@ -1,7 +1,7 @@
 {
   "name": "opencode-muse-plugin",
-  "version": "0.9.2",
-  "description": "OpenCode Muse plugin: use your personal Muse agent in OpenCode, the editor and Antigravity via muse-cli \u2014 no Muse Code subscription or API key.",
+  "version": "0.10.0",
+  "description": "OpenCode Muse plugin: use your personal Muse agent in OpenCode, the editor and Antigravity via muse-cli — no Muse Code subscription or API key.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -27,12 +27,15 @@
     "./pc-agent": "./server/pc-agent.js",
     "./turn-completion": "./src/turn-completion.js",
     "./computer-use-client": "./server/client.js",
-    "./pairing": "./server/pairing.js", "./panel-events": "./src/panel-events.js", "./panel-bus": "./src/panel-bus.js"
+    "./pairing": "./server/pairing.js",
+    "./panel-events": "./src/panel-events.js",
+    "./panel-bus": "./src/panel-bus.js"
   },
   "files": [
     "bin",
     "src",
-    "server", "panel-extension",
+    "server",
+    "panel-extension",
     "examples",
     "README.md",
     "LICENSE"
