@@ -120,3 +120,34 @@ test("history action events carry full per-action detail", async () => {
     { data: { query: "dotMix framework", url: "https://example.com" } }),
     /query: dotMix framework/);
 });
+
+test("full details: file/command/query fields, commentary metadata, redaction", () => {
+  const rich = { chat_events: [
+    { seq: 30, event_name: "delta.presentation", payload: {
+      id: "f1", kind: "file", display_text: "Editing project reference",
+      data: { filename: "MEMORY.md", path: "~/memory/topics/dotmix.md" } } },
+    { seq: 31, event_name: "message.assistant", payload: {
+      display_text: "Checking workspace files",
+      metadata: { message_kind: "commentary", tool_name: "read",
+        files: ["~/workspace/pc.py", "~/workspace/pc.py.bak"] } } },
+    { seq: 32, event_name: "delta.presentation", payload: {
+      id: "b2", kind: "browser_task", display_text: "Searching",
+      data: { display_state: "running", current_site: "google.com",
+        query: "dotMix JavaScript framework" } } },
+    { seq: 33, event_name: "message.assistant", payload: {
+      display_text: "Calling server",
+      metadata: { message_kind: "commentary",
+        command: "curl -H 'Authorization: Bearer abc123secret' x" } } },
+  ]};
+  const events = extractProgressEvents(rich, 29, new Set());
+  assert.deepEqual(events.map((e) => e.text), [
+    "Editing project reference — Analyzed `MEMORY.md`"
+      + " — Analyzed `~/memory/topics/dotmix.md`",
+    "Checking workspace files — tool: read"
+      + " · Analyzed `~/workspace/pc.py`"
+      + " · Analyzed `~/workspace/pc.py.bak`",
+    "Searching — running — google.com"
+      + " — query: dotMix JavaScript framework",
+    "Calling server — command: `curl -H 'Authorization: Bearer [redacted]' x`",
+  ]);
+});

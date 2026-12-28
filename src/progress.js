@@ -32,8 +32,18 @@
 
 const MAX_TEXT = 900;
 
+/** Progress lines must never carry a secret (command lines especially). */
+export function redactSecrets(text) {
+  return String(text ?? "")
+    .replace(/\[credential:[^\]]+\]/gi, "[redacted]")
+    .replace(/\b(authorization\s*:\s*bearer|bearer)\s+[^\s"']+/gi, "$1 [redacted]")
+    .replace(/\b(x-token|api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s"']+)/gi,
+      "$1$2[redacted]")
+    .replace(/([?&](?:token|api[_-]?key|secret|password)=)[^&\s]+/gi, "$1[redacted]");
+}
+
 function clean(text) {
-  const s = String(text ?? "")
+  const s = redactSecrets(String(text ?? ""))
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
     .trim();
@@ -60,10 +70,11 @@ export function presentationDetail(payload) {
       case "browser_task": {
         const state = field(d.display_state);
         const site = field(d.current_site);
-        const task = field(d.task) || field(d.query);
+        const task = field(d.task); const query = field(d.query);
         if (state) parts.push(state);
         if (site) parts.push(site);
         if (task) parts.push("task: " + task);
+        else if (query) parts.push("query: " + query);
         break;
       }
       case "external_link": {
@@ -239,7 +250,8 @@ function harvestDetails(p) {
   const command = pick(["command", "cmd"]);
   const query = pick(["query", "search_query"]);
   const url = pick(["url", "link"]);
-  const task = pick(["task", "subtitle", "summary", "description"]);
+  const task = pick(["task_title", "taskTitle", "task", "title",
+    "subtitle", "summary", "description"]);
   const files = [];
   for (const src of sources) {
     for (const k of ["files", "paths"]) {
@@ -259,8 +271,8 @@ function harvestDetails(p) {
   }
   if (files.length > 3) parts.push("+" + (files.length - 3) + " more files");
   if (command) parts.push("command: `" + command + "`");
-  if (query) parts.push("query: " + query);
   if (task && task !== query) parts.push("task: " + task);
+  if (query) parts.push("query: " + query);
   if (url && /^https?:\/\//.test(url)) parts.push("[" + url + "](" + url + ")");
   return parts;
 }

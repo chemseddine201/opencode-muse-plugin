@@ -26,13 +26,13 @@
 //
 // Nothing here invents progress: no event, no line.
 
-import { elapsedLabel, enrichProgressText, eventParentAgent }
-  from "./progress.js";
+import { elapsedLabel, enrichProgressText, eventParentAgent,
+  redactSecrets } from "./progress.js";
 
 const MAX_TEXT = 500;
 
 function clean(text) {
-  const s = String(text ?? "")
+  const s = redactSecrets(String(text ?? ""))
     .replace(/[\u2068\u2069]/g, "")
     .replace(/\[\[hatch_widget:[^\]]+\]\]/g, "")
     .trim();
@@ -192,7 +192,8 @@ export function subagentStatusLines(json, state = new Map(), rootAgentId = null)
         const sig = [status,
           firstString(agent, ["activity_text", "current_activity",
             "activity", "progress_text", "message", "detail"]),
-          firstString(agent, ["task", "tool", "query", "path", "url"]),
+          ["task","title","tool","tool_name","query","path","url"]
+            .map((k) => firstString(agent, [k])).join("~"),
         ].join("|");
         if (state.get(id) === sig) return;
         state.set(id, sig);

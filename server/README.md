@@ -110,6 +110,7 @@ machine and makes the authenticated request; the assistant only
 sees the result and never handles the raw token:
 
 ```bash
+npx opencode-muse-plugin computer-use status   # fixed token path + fingerprint only
 npx opencode-muse-plugin computer-use ping
 npx opencode-muse-plugin computer-use exec "<command>"
 npx opencode-muse-plugin computer-use read "<path>"
@@ -124,7 +125,7 @@ refuses non-private endpoints. Disable prompt injection with
 hard, a stale pairing file may remain; the helper then honestly
 fails to connect, and the next start overwrites it.
 
-Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale.
+The token is cached at ONE fixed canonical path (`~/.config/opencode-muse-plugin/pc-agent-token`, pairing next to it) — generated there on first start, reused forever after, independent of the startup folder. `computer-use status` / `computer-use token-path` print that path and the fingerprint (never the value) anytime, even while the server is stopped, so nobody ever searches for it. Everything is Node/JS only; no Python is needed or used. Token handling is automatic and self-healing — never copy it anywhere. The token/pairing paths are per-user config-dir paths, independent of the folder you start from; a legacy `.pc-agent-token` is reused, never silently rotated. If the token file changes while the server runs, the server adopts the file on the next request, and the helper re-reads pairing + token and retries once on a 403 — so a restart/rotation never needs you to hand over a token. A pairing pointing at a dead server is reported as stale. A legacy `.pc-agent-token` in an ancestor folder of the plugin (e.g. your workspace root) is also found; if an older client still presents that legacy token, the server adopts it automatically instead of returning 403, and rotation keeps legacy files in sync.
 
 ## Endpoints
 
