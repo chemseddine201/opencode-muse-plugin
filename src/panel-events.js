@@ -243,7 +243,7 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   };
 
   return {
-    turnStart(title = "Muse is working") {
+    turnStart(title = "Working") {
       const out = [{ v: 1, kind: "turn", turnId, status: "running",
         startedAt: now() }];
       openStage(out, title);
@@ -260,6 +260,10 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
         const agent = typeof ev === "object" && ev?.agent
           ? String(ev.agent) : "main";
         if (kind === "commentary" && agent === "main") {
+          // Generic heartbeat lines never open a stage of their own:
+          // one "Working" heading, stages carry the real task names.
+          if (/^(muse is working|working|muse is thinking)[.!]?$/i
+              .test(clean(raw))) return out;
           if (stage && stage.title.toLowerCase() === clean(raw).toLowerCase()) {
             return out;
           }

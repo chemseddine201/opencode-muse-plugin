@@ -18,7 +18,7 @@
   const host = typeof acquireVsCodeApi === "function"
     ? acquireVsCodeApi() : null;
   const app = document.getElementById("app");
-  const collapsedStages = new Set();
+  const expandedStages = new Set(); // stages collapsed by default
   const expandedRows = new Set();
   let turn = null;
   let turnId = null;
@@ -88,12 +88,12 @@
 
   const isAgentRow = (row) => row.type === "subagent" && row.agent
     && row.agent !== "main";
-  const rowExpanded = (row) => expandedRows.has(row.id)
-    || (isAgentRow(row) && !expandedRows.has("!" + row.id));
+  // Threads collapsed by default; a click opens one thread.
+  const rowExpanded = (row) => expandedRows.has(row.id);
 
   function rowSig(row) { return R.rowSig(row, rowExpanded(row)); }
   function stageSig(stage) {
-    return R.stageSig(stage, collapsedStages.has(stage.id));
+    return R.stageSig(stage, !expandedStages.has(stage.id));
   }
 
   // Re-render one row's own line only; its nested children live in
@@ -118,6 +118,7 @@
         + (row.parentId ? " nested" : "");
       rec.el.dataset.row = row.id;
       rec.lineEl.innerHTML = R.rowLineHtml(row, now, rowExpanded(row));
+      rec.childrenEl.hidden = isAgentRow(row) && !rowExpanded(row);
       rec.durationEl = rec.lineEl.querySelector(".duration");
       rec.nowEl = rec.lineEl.querySelector(".now");
       if (rec.nowEl) updateNow(row.id);
@@ -151,7 +152,7 @@
     const sig = stageSig(stage);
     if (rec.sig !== sig) {
       rec.sig = sig;
-      const collapsed = collapsedStages.has(stage.id);
+      const collapsed = !expandedStages.has(stage.id);
       rec.el.className = `stage status-${stage.status}`;
       rec.caretEl.textContent = collapsed ? "\u25B8" : "\u25BE";
       rec.titleEl.textContent = stage.title ?? "";
@@ -215,7 +216,7 @@
   function stageEmpty(stageId) {
     const rec = stageEls.get(stageId);
     if (rec) {
-      rec.emptyEl.hidden = collapsedStages.has(stageId)
+      rec.emptyEl.hidden = !expandedStages.has(stageId)
         || rec.rowsEl.children.length > 0;
     }
   }
@@ -254,8 +255,6 @@
     const now = Date.now();
     for (const stage of stages ?? []) {
       stagesById.set(stage.id, stage);
-      const check = upsertCheck(stage, now);
-      if (!check.placed) { checklistEl.appendChild(check.el); check.placed = true; }
       const rec = upsertStage(stage, now);
       if (!rec.placed) { stagesEl.appendChild(rec.el); rec.placed = true; }
     }
@@ -270,11 +269,12 @@
     const hasContent = stagesById.size > 0 || rowsById.size > 0;
     emptyEl.hidden = hasContent;
     turnHeadEl.hidden = !hasContent;
-    checklistEl.hidden = stagesById.size === 0;
+    checklistEl.hidden = true; // no repeated top checklist
     if (turn) {
       const status = turn.status ?? "running";
-      if (turnStatusEl.textContent !== status) {
-        turnStatusEl.textContent = status;
+      const word = status === "running" ? "Working" : "Not working";
+      if (turnStatusEl.textContent !== word) {
+        turnStatusEl.textContent = word;
         turnStatusEl.className = `turn-status status-${status}`;
       }
       turnDurationEl.textContent = R.duration(turn, now);
@@ -327,7 +327,7 @@
     rowsById.clear();
     childrenOf.clear();
     waiting.clear();
-    collapsedStages.clear();
+    expandedStages.clear();
     expandedRows.clear();
     for (const map of [checkEls, stageEls, rowEls]) {
       for (const rec of map.values()) rec.el.remove();
@@ -371,8 +371,8 @@
     const stageBtn = event.target.closest("[data-toggle-stage]");
     if (stageBtn) {
       const id = stageBtn.dataset.toggleStage;
-      collapsedStages.has(id) ? collapsedStages.delete(id)
-        : collapsedStages.add(id);
+      expandedStages.has(id) ? expandedStages.delete(id)
+        : expandedStages.add(id);
       const rec = stageEls.get(id);
       if (rec) rec.sig = null; // re-render this stage only
       if (stagesById.has(id)) upsertStage(stagesById.get(id), Date.now());
@@ -383,11 +383,8 @@
     if (rowBtn) {
       const id = rowBtn.dataset.toggleRow;
       const row = rowsById.get(id);
-      const open = row && rowExpanded(row);
-      expandedRows.delete(id);
-      expandedRows.delete("!" + id);
-      if (row && isAgentRow(row)) { if (open) expandedRows.add("!" + id); }
-      else if (!open) expandedRows.add(id);
+      expandedRows.has(id) ? expandedRows.delete(id)
+        : expandedRows.add(id);
       rerenderRow(id);
       return;
     }

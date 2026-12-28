@@ -95,8 +95,13 @@
       : (expanded ? originHtml(row) : "");
     const agentNote = expanded && row.type === "subagent" && row.agent !== "main"
       ? NOT_FROM_SOURCE : "";
-    const title = row.type === "subagent" && row.agent !== "main"
-      ? whoHtml(row) : `<span class="row-title">${esc(row.title)}</span>`;
+    const isAgent = row.type === "subagent" && row.agent !== "main";
+    const caret = isAgent
+      ? `<button class="toggle" data-toggle-row="${esc(row.id)}">${
+          expanded ? "\u25BE" : "\u25B8"}</button>` : "";
+    const title = isAgent
+      ? caret + whoHtml(row)
+      : `<span class="row-title">${esc(row.title)}</span>`;
     return `
       <span class="status-icon spin-${row.status === "running"}" title="${
         esc(STATUS_WORD[row.status] ?? row.status)}">${

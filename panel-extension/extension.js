@@ -134,7 +134,7 @@ class PanelProvider {
     if (this.dirty.size || this.state.turnId !== this.sentTurnId) this.post();
     const tabs = [...this.turns.entries()].map(([turnId, st]) => ({ turnId,
       status: st.turn?.status ?? "running", startedAt: st.turn?.startedAt ?? null,
-      title: [...st.stages.values()][0]?.title ?? "Muse" }));
+      title: [...st.stages.values()].at(-1)?.title ?? "Muse" }));
     const sig = JSON.stringify([tabs, this.state.turnId]);
     if (sig === this.turnsSig) return;
     this.turnsSig = sig;
