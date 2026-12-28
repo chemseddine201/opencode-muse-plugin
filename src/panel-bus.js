@@ -50,7 +50,7 @@ function rotateIfHuge(file) {
 export function createPanelTurn(options = {}) {
   const env = options.env ?? process.env;
   if (!panelEnabled(env)) {
-    return { wrap: (fn) => fn, finish() {}, close() {} };
+    return { wrap: (fn) => fn, finish() {}, close() {}, late() {} };
   }
   const file = panelFilePath(env);
   const turnId = `turn-${Date.now().toString(36)}-`
@@ -70,6 +70,9 @@ export function createPanelTurn(options = {}) {
       if (closed) return;
       closed = true;
       publish(file, mapper.finish(text));
+    },
+    late(text) {
+      publish(file, mapper.late(text));
     },
     close(error) {
       if (closed) return;

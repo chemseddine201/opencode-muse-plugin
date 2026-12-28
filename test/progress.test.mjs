@@ -28,12 +28,14 @@ test("extract: commentary+presentation only, ordered, deduped, baseline respecte
 });
 
 test("sendToMuse emits event-driven progress during slow turn (no polling)", async () => {
+  // Pinned to the 0.9.2 blocking send (sendMode "wait"), whose exact
+  // event set this test describes; the instant loop has its own test.
   _resetThreadCache();
   const events = [];
   const counters = { watchRows: 0, emitted: 0, statusChecks: 0,
     statusErrors: 0, watchErrors: 0 };
   const { text } = await sendToMuse("hello", {
-    command: fake, threadId: "fake-thread-123", timeoutSeconds: 30,
+    command: fake, threadId: "fake-thread-123", timeoutSeconds: 30, sendMode: "wait",
     progressCounters: counters, progressStatusMinGapMs: 0,
     env: { FAKE_MUSE_MODE: "slow", FAKE_MUSE_DELAY_MS: "1500" },
   }, undefined, (ev) => events.push(ev.text));

@@ -282,6 +282,13 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
         endedAt: now() });
       return out;
     },
+    /** A reply that arrived after the turn closed (late window). */
+    late(text = "") {
+      const out = [];
+      const body = cleanDetail(redactSecrets(text));
+      if (body) lastRow(out, "planner", "done", "Later report from Muse", body);
+      return out;
+    },
     fail(message = "") {
       const out = [];
       closeAll(out, "error");
