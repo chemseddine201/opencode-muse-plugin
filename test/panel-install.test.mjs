@@ -238,7 +238,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
 test("shipped panel is free to live on every surface", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.2.0");
+  assert.equal(manifest.version, "0.3.0");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);
@@ -246,10 +246,33 @@ test("shipped panel is free to live on every surface", () => {
   assert.equal(views["muse-sidebar"][0].id, "muse.panel");
   assert.equal(views["muse-secondary"][0].id, "muse.panel.secondary");
   assert.equal(views["muse-bottom"][0].id, "muse.panel.bottom");
+  // Antigravity's right-hand agent panel is a built-in container,
+  // not a standard secondary side bar: the view must be
+  // contributed into it directly to appear there.
+  assert.equal(
+    views["antigravity.agentViewContainerId"][0].id,
+    "muse.panel.agent");
   const host = readFileSync(
     join(panelSourceDir(), "extension.js"), "utf8");
   for (const id of ["muse.panel", "muse.panel.secondary",
-    "muse.panel.bottom"]) {
+    "muse.panel.bottom", "muse.panel.agent"]) {
     assert.ok(host.includes(`"${id}"`), `provider registers ${id}`);
   }
+});
+
+test("panel rendering is atomic, never whole-component", () => {
+  const webview = readFileSync(
+    join(panelSourceDir(), "media", "panel.js"), "utf8");
+  // Skeleton is built once; no full re-render path remains.
+  assert.equal(webview.split("app.innerHTML").length - 1, 1);
+  assert.ok(!webview.includes("setInterval(render"),
+    "tick must not re-render");
+  assert.ok(webview.includes("setInterval(updateDurations"),
+    "tick updates duration text only");
+  assert.ok(webview.includes("rowSig") && webview.includes("stageSig"),
+    "items re-render only when their signature changes");
+  const host = readFileSync(
+    join(panelSourceDir(), "extension.js"), "utf8");
+  assert.ok(host.includes('"delta"'),
+    "host broadcasts only changed items");
 });
