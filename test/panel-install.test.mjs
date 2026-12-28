@@ -281,7 +281,7 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
 test("shipped panel coexists with Antigravity, Claude pattern", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.8.2");
+  assert.equal(manifest.version, "0.8.3");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);
@@ -320,9 +320,8 @@ test("panel rendering is atomic, never whole-component", () => {
     "tick must not re-render");
   assert.ok(webview.includes("setInterval(updateDurations"),
     "tick updates duration text only");
-  assert.ok(webview.includes("itemSig") && webview.includes("headSig")
-    && webview.includes("detailSig"),
-    "boxes/items re-render only when their signature changes");
+  assert.ok(webview.includes("itemSig") && webview.includes("headSig"),
+    "boxes/items (inline detail included) re-render only on sig change");
   const host = readFileSync(
     join(panelSourceDir(), "extension.js"), "utf8");
   assert.ok(host.includes('"delta"'),

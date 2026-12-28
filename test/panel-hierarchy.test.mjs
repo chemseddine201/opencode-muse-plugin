@@ -263,6 +263,18 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.match(step, /file-card/);
   assert.match(step, /pc\.py/);
   assert.match(step, />PY</);
+  // Inline detail: no repeated title; JSON arguments highlighted;
+  // Markdown body rendered, not raw text.
+  const inlineStep = R.detailHtml(items[4], { inline: true });
+  assert.doesNotMatch(inlineStep, /detail-title/);
+  const json = R.detailHtml({ kind: "step", label: "navigate_page",
+    status: "done", startedAt: 0,
+    detail: '{"pageId":2,"timeout":60000,"type":"reload"}' },
+    { inline: true });
+  assert.match(json, /Tool arguments/);
+  assert.match(json, /class="json-key">&quot;pageId&quot;/);
+  assert.match(json, /class="json-num">60000</);
+  assert.match(json, /class="json-string">&quot;reload&quot;/);
   // Running turn: Working... in the main timeline and the section.
   const live = R.sidebarItems({ status: "running", startedAt: 0 }, [
     { ...rows[0], status: "running" },
@@ -271,14 +283,15 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
   assert.equal(live.filter((i) => i.label === "Working\u2026").length, 2);
   const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
     "utf8");
-  assert.ok(src.includes("badge") && src.includes("detail-pane")
-    && src.includes("data-select-item"),
-  "task box badge, selectable timeline, details under the task");
+  assert.ok(src.includes("badge") && src.includes("item-detail")
+    && src.includes("data-select-item") && !src.includes("detail-pane"),
+  "task box badge, every item collapsible, detail inline under it");
   const css = readFileSync(join(panelSourceDir(), "media", "panel.css"),
     "utf8");
   assert.ok(css.includes(".badge-done") && css.includes(".task-box")
-    && css.includes(".file-card") && css.includes(".side-item.selected"),
-  "sidebar design: badge, task boxes, file cards, selected item");
+    && css.includes(".file-card") && css.includes(".side-item.open")
+    && css.includes(".item-detail") && css.includes(".json-key"),
+  "design: badge, task boxes, file cards, open item, inline detail, JSON");
   assert.ok(src.includes("data-toggle-task")
     && src.includes("snapshotAll") && !src.includes("turn-tab"),
   "one column of task boxes, click opens/collapses, no tabs");

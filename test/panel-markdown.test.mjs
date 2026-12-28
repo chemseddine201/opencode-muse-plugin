@@ -92,4 +92,11 @@ test("markdown: summary/details body renders Markdown, not raw text", () => {
   assert.match(html, /<li>panel 0\.8\.2<\/li>/);
   assert.match(html, /<strong>four<\/strong>/);
   assert.doesNotMatch(html, /## Done/);
+  // Inline under a step: Markdown rendered, no repeated title.
+  const inline = R.detailHtml({ kind: "step", label: "Report",
+    status: "done", startedAt: 0,
+    detail: "## Done\n\n- **inline** markdown" }, { inline: true });
+  assert.doesNotMatch(inline, /detail-title/);
+  assert.match(inline, /<h4 class="md-h">Done<\/h4>/);
+  assert.match(inline, /<strong>inline<\/strong>/);
 });

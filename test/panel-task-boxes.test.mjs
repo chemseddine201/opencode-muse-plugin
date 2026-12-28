@@ -160,8 +160,42 @@ test("webview: four task boxes, content inside, click toggles", () => {
     /Read file-4\.js/);
   assert.doesNotMatch(b4.querySelector(".side").textContent,
     /file-3/);
-  assert.match(b4.querySelector(".detail-pane").innerHTML,
-    /Summary of task 4/);
+  assert.equal(b4.querySelector(".detail-pane"), null,
+    "no separate detail pane");
+  assert.match(b4.querySelector(".side").textContent,
+    /Summary of task 4/, "Completed detail inline under Completed");
+  // Every item collapsible by itself: Started starts collapsed
+  // (prompt hidden), click opens it under Started, click closes.
+  const wraps4 = b4.querySelector(".side").children;
+  const started4 = wraps4.find((w) =>
+    w.querySelector(".side-label")?.textContent === "Started");
+  assert.ok(started4, "Started item exists");
+  assert.equal(started4.querySelector(".item-detail").hidden, true);
+  assert.doesNotMatch(b4.querySelector(".side").textContent,
+    /Do task 4/);
+  click(started4.querySelector(".side-item"));
+  assert.equal(started4.querySelector(".item-detail").hidden, false);
+  assert.equal(started4.querySelector(".side-item")
+    .getAttribute("aria-expanded"), "true");
+  assert.match(started4.querySelector(".item-detail").innerHTML,
+    /Do task 4/, "prompt detail directly under Started");
+  click(started4.querySelector(".side-item"));
+  assert.equal(started4.querySelector(".item-detail").hidden, true);
+  assert.doesNotMatch(b4.querySelector(".side").textContent,
+    /Do task 4/);
+  // A finished step starts collapsed; click opens it inline.
+  const step4 = wraps4.find((w) =>
+    /Read file-4/.test(w.querySelector(".side-label")?.textContent ?? ""));
+  assert.equal(step4.querySelector(".item-detail").hidden, true);
+  click(step4.querySelector(".side-item"));
+  assert.equal(step4.querySelector(".item-detail").hidden, false);
+  // Working... on the running task starts open, click collapses.
+  const working3 = b3.querySelector(".side").children.find((w) =>
+    /^Working/.test(w.querySelector(".side-label")?.textContent ?? ""));
+  assert.ok(working3, "Working item exists");
+  assert.equal(working3.querySelector(".item-detail").hidden, false);
+  click(working3.querySelector(".side-item"));
+  assert.equal(working3.querySelector(".item-detail").hidden, true);
   // Click a collapsed head: box opens with its own content.
   click(b1.querySelector(".task-head"));
   assert.equal(b1.querySelector(".task-body").hidden, false);
@@ -169,7 +203,7 @@ test("webview: four task boxes, content inside, click toggles", () => {
     .getAttribute("aria-expanded"), "true");
   assert.match(b1.querySelector(".side").textContent,
     /Read file-1\.js/);
-  assert.match(b1.querySelector(".detail-pane").innerHTML,
+  assert.match(b1.querySelector(".side").textContent,
     /Summary of task 1/);
   // Click again: collapses, others untouched.
   click(b1.querySelector(".task-head"));
