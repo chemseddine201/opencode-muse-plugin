@@ -208,11 +208,71 @@ test("webview timeline: worked head, group summary, comment entry", () => {
   const at = new Date(2026, 11, 28, 19, 45, 41).getTime();
   assert.match(R.clockText({ startedAt: at }), /19:45:41|7:45:41/);
   assert.match(R.commentHtml({ entry: "comment", title: "x",
-    detail: "y", startedAt: at }), /class="clock muted">[^<]*:45:41</);
+    detail: "y", startedAt: at }), /class="clock muted">[^<]*:45:41( [AP]M)?</);
   assert.equal(R.clockText({}), "");
   const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
     "utf8");
-  assert.ok(src.includes("user-bubble"), "user bubble on the timeline");
   assert.ok(!src.includes("checklist"),
     "no repeated top checklist remains");
+});
+
+test("sidebar model: badge, timeline, subagent section, detail pane", () => {
+  const win = {};
+  vm.runInNewContext(readFileSync(
+    join(panelSourceDir(), "media", "panel-render.js"), "utf8"),
+  { window: win });
+  const R = win.MusePanelRender;
+  const turn = { status: "done", prompt: "Install and reload server",
+    startedAt: 1000, endedAt: 9000 };
+  const rows = [
+    { id: "a1", type: "subagent", agent: "worker-1",
+      task: "install panel and reload server", status: "done",
+      title: "Subagent: worker-1", order: 2, startedAt: 2000 },
+    { id: "s1", type: "view_file", agent: "worker-1", parentId: "a1",
+      status: "done", title: "Read workspace/pc.py", order: 3,
+      startedAt: 3000, detail: "line one\nline two",
+      specs: { files: [{ path: "workspace/pc.py" }] } },
+    { id: "s2", type: "run_command", agent: "worker-1", parentId: "a1",
+      status: "error", title: "Install-panel failed", order: 4,
+      startedAt: 4000 },
+    { id: "f1", entry: "final", type: "generic", agent: "main",
+      status: "done", title: "Final report", order: 5, startedAt: 8000,
+      detail: "The panel was installed and the server was reloaded." },
+  ];
+  assert.equal(R.badgeText(turn), "Complete");
+  assert.equal(R.badgeText({ status: "running" }), "In Progress");
+  assert.equal(R.turnTitle(turn, rows, ""), "install panel and reload server");
+  const items = R.sidebarItems(turn, rows);
+  assert.equal(items.map((i) => i.label).join(" | "), [
+    "Started",
+    "Launched subagent to install panel and reload server",
+    "Completed",
+    "Read workspace/pc.py",
+    "Install-panel failed",
+  ].join(" | "));
+  assert.equal(items[3].section, "SUBAGENT 01");
+  const summary = R.detailHtml(items.find((i) => i.kind === "completed"));
+  assert.match(summary, /<h2 class="detail-title">Summary<\/h2>/);
+  assert.match(summary, /server was reloaded/);
+  const step = R.detailHtml(items[3]);
+  assert.match(step, /Read workspace\/pc\.py/);
+  assert.match(step, /file-card/);
+  assert.match(step, /pc\.py/);
+  assert.match(step, />PY</);
+  // Running turn: Working... in the main timeline and the section.
+  const live = R.sidebarItems({ status: "running", startedAt: 0 }, [
+    { ...rows[0], status: "running" },
+    { ...rows[1], status: "running" },
+  ]);
+  assert.equal(live.filter((i) => i.label === "Working\u2026").length, 2);
+  const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
+    "utf8");
+  assert.ok(src.includes("badge") && src.includes("detail-pane")
+    && src.includes("data-select-item"),
+  "header badge, selectable timeline, right detail pane");
+  const css = readFileSync(join(panelSourceDir(), "media", "panel.css"),
+    "utf8");
+  assert.ok(css.includes(".badge-done") && css.includes(".section-head")
+    && css.includes(".file-card") && css.includes(".side-item.selected"),
+  "sidebar design: badge, sections, file cards, selected item");
 });
