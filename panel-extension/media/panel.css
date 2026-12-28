@@ -75,8 +75,8 @@ button { font: inherit; color: inherit; background: none; border: none;
 .muted { color: var(--vscode-descriptionForeground); }
 
 /* 0.7.0: one tab per recent turn, source line, honest empty state */
-.turns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-.turn-tab { font: inherit; font-size: 0.9em; padding: 1px 6px; cursor: pointer;
+.turns { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px; margin-bottom: 6px; padding-bottom: 2px; }
+.turn-tab { flex: 0 0 auto; font: inherit; font-size: 0.9em; padding: 1px 6px; cursor: pointer;
   background: transparent; color: inherit; border: 1px solid var(--vscode-panel-border, #8884);
   border-radius: 3px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-tab.shown { border-color: var(--vscode-focusBorder, #08f); }

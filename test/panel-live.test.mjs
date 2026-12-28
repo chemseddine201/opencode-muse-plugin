@@ -51,3 +51,31 @@ test("panel host: each event applied once, a second running chat becomes a tab",
     .filter((r) => r.id === "row-1");
   assert.equal(rowsPosted.length, 1, "duplicate (live + file) applied once");
 });
+
+test("panel host: finished chats do not pile up as Working tabs", () => {
+  const ext = loadHost();
+  const posted = [];
+  const p = Object.create(ext._test.PanelProvider.prototype);
+  Object.assign(p, { turns: new Map(), state: ext._test.createState(), pinned: false,
+    eids: new Set(), turnsSig: "", dirty: new Set(), sent: new Map(), sentTurnId: null,
+    views: new Set([{ webview: { postMessage: (m) => posted.push(m) } }]) });
+  const ev = (turnId, n, extra) => ({ v: 1, eid: `${turnId}:${n}`, turnId, ...extra });
+  // Shown chat stays running (oldest); 30 more chats come and finish.
+  p.ingest(ev("shown", 1, { kind: "turn", status: "running", startedAt: 1 }));
+  p.ingest(ev("shown", 2, { kind: "stage", id: "s1", title: "Working", status: "running" }));
+  p.ingest(ev("shown", 3, { kind: "stage", id: "s2", title: "Fix the tabs pile-up", status: "running" }));
+  for (let i = 0; i < 30; i++) {
+    const id = "old-" + i;
+    p.ingest(ev(id, 1, { kind: "turn", status: "running", startedAt: 10 + i }));
+    p.ingest(ev(id, 2, { kind: "stage", id: "s1", title: "Working", status: "done" }));
+    p.ingest(ev(id, 3, { kind: "turn", status: "done", endedAt: 20 + i }));
+  }
+  assert.ok(p.turns.size <= 6, "turns capped, got " + p.turns.size);
+  p.flush();
+  const tabs = posted.filter((m) => m.type === "turns").at(-1).turns;
+  assert.ok(tabs.length <= 3, "only shown + newest finished (+running), got " + tabs.length);
+  assert.equal(tabs.find((t) => t.turnId === "shown").title, "Fix the tabs pile-up",
+    "tab carries the real task name, not Working");
+  assert.ok(!tabs.some((t) => /^(muse is working|working)$/i.test(t.title)),
+    "no generic Working tab titles");
+});

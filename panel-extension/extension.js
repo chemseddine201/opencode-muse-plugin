@@ -19,6 +19,30 @@ const path = require("node:path");
 const { createLiveClient } = require("./live-client.js");
 
 const MAX_TURNS = 6;
+const MAX_TABS = 6;
+// Generic heartbeat titles never name a tab; the tab carries the
+// real task name instead.
+const GENERIC_TITLE = /^(muse is working|working|muse is thinking|muse|done|not working)[.!]?$/i;
+
+function tabTitle(st) {
+  const stages = [...st.stages.values()].reverse();
+  for (const s of stages) {
+    if (s.title && !GENERIC_TITLE.test(s.title.trim())) return s.title;
+  }
+  const rows = [...st.rows.values()].reverse();
+  for (const r of rows) {
+    const name = r.task || r.title;
+    if (name && !GENERIC_TITLE.test(String(name).trim())) return String(name);
+  }
+  const at = st.turn?.startedAt;
+  if (at) {
+    const d = new Date(at);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `Muse \u00b7 ${hh}:${mm}`;
+  }
+  return "Muse";
+}
 const MAX_EIDS = 20_000;
 
 function eventsFile() {
@@ -105,9 +129,13 @@ class PanelProvider {
       if (!(ev.kind === "turn" && ev.status === "running")) return;
       st = createState();
       this.turns.set(ev.turnId, st);
+      // Evict the oldest turns except the shown one. Breaking out
+      // when the shown turn was oldest let finished chats pile up
+      // without bound (dozens of "Working" tabs).
       while (this.turns.size > MAX_TURNS) {
-        const oldest = this.turns.keys().next().value;
-        if (oldest === this.state.turnId) break;
+        const oldest = [...this.turns.keys()]
+          .find((id) => id !== this.state.turnId);
+        if (!oldest) break;
         this.turns.delete(oldest);
       }
       // Follow the newest turn unless the user picked one, or the one
@@ -132,9 +160,25 @@ class PanelProvider {
   /** Post changed items of the shown turn, and the tab list if it changed. */
   flush() {
     if (this.dirty.size || this.state.turnId !== this.sentTurnId) this.post();
-    const tabs = [...this.turns.entries()].map(([turnId, st]) => ({ turnId,
-      status: st.turn?.status ?? "running", startedAt: st.turn?.startedAt ?? null,
-      title: [...st.stages.values()].at(-1)?.title ?? "Muse" }));
+    // Tabs: running chats, the shown chat, and the newest finished
+    // one. Older finished chats stay in memory (capped) but are not
+    // displayed as rows of tabs.
+    const entries = [...this.turns.entries()];
+    const newestFinished = [...entries].reverse()
+      .find(([, st]) => (st.turn?.status ?? "running") !== "running")?.[0];
+    let tabs = entries
+      .filter(([turnId, st]) => turnId === this.state.turnId
+        || turnId === newestFinished
+        || (st.turn?.status ?? "running") === "running")
+      .map(([turnId, st]) => ({ turnId,
+        status: st.turn?.status ?? "running",
+        startedAt: st.turn?.startedAt ?? null,
+        title: tabTitle(st) }));
+    if (tabs.length > MAX_TABS) {
+      const shownTab = tabs.find((t) => t.turnId === this.state.turnId);
+      tabs = tabs.slice(-MAX_TABS);
+      if (shownTab && !tabs.includes(shownTab)) tabs[0] = shownTab;
+    }
     const sig = JSON.stringify([tabs, this.state.turnId]);
     if (sig === this.turnsSig) return;
     this.turnsSig = sig;

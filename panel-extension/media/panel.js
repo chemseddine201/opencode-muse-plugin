@@ -60,7 +60,14 @@
   // One button per recent turn; only changed tabs are rewritten.
   function updateTurns(list, shown) {
     const ids = new Set();
-    for (const t of Array.isArray(list) ? list : []) {
+    // Hard cap in the view too: at most 6 tabs, shown one kept.
+    let items = Array.isArray(list) ? list : [];
+    if (items.length > 6) {
+      const shownTab = items.find((t) => t.turnId === shown);
+      items = items.slice(-6);
+      if (shownTab && !items.includes(shownTab)) items[0] = shownTab;
+    }
+    for (const t of items) {
       ids.add(t.turnId);
       let rec = tabEls.get(t.turnId);
       if (!rec) {
