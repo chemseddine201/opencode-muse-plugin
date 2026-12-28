@@ -39,8 +39,8 @@ test("sendToMuse emits event-driven progress during slow turn (no polling)", asy
   }, undefined, (ev) => events.push(ev.text));
   assert.equal(text, "slow reply");
   assert.deepEqual([...events].sort(),
-    ["2 subagents running", "Started 2 subagents"]);
-  assert.ok(counters.watchRows >= 2 && counters.emitted === 2);
+    ["2 subagents running", "Started 2 subagents", "Subagents completed"]);
+  assert.ok(counters.watchRows >= 2 && counters.emitted === 3);
   assert.ok(counters.statusChecks >= 1 && counters.statusErrors === 0);
 });
 
