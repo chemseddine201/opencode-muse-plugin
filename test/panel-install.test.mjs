@@ -190,3 +190,66 @@ test("default install falls back to copy+register when the CLI fails", () => {
   assert.equal(registry[0].identifier.id, "chemseddine201.muse-panel");
 });
 
+test("detectEditors finds known editors built on the same base", async () => {
+  const { detectEditors, KNOWN_EDITORS } =
+    await import("../src/panel-install.js");
+  const root = mkdtempSync(join(tmpdir(), "panel-forks-"));
+  for (const dir of [".cursor", ".windsurf", ".vscode-oss", ".trae",
+    ".kiro", ".positron"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  const editors = detectEditors({}, root);
+  assert.deepEqual(editors.map((e) => e.id),
+    ["cursor", "windsurf", "vscodium", "trae", "kiro", "positron"]);
+  const cliOf = (id) => editors.find((e) => e.id === id).clis;
+  assert.ok(cliOf("cursor").includes("cursor"));
+  assert.ok(cliOf("windsurf").includes("windsurf"));
+  assert.ok(cliOf("vscodium").includes("codium"));
+  assert.ok(cliOf("trae").includes("trae"));
+  assert.ok(KNOWN_EDITORS.length >= 12);
+});
+
+test("install-panel registers through a fork editor CLI (Cursor)", () => {
+  const { sourceDir, root } = fixture();
+  const home = join(root, "home");
+  mkdirSync(join(home, ".cursor", "extensions"), { recursive: true });
+  const calls = [];
+  const runCli = (cli, args) => {
+    calls.push([cli, ...args]);
+    const extDir = join(home, ".cursor", "extensions");
+    const folder = "chemseddine201.muse-panel-0.1.0";
+    mkdirSync(join(extDir, folder), { recursive: true });
+    writeFileSync(join(extDir, folder, "package.json"), "{}");
+    writeFileSync(join(extDir, "extensions.json"), JSON.stringify([{
+      identifier: { id: "chemseddine201.muse-panel" },
+      version: "0.1.0", relativeLocation: folder,
+    }]));
+    return { status: 0, stdout: "successfully installed", stderr: "" };
+  };
+  const result = installPanel({
+    sourceDir, env: {}, home, runCli, log: () => {},
+  });
+  assert.equal(result.installs.length, 1);
+  assert.equal(result.installs[0].editor, "cursor");
+  assert.equal(result.installs[0].method, "cli:cursor");
+  assert.ok(calls[0].includes("--install-extension"));
+});
+
+test("shipped panel is free to live on every surface", () => {
+  const manifest = JSON.parse(readFileSync(
+    join(panelSourceDir(), "package.json"), "utf8"));
+  assert.equal(manifest.version, "0.2.0");
+  const containers = manifest.contributes.viewsContainers;
+  assert.deepEqual(Object.keys(containers).sort(),
+    ["activitybar", "panel", "secondarySidebar"]);
+  const views = manifest.contributes.views;
+  assert.equal(views["muse-sidebar"][0].id, "muse.panel");
+  assert.equal(views["muse-secondary"][0].id, "muse.panel.secondary");
+  assert.equal(views["muse-bottom"][0].id, "muse.panel.bottom");
+  const host = readFileSync(
+    join(panelSourceDir(), "extension.js"), "utf8");
+  for (const id of ["muse.panel", "muse.panel.secondary",
+    "muse.panel.bottom"]) {
+    assert.ok(host.includes(`"${id}"`), `provider registers ${id}`);
+  }
+});
