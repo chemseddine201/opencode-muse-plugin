@@ -85,7 +85,7 @@
       ]
     }
   },
-  "description": "Muse sidebar progress panel for Muse Desktop: badge and task title, left timeline with subagent sections, right detail pane with summary and file cards, fed live by opencode-muse-plugin panel events. Lives in the secondary side bar beside Antigravity (activity bar on older editors) and the bottom panel.",
+  "description": "Muse sidebar progress panel for Muse Desktop: one column of task boxes in chronological order, each box holding its own timeline, subagent sections and Summary/details under the task, click to open or collapse, fed live by opencode-muse-plugin panel events. Lives in the secondary side bar beside Antigravity (activity bar on older editors) and the bottom panel.",
   "displayName": "Muse Panel",
   "engines": {
     "vscode": "^1.85.0"
@@ -94,5 +94,5 @@
   "main": "./extension.js",
   "name": "muse-panel",
   "publisher": "chemseddine201",
-  "version": "0.8.1"
+  "version": "0.8.2"
 }

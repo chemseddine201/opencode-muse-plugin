@@ -1,12 +1,13 @@
-// Muse Panel extension host (0.8.0).
+// Muse Panel extension host (0.8.2).
 // Two inputs, one state, every event applied once (by its eid):
 //   - live: SSE from the standalone plugin server (live-client.js),
 //     each event the moment it is published;
 //   - durable: the panel bus file, watched with fs.watch (event-driven,
 //     no polling); it covers reloads and processes without the server.
-// Keeps the last few turns (independent editor chats now run at the
-// same time), shows one, offers the others as tabs, and forwards only
-// changed items to every open panel webview via postMessage.
+// Keeps the recent turns (independent editor chats now run at the
+// same time) in chronological order; the webview renders one box
+// per task in a single column, content under its own task. Only
+// changed items are forwarded to every open panel webview.
 // All rendering code is ours; no Google code or assets.
 // The plugin server runs separately, outside this extension;
 // the panel only renders progress and never starts or stops it.
@@ -18,13 +19,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { createLiveClient } = require("./live-client.js");
 
-const MAX_TURNS = 6;
-const MAX_TABS = 6;
-// Generic heartbeat titles never name a tab; the tab carries the
-// real task name instead.
+const MAX_TURNS = 20;
+// Generic heartbeat titles never name a task box; the box carries
+// the real task name instead.
 const GENERIC_TITLE = /^(muse is working|working|muse is thinking|muse|done|not working|started \d+ subagents?|muse is writing the reply|sending your request to muse|muse received the request|final report|later report from muse|turn failed)[.!]?$/i;
 
-function tabTitle(st) {
+function taskTitle(st) {
   const stages = [...st.stages.values()].reverse();
   for (const s of stages) {
     if (s.title && !GENERIC_TITLE.test(s.title.trim())) return s.title;
@@ -54,59 +54,50 @@ function eventsFile() {
   return path.join(base, "opencode-muse-plugin", "panel-events.ndjson");
 }
 
-/** Latest-turn state: stages and rows keyed by id, order preserved. */
-function createState() {
-  return { turnId: null, turn: null, stages: new Map(), rows: new Map() };
+/** One task's state: stages and rows keyed by id, order preserved. */
+function createState(turnId = null) {
+  return { turnId, turn: null, stages: new Map(), rows: new Map() };
 }
 
 /**
- * Apply one bus event. Returns the key of the item it changed
- * ("turn", "stage:<id>", "row:<id>"), "reset" for a new turn, or
- * false when the event does not belong to the shown turn.
+ * Apply one bus event to its own task. Returns the key of the item
+ * it changed ("turn", "stage:<id>", "row:<id>"), or false when the
+ * event does not belong to this task.
  */
 function applyEvent(state, ev) {
   if (!ev || ev.v !== 1) return false;
-  let reset = false;
-  if (ev.kind === "turn" && ev.status === "running"
-      && ev.turnId !== state.turnId) {
-    state.turnId = ev.turnId;
-    state.turn = null;
-    state.stages.clear();
-    state.rows.clear();
-    reset = true;
-  }
+  if (state.turnId == null && ev.kind === "turn"
+      && ev.status === "running") state.turnId = ev.turnId;
   if (ev.turnId !== state.turnId) return false;
-  let key;
-  if (ev.kind === "turn") { state.turn = ev; key = "turn"; }
-  else if (ev.kind === "stage") {
+  if (ev.kind === "turn") { state.turn = ev; return "turn"; }
+  if (ev.kind === "stage") {
     state.stages.set(ev.id, ev);
-    key = `stage:${ev.id}`;
-  } else if (ev.kind === "row") {
+    return `stage:${ev.id}`;
+  }
+  if (ev.kind === "row") {
     state.rows.set(ev.id, ev);
-    key = `row:${ev.id}`;
-  } else return false;
-  return reset ? "reset" : key;
+    return `row:${ev.id}`;
+  }
+  return false;
 }
 
 function snapshot(state) {
-  return { type: "snapshot", turn: state.turn,
-    stages: [...state.stages.values()], rows: [...state.rows.values()] };
+  return { turnId: state.turnId, title: taskTitle(state),
+    turn: state.turn, stages: [...state.stages.values()],
+    rows: [...state.rows.values()] };
 }
 
 class PanelProvider {
   constructor(context) {
     this.context = context;
-    this.turns = new Map(); // turnId -> state, oldest first
-    this.state = createState(); // the shown turn's state
-    this.pinned = false; // the user picked a tab
+    this.turns = new Map(); // turnId -> state, chronological
     this.eids = new Set();
-    this.turnsSig = "";
+    this.orderSig = "";
     this.offset = 0;
     this.leftover = "";
     this.views = new Set();
-    this.dirty = new Set(); // keys changed since the last post
-    this.sent = new Map(); // kind:id -> signature last broadcast
-    this.sentTurnId = null;
+    this.dirty = new Map(); // turnId -> Set of changed keys
+    this.sent = new Map(); // turnId -> Map kind:id -> signature
     this.watcher = null;
     this.file = eventsFile();
     this.readTail(true);
@@ -116,7 +107,7 @@ class PanelProvider {
     this.live.connect();
   }
 
-  /** Apply one event once, to its own turn. */
+  /** Apply one event once, to its own task box. */
   ingest(ev) {
     if (!ev || ev.v !== 1 || !ev.turnId) return;
     if (ev.eid) {
@@ -127,63 +118,43 @@ class PanelProvider {
     let st = this.turns.get(ev.turnId);
     if (!st) {
       if (!(ev.kind === "turn" && ev.status === "running")) return;
-      st = createState();
+      st = createState(ev.turnId);
       this.turns.set(ev.turnId, st);
-      // Evict the oldest turns except the shown one. Breaking out
-      // when the shown turn was oldest let finished chats pile up
-      // without bound (dozens of "Working" tabs).
+      // Cap retained boxes: evict the oldest finished task first,
+      // so running tasks are never dropped from under the user.
       while (this.turns.size > MAX_TURNS) {
-        const oldest = [...this.turns.keys()]
-          .find((id) => id !== this.state.turnId);
-        if (!oldest) break;
-        this.turns.delete(oldest);
+        const entries = [...this.turns.entries()];
+        const victim = entries.find(([, t]) =>
+          (t.turn?.status ?? "running") !== "running")?.[0]
+          ?? entries[0][0];
+        this.turns.delete(victim);
+        this.dirty.delete(victim);
+        this.sent.delete(victim);
       }
-      // Follow the newest turn unless the user picked one, or the one
-      // shown is still running (two chats at once: the new one is a tab).
-      const shownRunning = this.state.turn?.status === "running";
-      if (!this.pinned && (!shownRunning || this.replaying)) this.show(ev.turnId);
     }
     const key = applyEvent(st, ev);
-    if (st === this.state && key) {
-      if (key === "reset") this.dirty.clear();
-      else this.dirty.add(key);
+    if (key) {
+      if (!this.dirty.has(ev.turnId)) {
+        this.dirty.set(ev.turnId, new Set());
+      }
+      this.dirty.get(ev.turnId).add(key);
     }
   }
 
-  show(turnId) {
-    const st = this.turns.get(turnId);
-    if (!st) return;
-    this.state = st;
-    this.dirty.clear();
-  }
-
-  /** Post changed items of the shown turn, and the tab list if it changed. */
+  /** Post the task order if it changed, then each task's delta. */
   flush() {
-    if (this.dirty.size || this.state.turnId !== this.sentTurnId) this.post();
-    // Tabs: running chats, the shown chat, and the newest finished
-    // one. Older finished chats stay in memory (capped) but are not
-    // displayed as rows of tabs.
-    const entries = [...this.turns.entries()];
-    const newestFinished = [...entries].reverse()
-      .find(([, st]) => (st.turn?.status ?? "running") !== "running")?.[0];
-    let tabs = entries
-      .filter(([turnId, st]) => turnId === this.state.turnId
-        || turnId === newestFinished
-        || (st.turn?.status ?? "running") === "running")
-      .map(([turnId, st]) => ({ turnId,
-        status: st.turn?.status ?? "running",
-        startedAt: st.turn?.startedAt ?? null,
-        title: tabTitle(st) }));
-    if (tabs.length > MAX_TABS) {
-      const shownTab = tabs.find((t) => t.turnId === this.state.turnId);
-      tabs = tabs.slice(-MAX_TABS);
-      if (shownTab && !tabs.includes(shownTab)) tabs[0] = shownTab;
+    const turnIds = [...this.turns.keys()];
+    const sig = JSON.stringify(turnIds);
+    if (sig !== this.orderSig) {
+      this.orderSig = sig;
+      this.broadcast({ type: "order", turnIds });
     }
-    const sig = JSON.stringify([tabs, this.state.turnId]);
-    if (sig === this.turnsSig) return;
-    this.turnsSig = sig;
+    for (const turnId of [...this.dirty.keys()]) this.post(turnId);
+  }
+
+  broadcast(message) {
     for (const view of this.views) {
-      try { view.webview.postMessage({ type: "turns", turns: tabs, shown: this.state.turnId }); }
+      try { view.webview.postMessage(message); }
       catch { this.views.delete(view); }
     }
   }
@@ -226,70 +197,59 @@ class PanelProvider {
     this.flush();
   }
 
-  // Broadcast only what changed since the last post (atomic
-  // updates end to end): only the items named in the dirty set
-  // are looked at, never the whole turn. A new turn resets every
-  // view. A view that just opened gets one full snapshot, then
-  // deltas.
-  post() {
-    const { turnId, turn, stages, rows } = this.state;
-    const dirty = this.dirty;
-    this.dirty = new Set();
-    let message;
-    if (turnId !== this.sentTurnId) {
-      this.sent.clear();
-      this.sentTurnId = turnId;
-      message = { ...snapshot(this.state), turnId, reset: true };
-      for (const s of stages.values()) {
-        this.sent.set(`stage:${s.id}`, JSON.stringify(s));
-      }
-      for (const r of rows.values()) {
-        this.sent.set(`row:${r.id}`, JSON.stringify(r));
-      }
-      if (turn) this.sent.set("turn", JSON.stringify(turn));
-    } else {
-      const changed = (kind, items) => items.filter((item) => {
-        const sig = JSON.stringify(item);
-        if (this.sent.get(`${kind}:${item.id}`) === sig) return false;
-        this.sent.set(`${kind}:${item.id}`, sig);
+  // Broadcast only what changed in this task since the last post
+  // (atomic updates end to end): only the items named in its dirty
+  // set are looked at, never the whole task, and never another
+  // task. A view that just opened gets one full snapshot of every
+  // task box, then deltas.
+  post(turnId) {
+    const st = this.turns.get(turnId);
+    const dirty = this.dirty.get(turnId) ?? new Set();
+    this.dirty.delete(turnId);
+    if (!st) return;
+    if (!this.sent.has(turnId)) this.sent.set(turnId, new Map());
+    const sent = this.sent.get(turnId);
+    const changed = (kind, map) => [...dirty]
+      .filter((k) => k.startsWith(`${kind}:`))
+      .map((k) => map.get(k.slice(kind.length + 1)))
+      .filter(Boolean)
+      .filter((item) => {
+        const itemSig = JSON.stringify(item);
+        if (sent.get(`${kind}:${item.id}`) === itemSig) return false;
+        sent.set(`${kind}:${item.id}`, itemSig);
         return true;
       });
-      const turnSig = turn && dirty.has("turn")
-        ? JSON.stringify(turn) : this.sent.get("turn") ?? null;
-      const turnChanged = turnSig !== this.sent.get("turn");
-      if (turnChanged) this.sent.set("turn", turnSig);
-      const pick = (kind, map) => [...dirty]
-        .filter((k) => k.startsWith(`${kind}:`))
-        .map((k) => map.get(k.slice(kind.length + 1)))
-        .filter(Boolean);
-      message = { type: "delta", turnId,
-        turn: turnChanged ? turn : null,
-        stages: changed("stage", pick("stage", stages)),
-        rows: changed("row", pick("row", rows)) };
-      if (!message.turn && !message.stages.length
-          && !message.rows.length) return;
+    const title = taskTitle(st);
+    const titleChanged = sent.get("title") !== title;
+    if (titleChanged) sent.set("title", title);
+    let turn = null;
+    if (dirty.has("turn") && st.turn) {
+      const turnSig = JSON.stringify(st.turn);
+      if (sent.get("turn") !== turnSig) {
+        sent.set("turn", turnSig);
+        turn = st.turn;
+      }
     }
-    for (const view of this.views) {
-      try { view.webview.postMessage(message); }
-      catch { this.views.delete(view); }
-    }
+    const message = { type: "delta", turnId, title, turn,
+      stages: changed("stage", st.stages),
+      rows: changed("row", st.rows) };
+    if (!turn && !titleChanged && !message.stages.length
+        && !message.rows.length) return;
+    this.broadcast(message);
   }
 
   postSnapshot(view) {
     try {
-      view.webview.postMessage(
-        { ...snapshot(this.state), turnId: this.state.turnId });
+      view.webview.postMessage({ type: "snapshotAll",
+        tasks: [...this.turns.values()].map(snapshot) });
     } catch { this.views.delete(view); }
   }
 
   clear() {
     this.turns.clear();
-    this.pinned = false;
-    this.turnsSig = "";
-    this.state = createState();
+    this.orderSig = "";
     this.dirty.clear();
     this.sent.clear();
-    this.sentTurnId = null;
     for (const view of this.views) this.postSnapshot(view);
   }
 
@@ -322,11 +282,7 @@ class PanelProvider {
         this.clear();
       } else if (msg?.type === "ready" && view) {
         this.postSnapshot(view);
-        this.turnsSig = "";
-        this.flush();
-      } else if (msg?.type === "showTurn" && this.turns.has(msg.turnId)) {
-        this.pinned = msg.turnId !== [...this.turns.keys()].pop();
-        this.show(msg.turnId);
+        this.orderSig = "";
         this.flush();
       }
     } catch { /* target may not exist locally; panel stays usable */ }
@@ -343,6 +299,7 @@ class PanelProvider {
 <link rel="stylesheet" href="${media("panel.css")}">
 </head><body>
 <div id="app"><p class="empty">Waiting for a Muse turn…</p></div>
+<script nonce="${nonce}" src="${media("panel-markdown.js")}"></script>
 <script nonce="${nonce}" src="${media("panel-render.js")}"></script>
 <script nonce="${nonce}" src="${media("panel.js")}"></script>
 </body></html>`;
@@ -384,4 +341,4 @@ function activate(context) {
 function deactivate() {}
 
 module.exports = { activate, deactivate,
-  _test: { createState, applyEvent, snapshot, eventsFile, PanelProvider } };
+  _test: { createState, applyEvent, snapshot, taskTitle, eventsFile, PanelProvider } };

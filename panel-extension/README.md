@@ -1,14 +1,17 @@
-# Muse Panel (0.8.0)
+# Muse Panel (0.8.2)
 
 Progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn
-like the Muse sidebar popup: a Complete / In Progress badge and
-the task title in the header, a left vertical timeline (Started,
-Launched subagent..., Completed / Working..., then one
-SUBAGENT NN section per worker with its real steps), and a right
-detail pane showing the selected item -- Summary with file cards
-for a finished turn, the step's own title and text otherwise,
-clock time under every element. Our own code throughout.
+like the Muse sidebar, in one column: every task is its own box
+(Complete / In Progress badge + task title + clock in its head),
+stacked in chronological order, and its content lives directly
+under it inside the box -- vertical timeline (Started, Launched
+subagent..., Completed / Working..., then one SUBAGENT NN section
+per worker with its real steps), then the selected item's details
+below the timeline: Summary with file cards for a finished turn,
+the step's own title and text otherwise, clock time under every
+element. Clicking a task head opens or collapses its box; running
+tasks and the newest open by default. Our own code throughout.
 
 ## How it works
 
@@ -37,9 +40,9 @@ clock time under every element. Our own code throughout.
    and opens its full message on demand. Terminal output appears
    only when the source event actually carries it.
 
-0.7.0 also keeps the last six turns: two editor chats running at once
-each get a tab, the shown one is never switched away while it is still
-running, and a click on a tab shows that turn. Expanding a row shows
+Recent turns are kept as task boxes (see 0.8.2 below): several
+editor chats at once each get their own box and never mix.
+Expanding a row shows
 where its latest event came from (source, event name, seq, time).
 Expanding a subagent says plainly that its own queries, opened files
 and command logs are not available from the source: Muse does not send
@@ -96,3 +99,11 @@ design and message rendering (badge + title + X header, left
 timeline with SUBAGENT NN sections, selected item highlighted,
 right Summary/detail pane with file cards), fed by the same live
 events; only details the source actually sends are shown.
+
+0.8.1: unlimited nested agents -- every subagent section nests
+under its parent, first two open, the rest collapsed.
+
+0.8.2: one column of task boxes. Each task has its own box in
+chronological order with its timeline, subagents and
+Summary/details directly under it inside the box (no side-by-side
+pane, no tabs); clicking the task head opens/collapses it.

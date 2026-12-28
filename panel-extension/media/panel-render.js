@@ -163,12 +163,19 @@
       + (expanded ? rowBodyHtml(row) : "");
   }
 
-  /** Comment / final report entry: plain text, always visible. */
+  /** Response body as real Markdown (safe renderer), raw-text
+   * fallback when the markdown script is absent. */
+  function bodyHtml(text) {
+    const md = window.MusePanelMarkdown;
+    return md ? md.mdHtml(text) : esc(text);
+  }
+
+  /** Comment / final report entry: Markdown, always visible. */
   function commentHtml(row) {
     const label = row.entry === "final" && row.title
       && row.title !== "Final report"
       ? `<p class="entry-label muted">${esc(row.title)}</p>` : "";
-    return `${label}<div class="comment-text">${esc(row.detail ?? row.title ?? "")}</div>${clockHtml(row)}`;
+    return `${label}<div class="comment-text md">${bodyHtml(row.detail ?? row.title ?? "")}</div>${clockHtml(row)}`;
   }
 
   function rowSig(row, expanded) {
@@ -387,7 +394,7 @@
     const body = item.detail ?? row?.detail ?? row?.task ?? "";
     const clock = clockText(item);
     return `<h2 class="detail-title">${esc(title)}</h2>`
-      + (body ? `<div class="detail-text">${esc(body)}</div>` : "")
+      + (body ? `<div class="detail-text md">${bodyHtml(body)}</div>` : "")
       + (row ? specsHtml(row) : "")
       + fileCardsHtml(row)
       + (row && isAgentRow(row) ? NOT_FROM_SOURCE : "")
@@ -405,5 +412,5 @@
     duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
-    detailHtml, itemSig, launchedLabel, DEFAULT_OPEN_AGENTS };
+    detailHtml, itemSig, launchedLabel, bodyHtml, DEFAULT_OPEN_AGENTS };
 })();

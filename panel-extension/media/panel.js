@@ -1,109 +1,105 @@
-// Muse Panel webview: the Muse sidebar popup, copied as a model.
-// Header (badge + task title + X), left vertical timeline
-// (Started, Launched subagent..., Completed / Working..., then
-// SUBAGENT NN sections with each worker's real steps), right
-// detail pane for the selected item (Summary / step title, text,
-// file cards, clock under the element). Same design and message
-// rendering as the sidebar; only details the source sent.
-// Rendering is atomic: the skeleton is built once; a message names
-// the items that changed and only those elements are touched
-// (rowSig / stageSig signatures gate every rewrite). The 1s tick
-// touches only duration text of running items.
+// Muse Panel webview: one column of task boxes, Muse sidebar
+// model. Every task has its own box; its content lives directly
+// under it, inside the box -- timeline (Started, Launched
+// subagent..., Completed / Working..., SUBAGENT NN sections with
+// nested workers), then the selected item's details (Summary,
+// step text, file cards, clock) below the timeline. Clicking a
+// task head opens/closes its box; several tasks (2, 3, 4...)
+// stack in chronological order without mixing. Running tasks and
+// the newest task open by default, older finished ones collapse.
+// Rendering is atomic per task: a message names the task and the
+// items that changed, and only those elements are touched
+// (signatures gate every rewrite). The 1s tick touches only
+// duration text of running items.
 (function () {
   "use strict";
   const R = window.MusePanelRender;
   const host = typeof acquireVsCodeApi === "function"
     ? acquireVsCodeApi() : null;
   const app = document.getElementById("app");
-  let turn = null;
-  let turnId = null;
-  let tabTitle = "";
-  const stagesById = new Map();
-  const rowsById = new Map();
-  const itemEls = new Map(); // item id -> { el, sig }
-  let expandedSections = null; // null: first two open
-  let lastItems = [];
-  let selectedId = null;
-  let userSelected = false;
-  let detailSig = null;
+  const tasks = new Map(); // turnId -> task record
+  let order = []; // turnIds, chronological (host order)
   let tickTimer = null;
 
-  // Static skeleton, built exactly once.
   app.innerHTML = `
-    <div class="turns" id="turns" hidden></div>
-    <header class="head" id="head" hidden>
-      <span class="badge" id="badge"></span>
-      <div class="head-row">
-        <h1 class="task-title" id="task-title"></h1>
-        <button class="close" id="close" title="Clear" aria-label="Clear">\u00d7</button>
-      </div>
+    <header class="top">
+      <span class="top-title">Progress</span>
+      <span class="top-count muted" id="top-count"></span>
+      <button class="close" id="close" title="Clear"
+        aria-label="Clear">\u00d7</button>
     </header>
     <p class="empty" id="empty">Waiting for a Muse turn\u2026</p>
-    <div class="layout" id="layout" hidden>
-      <nav class="side" id="side" aria-label="Progress"></nav>
-      <main class="detail-pane" id="detail-pane"></main>
-    </div>`;
+    <main class="tasks" id="tasks"></main>`;
   const $ = (id) => document.getElementById(id);
   const emptyEl = $("empty");
-  const headEl = $("head");
-  const badgeEl = $("badge");
-  const titleEl = $("task-title");
-  const layoutEl = $("layout");
-  const sideEl = $("side");
-  const detailEl = $("detail-pane");
-  const turnsEl = $("turns");
-  const tabEls = new Map();
+  const tasksEl = $("tasks");
+  const countEl = $("top-count");
 
-  function updateTurns(list, shown) {
-    const ids = new Set();
-    let items = Array.isArray(list) ? list : [];
-    if (items.length > 6) {
-      const shownTab = items.find((t) => t.turnId === shown);
-      items = items.slice(-6);
-      if (shownTab && !items.includes(shownTab)) items[0] = shownTab;
-    }
-    for (const t of items) {
-      ids.add(t.turnId);
-      if (t.turnId === shown) tabTitle = t.title ?? "";
-      let rec = tabEls.get(t.turnId);
-      if (!rec) {
-        const el = document.createElement("button");
-        el.className = "turn-tab";
-        el.dataset.showTurn = t.turnId;
-        rec = { el, sig: null };
-        tabEls.set(t.turnId, rec);
-        turnsEl.append(el);
-      }
-      const sig = JSON.stringify([t.status, t.title, t.turnId === shown]);
-      if (rec.sig !== sig) {
-        rec.sig = sig;
-        rec.el.className = `turn-tab status-${t.status}`
-          + (t.turnId === shown ? " shown" : "");
-        rec.el.textContent = t.title;
-      }
-    }
-    for (const [id, rec] of tabEls) {
-      if (!ids.has(id)) { rec.el.remove(); tabEls.delete(id); }
-    }
-    turnsEl.hidden = tabEls.size < 2;
-    renderHead();
+  function newTask(turnId) {
+    const el = document.createElement("section");
+    el.className = "task-box";
+    el.dataset.turnId = turnId;
+    el.innerHTML = `
+      <button class="task-head" data-toggle-task=""
+        aria-expanded="false">
+        <span class="task-chevron">\u25b8</span>
+        <span class="badge"></span>
+        <span class="task-heading">
+          <span class="task-title"></span>
+          <span class="task-clock muted"></span>
+        </span>
+        <span class="task-duration muted"></span>
+      </button>
+      <div class="task-body" hidden>
+        <nav class="side" aria-label="Progress"></nav>
+        <div class="detail-pane"></div>
+      </div>`;
+    const task = {
+      turnId, turn: null, title: "",
+      stagesById: new Map(), rowsById: new Map(),
+      expanded: null, // null: running/newest open, rest collapsed
+      expandedSections: null, // null: first two agents open
+      selectedId: null, userSelected: false, detailSig: null,
+      lastItems: [], itemEls: new Map(), headSig: null,
+      el, headEl: el.querySelector(".task-head"),
+      chevronEl: el.querySelector(".task-chevron"),
+      badgeEl: el.querySelector(".badge"),
+      titleEl: el.querySelector(".task-title"),
+      clockEl: el.querySelector(".task-clock"),
+      durationEl: el.querySelector(".task-duration"),
+      bodyEl: el.querySelector(".task-body"),
+      sideEl: el.querySelector(".side"),
+      detailEl: el.querySelector(".detail-pane"),
+    };
+    task.headEl.dataset.toggleTask = turnId;
+    tasks.set(turnId, task);
+    if (!order.includes(turnId)) order.push(turnId);
+    return task;
   }
 
-  const stageSigOf = (stage) => R.stageSig(stage, false, "");
-  const rowSigOf = (row) => R.rowSig(row, false);
+  const statusOf = (task) => task.turn?.status ?? "running";
+  const isNewest = (task) => order[order.length - 1] === task.turnId;
+  const isExpanded = (task) => task.expanded
+    ?? (statusOf(task) === "running" || isNewest(task));
 
-  function renderHead() {
-    const rows = [...rowsById.values()];
-    const has = Boolean(turn) || rows.length > 0;
-    headEl.hidden = !has;
-    layoutEl.hidden = !has;
-    emptyEl.hidden = has;
-    if (!has) return;
-    const badge = R.badgeText(turn);
-    if (badgeEl.textContent !== badge) badgeEl.textContent = badge;
-    badgeEl.className = `badge badge-${turn?.status ?? "running"}`;
-    const title = R.turnTitle(turn, rows, tabTitle);
-    if (titleEl.textContent !== title) titleEl.textContent = title;
+  function renderHead(task) {
+    const status = statusOf(task);
+    const expanded = isExpanded(task);
+    const title = R.turnTitle(task.turn,
+      [...task.rowsById.values()], task.title);
+    const sig = JSON.stringify([status, title, expanded,
+      task.turn?.startedAt ?? null]);
+    if (task.headSig === sig) return;
+    task.headSig = sig;
+    task.el.className = `task-box status-${status}`
+      + (expanded ? " open" : " collapsed");
+    task.headEl.setAttribute("aria-expanded", String(expanded));
+    task.chevronEl.textContent = expanded ? "\u25be" : "\u25b8";
+    task.badgeEl.textContent = R.badgeText(task.turn);
+    task.badgeEl.className = `badge badge-${status}`;
+    task.titleEl.textContent = title;
+    task.clockEl.textContent = R.clockText(task.turn);
+    task.bodyEl.hidden = !expanded;
   }
 
   function itemIcon(item) {
@@ -113,8 +109,8 @@
     return R.STATUS_ICON[item.status] ?? "\u2022";
   }
 
-  function upsertItem(item, selected) {
-    let rec = itemEls.get(item.id);
+  function upsertItem(task, item, selected) {
+    let rec = task.itemEls.get(item.id);
     if (!rec) {
       const el = document.createElement("button");
       el.className = "side-item";
@@ -126,7 +122,7 @@
         iconEl: el.querySelector(".side-icon"),
         labelEl: el.querySelector(".side-label"),
         clockEl: el.querySelector(".side-clock") };
-      itemEls.set(item.id, rec);
+      task.itemEls.set(item.id, rec);
     }
     const sig = R.itemSig(item, selected);
     if (rec.sig !== sig) {
@@ -134,8 +130,8 @@
       rec.el.className = `side-item kind-${item.kind} status-${item.status}`
         + (selected ? " selected" : "");
       rec.iconEl.textContent = itemIcon(item);
-      rec.iconEl.className = `side-icon spin-${item.status === "running"
-        && item.kind === "working"}`;
+      rec.iconEl.className = "side-icon spin-"
+        + (item.status === "running" && item.kind === "working");
       rec.labelEl.textContent = item.label;
       rec.clockEl.textContent = R.clockText(item);
       // Hierarchy indent; capped visually so deep nesting keeps
@@ -147,53 +143,104 @@
     return rec;
   }
 
-  function render() {
-    renderHead();
-    const items = R.sidebarItems(turn, [...rowsById.values()],
-      expandedSections);
-    lastItems = items;
-    if (!userSelected || !items.some((i) => i.id === selectedId)) {
+  function renderTask(task) {
+    renderHead(task);
+    if (!isExpanded(task)) return; // collapsed: head only
+    const items = R.sidebarItems(task.turn,
+      [...task.rowsById.values()], task.expandedSections);
+    task.lastItems = items;
+    if (!task.userSelected
+        || !items.some((i) => i.id === task.selectedId)) {
       const done = items.find((i) => i.kind === "completed");
       const live = [...items].reverse()
         .find((i) => i.status === "running" && i.kind === "step");
-      selectedId = done?.id ?? live?.id
+      task.selectedId = done?.id ?? live?.id
         ?? items.find((i) => i.kind === "working")?.id
         ?? items[items.length - 1]?.id ?? null;
     }
     const seen = new Set();
     for (const item of items) {
       seen.add(item.id);
-      sideEl.append(upsertItem(item, item.id === selectedId).el);
+      task.sideEl.append(
+        upsertItem(task, item, item.id === task.selectedId).el);
     }
-    for (const [id, rec] of itemEls) {
-      if (!seen.has(id)) { rec.el.remove(); itemEls.delete(id); }
+    for (const [id, rec] of task.itemEls) {
+      if (!seen.has(id)) { rec.el.remove(); task.itemEls.delete(id); }
     }
-    const selected = items.find((i) => i.id === selectedId) ?? null;
+    const selected = items.find((i) => i.id === task.selectedId)
+      ?? null;
     const sig = selected ? R.itemSig(selected, true) : "";
-    if (sig !== detailSig) {
-      detailSig = sig;
-      detailEl.innerHTML = R.detailHtml(selected);
+    if (sig !== task.detailSig) {
+      task.detailSig = sig;
+      task.detailEl.innerHTML = R.detailHtml(selected);
     }
+  }
+
+  function render() {
+    // Chronological stack: re-appending in order moves each box
+    // to its place without rebuilding it.
+    for (const turnId of order) {
+      const task = tasks.get(turnId);
+      if (task) tasksEl.append(task.el);
+    }
+    for (const task of tasks.values()) renderTask(task);
+    emptyEl.hidden = tasks.size > 0;
+    const running = [...tasks.values()]
+      .filter((t) => statusOf(t) === "running").length;
+    const count = tasks.size
+      ? `${tasks.size} task${tasks.size === 1 ? "" : "s"}`
+        + (running ? ` \u00b7 ${running} running` : "")
+      : "";
+    if (countEl.textContent !== count) countEl.textContent = count;
+    updateDurations();
     updateTick();
   }
 
-  function applyItems(stages, rows) {
-    for (const stage of stages ?? []) {
-      if (stageSigOf(stage) !== stageSigOf(stagesById.get(stage.id) ?? {})) {
-        stagesById.set(stage.id, stage);
-      }
+  function applyTaskData(task, data) {
+    if (data.turn) task.turn = data.turn;
+    if (data.title != null) task.title = data.title;
+    for (const stage of data.stages ?? []) {
+      task.stagesById.set(stage.id, stage);
     }
-    for (const row of rows ?? []) {
-      if (rowSigOf(row) !== rowSigOf(rowsById.get(row.id) ?? {})) {
-        rowsById.set(row.id, row);
-      }
+    for (const row of data.rows ?? []) task.rowsById.set(row.id, row);
+  }
+
+  function applySnapshotAll(data) {
+    for (const task of tasks.values()) task.el.remove();
+    tasks.clear();
+    order = [];
+    for (const entry of data.tasks ?? []) {
+      if (!entry?.turnId) continue;
+      applyTaskData(newTask(entry.turnId), entry);
     }
     render();
   }
 
+  function applyDelta(data) {
+    if (!data.turnId) return;
+    const task = tasks.get(data.turnId) ?? newTask(data.turnId);
+    applyTaskData(task, data);
+    render();
+  }
+
+  function applyOrder(data) {
+    const ids = data.turnIds ?? [];
+    // Evicted tasks leave the stack; unknown ids arrive by delta.
+    for (const [turnId, task] of tasks) {
+      if (ids.length && !ids.includes(turnId)) {
+        task.el.remove();
+        tasks.delete(turnId);
+      }
+    }
+    order = [...ids.filter((id) => tasks.has(id)),
+      ...[...tasks.keys()].filter((id) => !ids.includes(id))];
+    render();
+  }
+
   function anyRunning() {
-    if (turn?.status === "running") return true;
-    for (const r of rowsById.values()) if (r.status === "running") return true;
+    for (const task of tasks.values()) {
+      if (statusOf(task) === "running") return true;
+    }
     return false;
   }
 
@@ -207,88 +254,72 @@
     }
   }
 
-  // Tick updates only the Working... elapsed text, nothing else.
+  // Tick updates only running duration / Working... text.
   function updateDurations() {
     const now = Date.now();
-    for (const [id, rec] of itemEls) {
-      if (!id.startsWith("__working") && !id.startsWith("working:")) continue;
-      const started = turn?.startedAt;
-      if (started) {
-        rec.labelEl.textContent = `Working\u2026 ${R.duration(
-          { startedAt: started }, now)}`;
+    for (const task of tasks.values()) {
+      task.durationEl.textContent = task.turn?.startedAt
+        ? R.duration(task.turn, now) : "";
+      if (!isExpanded(task)) continue;
+      for (const [id, rec] of task.itemEls) {
+        if (!id.startsWith("__working")
+            && !id.startsWith("working:")) continue;
+        if (task.turn?.startedAt) {
+          rec.labelEl.textContent = `Working\u2026 ${R.duration(
+            { startedAt: task.turn.startedAt }, now)}`;
+        }
       }
     }
     updateTick();
   }
 
-  function reset() {
-    turn = null;
-    tabTitle = "";
-    stagesById.clear();
-    rowsById.clear();
-    selectedId = null;
-    userSelected = false;
-    detailSig = null;
-    for (const rec of itemEls.values()) rec.el.remove();
-    itemEls.clear();
-    expandedSections = null;
-    lastItems = [];
-  }
-
-  function applySnapshot(data) {
-    reset();
-    turn = data.turn ?? null;
-    turnId = turn?.turnId ?? data.turnId ?? null;
-    applyItems(data.stages, data.rows);
-  }
-
-  function applyDelta(data) {
-    if (data.reset || (data.turnId && turnId
-        && data.turnId !== turnId)) {
-      applySnapshot(data);
-      return;
-    }
-    if (data.turnId) turnId = data.turnId;
-    if (data.turn) turn = data.turn;
-    applyItems(data.stages, data.rows);
-  }
-
   app.addEventListener("click", (event) => {
-    const tab = event.target.closest("[data-show-turn]");
-    if (tab) {
-      if (host) host.postMessage({ type: "showTurn", turnId: tab.dataset.showTurn });
-      return;
-    }
     if (event.target.closest("#close")) {
-      reset();
-      render();
+      applySnapshotAll({ tasks: [] });
       if (host) host.postMessage({ type: "clear" });
       return;
     }
+    const head = event.target.closest("[data-toggle-task]");
+    if (head) {
+      const task = tasks.get(head.dataset.toggleTask);
+      if (task) {
+        task.expanded = !isExpanded(task);
+        render();
+      }
+      return;
+    }
+    const box = event.target.closest(".task-box");
+    const task = box ? tasks.get(box.dataset.turnId) : null;
     const itemBtn = event.target.closest("[data-select-item]");
-    if (itemBtn) {
-      selectedId = itemBtn.dataset.selectItem;
-      userSelected = true;
+    if (itemBtn && task) {
+      task.selectedId = itemBtn.dataset.selectItem;
+      task.userSelected = true;
       // A section header toggles its agent open/collapsed and
-      // selects it, so its details show on the right either way.
-      const item = lastItems.find((i) => i.id === selectedId);
+      // selects it, so its details show under the timeline.
+      const item = task.lastItems
+        .find((i) => i.id === task.selectedId);
       if (item?.kind === "section") {
-        if (expandedSections == null) {
-          expandedSections = new Set(lastItems
+        if (task.expandedSections == null) {
+          task.expandedSections = new Set(task.lastItems
             .filter((i) => i.kind === "section" && !i.collapsed)
             .map((i) => i.agentId));
         }
-        if (expandedSections.has(item.agentId)) {
-          expandedSections.delete(item.agentId);
-        } else expandedSections.add(item.agentId);
+        if (task.expandedSections.has(item.agentId)) {
+          task.expandedSections.delete(item.agentId);
+        } else task.expandedSections.add(item.agentId);
       }
       render();
       return;
     }
-    if (!host) return;
+    const mdBtn = event.target.closest("[data-md-url]");
+    if (mdBtn && host) {
+      host.postMessage({ type: "openUrl", url: mdBtn.dataset.mdUrl });
+      return;
+    }
+    if (!host || !task) return;
     const fileBtn = event.target.closest("[data-open-file]");
     if (fileBtn) {
-      const row = rowsById.get(fileBtn.dataset.openFile);
+      const row = task.rowsById.get(fileBtn.dataset.openFile);
       const files = row?.specs?.files
         ?? (row?.target?.kind === "file" ? [row.target] : []);
       const f = files[Number(fileBtn.dataset.index)];
@@ -297,15 +328,17 @@
     }
     const urlBtn = event.target.closest("[data-open-url]");
     if (urlBtn) {
-      const row = rowsById.get(urlBtn.dataset.openUrl);
-      if (row?.specs?.url) host.postMessage({ type: "openUrl", url: row.specs.url });
+      const row = task.rowsById.get(urlBtn.dataset.openUrl);
+      if (row?.specs?.url) {
+        host.postMessage({ type: "openUrl", url: row.specs.url });
+      }
     }
   });
 
   window.addEventListener("message", (event) => {
-    if (event.data?.type === "snapshot") applySnapshot(event.data);
+    if (event.data?.type === "snapshotAll") applySnapshotAll(event.data);
     else if (event.data?.type === "delta") applyDelta(event.data);
-    else if (event.data?.type === "turns") updateTurns(event.data.turns, event.data.shown);
+    else if (event.data?.type === "order") applyOrder(event.data);
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) updateDurations();

@@ -1,9 +1,10 @@
-/* Muse Panel — the Muse sidebar popup design, copied as a model:
-   dark surfaces, green Complete badge, left vertical timeline with
-   status icons and a highlighted selected item, SUBAGENT NN
-   sections, right detail pane with Summary text and file cards.
-   Fixed palette from the sidebar, not editor theme variables, so
-   it renders the same in every container. */
+/* Muse Panel -- Muse sidebar design, one column of task boxes:
+   each task is its own rounded box, content directly under it
+   inside the box (vertical timeline, SUBAGENT NN sections, then
+   Summary/details below). Clicking the task head opens/closes
+   the box. Dark surfaces, green Complete badge, highlighted
+   selected item, file cards. Fixed palette from the sidebar,
+   not editor theme variables, same in every container. */
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -21,39 +22,58 @@ button { font: inherit; color: inherit; background: none; border: none;
 .target { color: #7cc4ff; overflow-wrap: anywhere; }
 .target:hover { text-decoration: underline; }
 
-/* Header: badge, task title, close X. */
-.head { padding: 14px 16px 10px; border-bottom: 1px solid #2b2b2b;
+/* Top bar: Progress, task count, clear X. */
+.top { display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px 10px; border-bottom: 1px solid #2b2b2b;
   background: #1b1b1b; flex: none; }
-.badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; background: #2b2b2b; color: #d4d4d4; }
-.badge-done { background: #123524; color: #4ade80; }
-.badge-running { background: #1e2a3a; color: #7cc4ff; }
-.badge-error { background: #3a1e1e; color: #f87171; }
-.head-row { display: flex; align-items: flex-start; gap: 12px;
-  margin-top: 8px; }
-.task-title { font-size: 20px; font-weight: 600; margin: 0;
-  line-height: 1.3; flex: 1; overflow-wrap: anywhere; }
+.top-title { font-size: 15px; font-weight: 600; }
+.top-count { flex: 1; font-size: 12px; }
 .close { width: 32px; height: 32px; border-radius: 50%; flex: none;
   background: #2b2b2b; color: #d4d4d4; font-size: 18px;
   text-align: center; line-height: 1; }
 .close:hover { background: #383838; }
 
-/* Two panes: timeline left, details right. */
-.layout { display: grid; grid-template-columns: minmax(190px, 32%) 1fr;
-  flex: 1; min-height: 0; }
-.side { overflow-y: auto; padding: 14px 10px 20px 16px;
-  background: #1e1e1e; border-right: 1px solid #2b2b2b;
-  position: relative; }
-.side::before { content: ""; position: absolute; left: 25px; top: 18px;
-  bottom: 18px; width: 1px; background: #333; }
+/* Single column stack of task boxes, chronological. */
+.tasks { flex: 1; min-height: 0; overflow-y: auto;
+  padding: 12px 12px 20px; display: flex;
+  flex-direction: column; gap: 10px; }
+.task-box { border: 1px solid #2e2e2e; border-radius: 14px;
+  background: #1e1e1e; overflow: hidden; flex: none; }
+.task-box.open { border-color: #3a3a3a; }
+.task-box.status-running { border-color: #2c4258; }
+.task-head { display: flex; align-items: flex-start; gap: 10px;
+  width: 100%; padding: 12px 14px; }
+.task-head:hover { background: #242424; }
+.task-chevron { width: 16px; flex: none; text-align: center;
+  color: #a3a3a3; padding-top: 2px; }
+.badge { display: inline-block; padding: 2px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: #2b2b2b; color: #d4d4d4; flex: none; margin-top: 1px; }
+.badge-done { background: #123524; color: #4ade80; }
+.badge-running { background: #1e2a3a; color: #7cc4ff; }
+.badge-error { background: #3a1e1e; color: #f87171; }
+.task-heading { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.task-title { font-size: 15px; font-weight: 600; line-height: 1.3;
+  overflow-wrap: anywhere; }
+.task-clock { font-size: 11px; font-variant-numeric: tabular-nums; }
+.task-duration { font-size: 12px; flex: none; padding-top: 3px;
+  font-variant-numeric: tabular-nums; }
+
+/* Inside the box: timeline, then details under it. */
+.task-body { border-top: 1px solid #2b2b2b; }
+.task-body[hidden] { display: none; }
+.side { padding: 12px 12px 6px 16px; position: relative; }
+.side::before { content: ""; position: absolute; left: 25px;
+  top: 16px; bottom: 12px; width: 1px; background: #333; }
 .side-item { display: flex; align-items: flex-start; gap: 10px;
   width: 100%; padding: 7px 10px 7px 2px; border-radius: 8px;
   position: relative; color: #e5e5e5; }
 .side-item:hover { background: #262626; }
 .side-item.selected { background: #2e2e2e; }
-.side-icon { width: 18px; height: 18px; flex: none; text-align: center;
-  font-size: 13px; line-height: 18px; color: #a3a3a3;
-  background: #1e1e1e; border-radius: 50%; position: relative; z-index: 1; }
+.side-icon { width: 18px; height: 18px; flex: none;
+  text-align: center; font-size: 13px; line-height: 18px;
+  color: #a3a3a3; background: #1e1e1e; border-radius: 50%;
+  position: relative; z-index: 1; }
 .side-item.selected .side-icon { background: #2e2e2e; }
 .side-item.status-done .side-icon { color: #d4d4d4; }
 .side-item.status-error .side-icon { color: #f87171; }
@@ -61,68 +81,94 @@ button { font: inherit; color: inherit; background: none; border: none;
 .side-label { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .side-clock { font-size: 11px; font-variant-numeric: tabular-nums;
   white-space: nowrap; padding-top: 2px; }
-.section-head { font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
-  color: #a3a3a3; margin: 18px 0 6px; padding-left: 2px;
-  position: relative; }
 .side-item.kind-section { margin-top: 14px; }
-.side-item.kind-section .side-label { font-size: 11px; font-weight: 700;
-  letter-spacing: 0.08em; color: #a3a3a3; }
+.side-item.kind-section .side-label { font-size: 11px;
+  font-weight: 700; letter-spacing: 0.08em; color: #a3a3a3; }
 .side-item.kind-section.selected .side-label { color: #f5f5f5; }
-.spin-true { display: inline-block; animation: muse-spin 1.2s linear infinite; }
+.spin-true { display: inline-block;
+  animation: muse-spin 1.2s linear infinite; }
 @keyframes muse-spin { to { transform: rotate(360deg); } }
 
-/* Right detail pane: Summary / step title, text, file cards. */
-.detail-pane { overflow-y: auto; padding: 18px 22px 24px;
-  background: #171717; min-width: 0; }
-.detail-title { font-size: 20px; font-weight: 600; margin: 0 0 10px;
-  line-height: 1.3; overflow-wrap: anywhere; }
+/* Details under the timeline, inside the same box. */
+.detail-pane { margin: 8px 12px 14px; padding: 14px 16px;
+  border: 1px solid #2b2b2b; border-radius: 12px;
+  background: #191919; min-width: 0; }
+.detail-pane:empty { display: none; }
+.detail-title { font-size: 17px; font-weight: 600;
+  margin: 0 0 8px; line-height: 1.3; overflow-wrap: anywhere; }
 .detail-text { white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: 15px; line-height: 1.55; color: #ededed; }
+  font-size: 14px; line-height: 1.55; color: #ededed; }
 .specs { display: grid; gap: 2px; margin-top: 14px; font-size: 13px; }
 .spec { overflow-wrap: anywhere; }
 .spec-label { color: #a3a3a3; }
-.spec code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas,
-  monospace; font-size: 12.5px; }
-.origin, .not-source { display: block; font-size: 12px; color: #a3a3a3;
-  margin-top: 12px; }
+.spec code { font-family: ui-monospace, SFMono-Regular, Menlo,
+  Consolas, monospace; font-size: 12.5px; }
+.origin, .not-source { display: block; font-size: 12px;
+  color: #a3a3a3; margin-top: 12px; }
 .clock { font-size: 12px; font-variant-numeric: tabular-nums;
   color: #a3a3a3; margin-top: 14px; }
 
 /* File card with preview, like the sidebar Summary card. */
 .file-card { margin-top: 16px; border: 1px solid #333;
-  border-radius: 16px; background: #1c1c1c; overflow: hidden;
-  max-width: 560px; }
-.file-preview { margin: 0; padding: 14px 16px; white-space: pre-wrap;
-  overflow-wrap: anywhere; max-height: 220px; overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: 16px; background: #1c1c1c; overflow: hidden; }
+.file-preview { margin: 0; padding: 14px 16px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 220px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
   font-size: 11.5px; line-height: 1.5; color: #bdbdbd;
   border-bottom: 1px solid #2b2b2b; }
 .file-meta { display: flex; align-items: center; gap: 12px;
   padding: 12px 16px; }
-.file-icon { width: 40px; height: 40px; flex: none; border-radius: 10px;
-  background: #2456c8; color: #fff; display: grid; place-items: center;
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+.file-icon { width: 40px; height: 40px; flex: none;
+  border-radius: 10px; background: #2456c8; color: #fff;
+  display: grid; place-items: center;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13px; }
 .file-name { flex: 1; display: grid; min-width: 0; }
 .file-name .target { color: #f5f5f5; font-weight: 600; }
 .file-ext { font-size: 11px; letter-spacing: 0.06em; }
 .file-more { font-size: 18px; }
 
-/* One tab per recent turn, only when chats run at once. */
-.turns { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
-  padding: 8px 12px 0; background: #1b1b1b; flex: none; }
-.turn-tab { flex: 0 0 auto; font-size: 12px; padding: 2px 8px;
-  border: 1px solid #333; border-radius: 999px; max-width: 14em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: #d4d4d4; }
-.turn-tab.shown { border-color: #4ade80; color: #f5f5f5; }
-
-/* Narrow sidebar: keep both panes, tighten type and padding. */
-@media (max-width: 560px) {
-  .layout { grid-template-columns: minmax(140px, 44%) 1fr; }
-  .task-title, .detail-title { font-size: 16px; }
-  .detail-pane { padding: 14px; }
-  .detail-text { font-size: 13.5px; }
+/* Narrow sidebar: tighten type and padding, keep one column. */
+@media (max-width: 420px) {
+  .tasks { padding: 8px 8px 16px; }
+  .task-title { font-size: 14px; }
+  .detail-title { font-size: 15px; }
+  .detail-pane { padding: 12px; }
   .side { padding-left: 10px; }
   .side::before { left: 19px; }
   .side-clock { display: none; }
 }
+
+/* Markdown response body: headings, lists, code, tables, links. */
+.md p { margin: 0 0 10px; }
+.md p:last-child { margin-bottom: 0; }
+.md-h { margin: 16px 0 8px; line-height: 1.3; font-weight: 600; }
+.md h3.md-h { font-size: 17px; }
+.md h4.md-h { font-size: 15px; }
+.md h5.md-h, .md h6.md-h { font-size: 13px; color: #d4d4d4; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md li > ul, .md li > ol { margin: 3px 0 0; }
+.md-task { color: #a3a3a3; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo,
+  Consolas, monospace; font-size: 12.5px; background: #262626;
+  border: 1px solid #333; border-radius: 5px; padding: 1px 5px; }
+.md-code { margin: 0 0 12px; padding: 12px 14px; overflow: auto;
+  background: #141414; border: 1px solid #2e2e2e;
+  border-radius: 10px; }
+.md-code code { background: none; border: none; padding: 0;
+  font-size: 12px; line-height: 1.55; color: #e5e5e5; }
+.md-link { color: #7cc4ff; overflow-wrap: anywhere; }
+.md-link:hover { text-decoration: underline; }
+.md-quote { margin: 0 0 12px; padding: 2px 0 2px 14px;
+  border-left: 3px solid #3a3a3a; color: #d4d4d4; }
+.md-hr { border: none; border-top: 1px solid #333;
+  margin: 16px 0; }
+.md-table-wrap { overflow-x: auto; margin: 0 0 12px; }
+.md table { border-collapse: collapse; font-size: 13px;
+  min-width: 100%; }
+.md th, .md td { border: 1px solid #333; padding: 6px 10px;
+  overflow-wrap: anywhere; }
+.md th { background: #242424; font-weight: 600; }
