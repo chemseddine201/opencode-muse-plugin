@@ -26,6 +26,7 @@ import {
 import { sendWithDelta } from "./delta.js";
 import { DEFAULT_PORT, ensureToken, proxyPort } from "./local-config.js";
 import { logRawReply } from "./debug.js";
+import { defaultConversationsFile } from "./conversations.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -116,10 +117,20 @@ function requestedModel(body, env) {
   return discovered.find((m) => m.id === body?.model) ?? discovered[0];
 }
 
+/** Client conversation id, when the client sends one (never guessed). */
+export function conversationIdOf(req, body) {
+  const header = req?.headers?.["x-muse-conversation-id"];
+  const fromBody = body?.metadata?.conversation_id;
+  const id = typeof header === "string" && header.trim() ? header
+    : typeof fromBody === "string" && fromBody.trim() ? fromBody : null;
+  return id ? id.trim().slice(0, 200) : null;
+}
+
 async function complete(body, providerOptions, abortSignal, onProgress) {
   const opts = resolveOptions(providerOptions);
   const tools = convertTools(body.tools);
   const { text, promptText } = await sendWithDelta({
+    conversationId: providerOptions.conversationId ?? null,
     providerOptions,
     prompt: convertMessages(body.messages),
     tools,
@@ -308,8 +319,10 @@ export function createProxyServer(options = {}) {
         }
         const ac = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ac.abort(); });
-        if (body.stream) return streamCompletion(res, body, providerOptions, ac.signal);
-        const result = await complete(body, providerOptions, ac.signal);
+        const turnOptions = { ...providerOptions,
+          conversationId: conversationIdOf(req, body) };
+        if (body.stream) return streamCompletion(res, body, turnOptions, ac.signal);
+        const result = await complete(body, turnOptions, ac.signal);
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify(completionObject(body, result, providerOptions.env)));
       }
@@ -338,7 +351,14 @@ export async function startProxy(options = {}) {
     ? { token: options.token, path: null, created: false }
     : ensureToken(env, home);
   const port = proxyPort(env, options.port ?? DEFAULT_PORT);
-  const server = createProxyServer({ token: ensured.token, providerOptions: options.providerOptions });
+  // The standalone server remembers which side chat belongs to which
+  // editor chat across restarts (fingerprints only, see conversations.js).
+  const conversationsFile = defaultConversationsFile(env);
+  const providerOptions = {
+    ...(conversationsFile ? { conversationsFile } : {}),
+    ...(options.providerOptions ?? {}),
+  };
+  const server = createProxyServer({ token: ensured.token, providerOptions });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);

@@ -116,7 +116,14 @@ export function geminiToOpenAi(body, modelId = MODEL_ID) {
       }
     }
   }
-  return { model: modelId, messages, ...(tools.length ? { tools } : {}), stream: false };
+  // A conversation id, only when the envelope really carries one (field
+  // names unverified on a real Antigravity install): lets the proxy keep
+  // one Muse side chat per editor chat without relying on history
+  // fingerprints. Absent -> fingerprints decide (conversations.js).
+  const sessionId = [req.session_id, req.sessionId, body?.session_id, body?.sessionId]
+    .find((v) => typeof v === "string" && v.trim());
+  return { model: modelId, messages, ...(tools.length ? { tools } : {}), stream: false,
+    ...(sessionId ? { metadata: { conversation_id: sessionId } } : {}) };
 }
 
 /**

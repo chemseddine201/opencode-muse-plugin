@@ -20,7 +20,8 @@
 //   interleave delta state.
 import { createHash } from "node:crypto";
 import { buildPrompt, serializePrompt, serializeTools } from "./core.js";
-import { sendToMuse, resolveOptions } from "./muse-cli.js";
+import { sendToMuse, resolveOptions, startSideChat } from "./muse-cli.js";
+import { createConversationStore, userTurnCount } from "./conversations.js";
 import { computerUseInstruction, readPairing } from "../server/pairing.js";
 
 /**
@@ -59,9 +60,24 @@ export function fingerprintTools(tools, toolCallsEnabled = true) {
 const states = new Map();
 const queues = new Map();
 
+const stores = new Map(); // conversations file (or "memory") -> store
+
 export function _resetDeltaState() {
   states.clear();
   queues.clear();
+  stores.clear();
+}
+
+function storeFor(opts) {
+  const file = opts.conversationsFile ?? null;
+  const key = file ?? "memory";
+  if (!stores.has(key)) stores.set(key, createConversationStore({ file }));
+  return stores.get(key);
+}
+
+/** One side chat per editor chat unless a fixed thread/main chat is set. */
+export function perConversation(opts) {
+  return opts.chatPerConversation && !opts.threadId && !opts.useMainChat;
 }
 
 export function deltaKey(opts) {
@@ -74,11 +90,11 @@ export function deltaKey(opts) {
  * whether tool schemas must be included, and commit() to call ONLY after
  * a successful reply.
  */
-export function planDelta({ key, prompt, tools, toolCallsEnabled = true, enabled = true }) {
+export function planDelta({ key, prompt, tools, toolCallsEnabled = true, enabled = true, prev: given }) {
   const messages = Array.isArray(prompt) ? prompt : [];
   const hashes = fingerprintMessages(messages);
   const toolsHash = fingerprintTools(tools, toolCallsEnabled);
-  const prev = enabled ? states.get(key) : null;
+  const prev = !enabled ? null : given !== undefined ? given : states.get(key);
   const isExactPrefix =
     prev != null &&
     messages.length > prev.hashes.length &&
@@ -98,6 +114,8 @@ export function planDelta({ key, prompt, tools, toolCallsEnabled = true, enabled
         priorCount: 0,
       };
 
+  plan.hashes = hashes;
+  plan.toolsHash = toolsHash;
   plan.commit = () => {
     if (enabled) states.set(key, { hashes, toolsHash });
     else states.delete(key);
@@ -132,31 +150,48 @@ export async function sendWithDelta({
   modelId,
   abortSignal,
   onProgress,
+  conversationId = providerOptions.conversationId ?? null,
 }) {
   const opts = resolveOptions(providerOptions);
-  const key = deltaKey(opts);
-  return runExclusive(key, async () => {
-    const plan = planDelta({
-      key,
-      prompt,
-      tools,
-      toolCallsEnabled: opts.toolCallsEnabled,
-      enabled: opts.deltaEnabled,
+  const build = (plan) => buildPrompt({
+    prompt: plan.messages,
+    tools,
+    toolChoice,
+    toolCallsEnabled: opts.toolCallsEnabled,
+    modelId,
+    env: providerOptions.env,
+    delta: plan.mode === "delta",
+    priorCount: plan.priorCount,
+    includeToolSchemas: plan.includeToolSchemas,
+    computerUse: computerUseForPrompt(providerOptions),
+  });
+  if (!perConversation(opts)) {
+    // Fixed thread / main chat / CHAT_PER_CONVERSATION=off: 0.9.2 path.
+    const key = deltaKey(opts);
+    return runExclusive(key, async () => {
+      const plan = planDelta({ key, prompt, tools,
+        toolCallsEnabled: opts.toolCallsEnabled, enabled: opts.deltaEnabled });
+      const promptText = build(plan);
+      const { text } = await sendToMuse(promptText, providerOptions, abortSignal, onProgress);
+      plan.commit();
+      return { text, promptText, mode: plan.mode };
     });
-    const promptText = buildPrompt({
-      prompt: plan.messages,
-      tools,
-      toolChoice,
-      toolCallsEnabled: opts.toolCallsEnabled,
-      modelId,
-      env: providerOptions.env,
-      delta: plan.mode === "delta",
-      priorCount: plan.priorCount,
-      includeToolSchemas: plan.includeToolSchemas,
-      computerUse: computerUseForPrompt(providerOptions),
-    });
-    const { text } = await sendToMuse(promptText, providerOptions, abortSignal, onProgress);
-    plan.commit();
-    return { text, promptText, mode: plan.mode };
+  }
+  const store = storeFor(opts);
+  const hashes = fingerprintMessages(prompt);
+  const entry = store.match({ hashes, prompt, explicitId: conversationId,
+    userTurns: userTurnCount(prompt) });
+  const threadId = entry?.threadId ?? await startSideChat(opts, abortSignal);
+  // Serialize per side chat only: independent editor chats run at once.
+  return runExclusive(`${opts.command}|${threadId}`, async () => {
+    const plan = planDelta({ key: null, prompt, tools,
+      toolCallsEnabled: opts.toolCallsEnabled, enabled: opts.deltaEnabled,
+      prev: entry ? { hashes: entry.hashes, toolsHash: entry.toolsHash } : null });
+    const promptText = build(plan);
+    const { text } = await sendToMuse(promptText,
+      { ...providerOptions, threadId }, abortSignal, onProgress);
+    store.commit({ entry, explicitId: conversationId, threadId,
+      hashes: plan.hashes, toolsHash: plan.toolsHash, replyText: text });
+    return { text, promptText, mode: plan.mode, threadId };
   });
 }
