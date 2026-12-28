@@ -1,16 +1,7 @@
-// Muse Panel extension host (0.8.4).
-// Two inputs, one state, every event applied once (by its eid):
-//   - live: SSE from the standalone plugin server (live-client.js),
-//     each event the moment it is published;
-//   - durable: the panel bus file, watched with fs.watch (event-driven,
-//     no polling); it covers reloads and processes without the server.
-// Keeps the recent turns (independent editor chats now run at the
-// same time) in chronological order; the webview renders one box
-// per task in a single column, content under its own task. Only
-// changed items are forwarded to every open panel webview.
-// All rendering code is ours; no Google code or assets.
-// The plugin server runs separately, outside this extension;
-// the panel only renders progress and never starts or stops it.
+// Muse Panel extension host (0.8.10). Two inputs, one state,
+// every event applied once (by its eid): live SSE from the plugin
+// server, and the durable panel bus file (fs.watch, no polling).
+// One box per main task; only changed items reach the webview.
 
 "use strict";
 const host = require("vscode");
@@ -18,31 +9,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createLiveClient } = require("./live-client.js");
+const { createConfirm } = require("./panel-confirm.js");
+const { createGroup, applyGroupEvent, mergedTurn, taskTitle,
+  snapshot, systemParentGroup } = require("./panel-groups.js");
 
-const MAX_TURNS = 20;
-// Generic heartbeat titles never name a task box; the box carries
-// the real task name instead.
-const GENERIC_TITLE = /^(muse is working|working|muse is thinking|muse|done|not working|started \d+ subagents?|muse is writing the reply|sending your request to muse|muse received the request|final report|later report from muse|turn failed)[.!]?$/i;
-
-function taskTitle(st) {
-  const stages = [...st.stages.values()].reverse();
-  for (const s of stages) {
-    if (s.title && !GENERIC_TITLE.test(s.title.trim())) return s.title;
-  }
-  const rows = [...st.rows.values()].reverse();
-  for (const r of rows) {
-    const name = r.task || r.title;
-    if (name && !GENERIC_TITLE.test(String(name).trim())) return String(name);
-  }
-  const at = st.turn?.startedAt;
-  if (at) {
-    const d = new Date(at);
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    return `Muse \u00b7 ${hh}:${mm}`;
-  }
-  return "Muse";
-}
+const MAX_GROUPS = 20;
 const MAX_EIDS = 20_000;
 
 function eventsFile() {
@@ -54,46 +25,7 @@ function eventsFile() {
   return path.join(base, "opencode-muse-plugin", "panel-events.ndjson");
 }
 
-/** One task's state: stages and rows keyed by id, order preserved. */
-function createState(turnId = null) {
-  return { turnId, turn: null, stages: new Map(), rows: new Map() };
-}
-
-/**
- * Apply one bus event to its own task. Returns the key of the item
- * it changed ("turn", "stage:<id>", "row:<id>"), or false when the
- * event does not belong to this task.
- */
-function applyEvent(state, ev) {
-  if (!ev || ev.v !== 1) return false;
-  if (state.turnId == null && ev.kind === "turn"
-      && ev.status === "running") state.turnId = ev.turnId;
-  if (ev.turnId !== state.turnId) return false;
-  if (ev.kind === "turn") { state.turn = ev; return "turn"; }
-  if (ev.kind === "stage") {
-    state.stages.set(ev.id, ev);
-    return `stage:${ev.id}`;
-  }
-  if (ev.kind === "row") {
-    state.rows.set(ev.id, ev);
-    return `row:${ev.id}`;
-  }
-  return false;
-}
-
-function snapshot(state) {
-  return { turnId: state.turnId, title: taskTitle(state),
-    turn: state.turn, stages: [...state.stages.values()],
-    rows: [...state.rows.values()] };
-}
-
-
-/**
- * Parse a file reference from the webview: plain path, file://
- * URL, optional #L<line>[-<end>] and :<line>[:<column>] suffixes.
- * Returns { path, line, column } or null for anything unsafe or
- * not a file reference (other schemes, device paths, NUL).
- */
+/** Parse a webview file reference; null for anything unsafe. */
 function parseFileRef(raw, line, column) {
   if (typeof raw !== "string") return null;
   let ref = raw.trim();
@@ -167,8 +99,12 @@ async function resolveFile(ref) {
 class PanelProvider {
   constructor(context) {
     this.context = context;
-    this.turns = new Map(); // turnId -> state, chronological
+    this.turns = new Map(); // groupId -> group, chronological
     this.eids = new Set();
+    this.seq = 0; // global arrival order for merged timelines
+    this.turnGroup = new Map(); // legacy events: turnId -> groupId
+    this.groupAlias = new Map(); // subagent groupId -> main groupId
+    this.lastLegacyGroup = null;
     this.orderSig = "";
     this.offset = 0;
     this.leftover = "";
@@ -177,6 +113,21 @@ class PanelProvider {
     this.sent = new Map(); // turnId -> Map kind:id -> signature
     this.watcher = null;
     this.file = eventsFile();
+    // Delete/clear memory, beside the events file so both
+    // editors share it: deleted main tasks never come back from
+    // old events, while a later continue (new turn) still shows.
+    this.stateFile = path.join(path.dirname(this.file),
+      "panel-state.json");
+    this.panelState = { clearedAt: 0, clearedTurnIds: [],
+      deleted: {} };
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.stateFile, "utf8"));
+      if (saved && typeof saved === "object") {
+        this.panelState = { clearedAt: saved.clearedAt ?? 0,
+          clearedTurnIds: saved.clearedTurnIds ?? [],
+          deleted: saved.deleted ?? {} };
+      }
+    } catch { /* first run */ }
     this.readTail(true);
     this.watch();
     this.live = createLiveClient({
@@ -184,7 +135,54 @@ class PanelProvider {
     this.live.connect();
   }
 
-  /** Apply one event once, to its own task box. */
+  /** Group of an event (subagent chats alias to their main). */
+  groupOf(ev) {
+    if (ev.groupId) {
+      const alias = this.groupAlias?.get(ev.groupId);
+      if (alias) return alias;
+      const parent = systemParentGroup(this.turns, ev);
+      if (parent) {
+        this.groupAlias.set(ev.groupId, parent);
+        return parent;
+      }
+      return ev.groupId;
+    }
+    this.turnGroup ??= new Map();
+    const known = this.turnGroup.get(ev.turnId);
+    if (known) return known;
+    let groupId;
+    if (ev.kind === "turn" && ev.prompt) groupId = ev.turnId;
+    else groupId = this.lastLegacyGroup ?? ev.turnId;
+    this.turnGroup.set(ev.turnId, groupId);
+    if (ev.kind === "turn" && ev.prompt) {
+      this.lastLegacyGroup = groupId;
+    }
+    return groupId;
+  }
+
+  /** Deleted/cleared main tasks stay gone on replay. */
+  suppressed(ev, groupId) {
+    const at = ev.at ?? ev.startedAt ?? 0;
+    const st = this.panelState
+      ?? { clearedAt: 0, clearedTurnIds: [], deleted: {} };
+    if (st.clearedTurnIds.includes(ev.turnId)) return true;
+    if (st.clearedAt && at && at <= st.clearedAt) return true;
+    const del = st.deleted[groupId] ?? Object.values(st.deleted)
+      .find((d) => d.turnIds?.includes(ev.turnId));
+    if (del && (del.turnIds?.includes(ev.turnId)
+        || (at && at <= del.at))) return true;
+    return false;
+  }
+
+  savePanelState() {
+    try {
+      fs.mkdirSync(path.dirname(this.stateFile), { recursive: true });
+      fs.writeFileSync(this.stateFile,
+        JSON.stringify(this.panelState));
+    } catch { /* panel stays usable without persistence */ }
+  }
+
+  /** Apply one event once, to its main task (whole chat). */
   ingest(ev) {
     if (!ev || ev.v !== 1 || !ev.turnId) return;
     if (ev.eid) {
@@ -192,29 +190,31 @@ class PanelProvider {
       this.eids.add(ev.eid);
       if (this.eids.size > MAX_EIDS) this.eids = new Set([...this.eids].slice(-MAX_EIDS / 2));
     }
-    let st = this.turns.get(ev.turnId);
+    const groupId = this.groupOf(ev);
+    if (this.suppressed(ev, groupId)) return;
+    let st = this.turns.get(groupId);
     if (!st) {
       if (!(ev.kind === "turn" && ev.status === "running")) return;
-      st = createState(ev.turnId);
-      this.turns.set(ev.turnId, st);
-      // Cap retained boxes: evict the oldest finished task first,
-      // so running tasks are never dropped from under the user.
-      while (this.turns.size > MAX_TURNS) {
+      st = createGroup(groupId);
+      this.turns.set(groupId, st);
+      // Cap retained boxes: evict the oldest finished main task
+      // first, so a running one is never dropped under the user.
+      while (this.turns.size > MAX_GROUPS) {
         const entries = [...this.turns.entries()];
         const victim = entries.find(([, t]) =>
-          (t.turn?.status ?? "running") !== "running")?.[0]
+          (mergedTurn(t)?.status ?? "running") !== "running")?.[0]
           ?? entries[0][0];
         this.turns.delete(victim);
         this.dirty.delete(victim);
         this.sent.delete(victim);
       }
     }
-    const key = applyEvent(st, ev);
+    const key = applyGroupEvent(st, ev, this.seq = (this.seq ?? 0) + 1);
     if (key) {
-      if (!this.dirty.has(ev.turnId)) {
-        this.dirty.set(ev.turnId, new Set());
+      if (!this.dirty.has(groupId)) {
+        this.dirty.set(groupId, new Set());
       }
-      this.dirty.get(ev.turnId).add(key);
+      this.dirty.get(groupId).add(key);
     }
   }
 
@@ -300,11 +300,12 @@ class PanelProvider {
     const titleChanged = sent.get("title") !== title;
     if (titleChanged) sent.set("title", title);
     let turn = null;
-    if (dirty.has("turn") && st.turn) {
-      const turnSig = JSON.stringify(st.turn);
-      if (sent.get("turn") !== turnSig) {
+    if (dirty.has("turn")) {
+      const merged = mergedTurn(st);
+      const turnSig = JSON.stringify(merged);
+      if (merged && sent.get("turn") !== turnSig) {
         sent.set("turn", turnSig);
-        turn = st.turn;
+        turn = merged;
       }
     }
     const message = { type: "delta", turnId, title, turn,
@@ -322,12 +323,84 @@ class PanelProvider {
     } catch { this.views.delete(view); }
   }
 
+  // Clear/delete/cancel: confirmable only (panel-confirm.js).
+  confirmations() {
+    return createConfirm(host, {
+      turns: this.turns,
+      titleOf: (id) => this.turns.has(id)
+        ? (snapshot(this.turns.get(id)).title || "this task")
+        : "this task",
+      statusOf: (id) => this.turns.has(id)
+        ? snapshot(this.turns.get(id)).turn.status : null,
+      clear: () => this.clear(),
+      deleteGroup: (id) => this.deleteGroup(id),
+      cancelGroup: (id) => this.cancelGroup(id) }); }
+  clearConfirmed() { return this.confirmations()
+    .clearConfirmed(); }
+  deleteConfirmed(id) { return this.confirmations()
+    .deleteConfirmed(id); }
+  cancelConfirmed(id) { return this.confirmations()
+    .cancelConfirmed(id); }
+
+  /** Clear all main tasks; remembered, old events stay gone. */
   clear() {
+    const ids = new Set(this.panelState.clearedTurnIds);
+    for (const st of this.turns.values()) {
+      for (const id of st.turnIds) ids.add(id);
+    }
+    this.panelState.clearedAt = Date.now();
+    this.panelState.clearedTurnIds = [...ids].slice(-500);
+    this.savePanelState();
     this.turns.clear();
+    this.groupAlias?.clear();
     this.orderSig = "";
     this.dirty.clear();
     this.sent.clear();
     for (const view of this.views) this.postSnapshot(view);
+  }
+
+  /** Delete one main task; remembered across reloads. */
+  deleteGroup(groupId) {
+    const st = this.turns.get(groupId);
+    this.panelState.deleted[groupId] = { at: Date.now(),
+      turnIds: st ? [...st.turnIds] : [] };
+    this.savePanelState();
+    this.turns.delete(groupId);
+    for (const [k, v] of this.groupAlias ?? []) {
+      if (v === groupId) this.groupAlias.delete(k);
+    }
+    this.dirty.delete(groupId);
+    this.sent.delete(groupId);
+    this.orderSig = "";
+    for (const view of this.views) this.postSnapshot(view);
+    this.flush();
+  }
+
+  /** Cancel a running main task: the server aborts the real
+   * turn; only a confirmed abort marks the box canceled. */
+  async cancelGroup(groupId) {
+    let canceled = await this.live?.cancel(groupId);
+    for (const [k, v] of this.groupAlias ?? []) {
+      if (v === groupId) {
+        canceled = (canceled ?? 0) + ((await this.live?.cancel(k)) ?? 0);
+      }
+    }
+    if (!canceled) return false;
+    const st = this.turns.get(groupId);
+    if (st) {
+      for (const [turnId, t] of st.turns) {
+        if (t.status === "running") {
+          st.turns.set(turnId, { ...t, status: "canceled",
+            endedAt: Date.now() });
+        }
+      }
+      if (!this.dirty.has(groupId)) {
+        this.dirty.set(groupId, new Set());
+      }
+      this.dirty.get(groupId).add("turn");
+      this.flush();
+    }
+    return true;
   }
 
   resolveWebviewView(view) {
@@ -361,7 +434,11 @@ class PanelProvider {
       } else if (msg?.type === "openUrl" && /^https?:\/\//.test(msg.url)) {
         await host.env.openExternal(host.Uri.parse(msg.url));
       } else if (msg?.type === "clear") {
-        this.clear();
+        await this.clearConfirmed();
+      } else if (msg?.type === "deleteTask" && msg.turnId) {
+        await this.deleteConfirmed(String(msg.turnId));
+      } else if (msg?.type === "cancelTask" && msg.turnId) {
+        await this.cancelConfirmed(String(msg.turnId));
       } else if (msg?.type === "ready" && view) {
         this.postSnapshot(view);
         this.orderSig = "";
@@ -393,16 +470,8 @@ class PanelProvider {
 
 function activate(context) {
   const provider = new PanelProvider(context);
-  // Same provider on every surface; all open views stay in sync.
-  // Placement follows the pattern the Claude extension uses here:
-  // a secondarySidebar container on editors >= 1.106 (Antigravity
-  // included), so Muse sits on the right beside Antigravity's
-  // agent panel and the two switch like Claude's; the activity
-  // bar container is only the fallback for older editors, gated
-  // by the context key below. Contributing into Antigravity's
-  // internal agent container does not work -- the editor reports
-  // that container does not exist for extensions and dumps the
-  // view into Explorer with a warning badge.
+  // Secondary sidebar on editors >= 1.106; activity bar is the
+  // fallback for older editors, gated by the context key below.
   const [major, minor] = host.version.split(".").map(Number);
   if (!(major > 1 || (major === 1 && minor >= 106))) {
     host.commands.executeCommand("setContext",
@@ -416,7 +485,7 @@ function activate(context) {
       { webviewOptions: { retainContextWhenHidden: true } })),
     // <view id>.focus is auto-provided by the editor for each view.
     host.commands.registerCommand("muse.panel.clear", () =>
-      provider.clear()),
+      provider.clearConfirmed()),
     provider,
   );
 }
@@ -424,4 +493,5 @@ function activate(context) {
 function deactivate() {}
 
 module.exports = { activate, deactivate,
-  _test: { createState, applyEvent, snapshot, taskTitle, eventsFile, PanelProvider, parseFileRef, resolveFile } };
+  _test: { createGroup, applyGroupEvent, mergedTurn, snapshot,
+    taskTitle, eventsFile, PanelProvider, parseFileRef, resolveFile } };

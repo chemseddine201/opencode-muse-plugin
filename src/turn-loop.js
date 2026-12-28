@@ -29,6 +29,7 @@
 // returned.
 
 import { createPanelTurn } from "./panel-bus.js";
+import { linkAbort, registerTurn } from "./turn-registry.js";
 import { formatProgressCounters, newProgressCounters, watchRowToProgress }
   from "./progress-events.js";
 import { extractProgressEvents, historyBaseline } from "./progress.js";
@@ -56,7 +57,13 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
   const counters = opts.progressCounters ?? newProgressCounters();
   opts.progressCounters = counters;
   stopLateReplies(threadId); // a new turn on this thread owns the watch now
-  const panel = createPanelTurn(opts);
+  // Panel Cancel aborts this controller; the editor's own abort
+  // is linked into it, so both stop the same real turn.
+  const linked = linkAbort(abortSignal);
+  const signal = linked.signal;
+  const panel = createPanelTurn({ ...opts, threadId });
+  const unregister = registerTurn({ turnId: panel.turnId,
+    groupId: panel.groupId, controller: linked.controller });
   const sink = panel.wrap(onProgress);
   const seenRows = new Set();
   const historySeen = new Set();
@@ -80,7 +87,7 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
   let writingShown = false;
   let wakeUp = () => {};
 
-  const activity = createAgentActivity({ opts, threadId, abortSignal, counters,
+  const activity = createAgentActivity({ opts, threadId, abortSignal: signal, counters,
     emit: (ev) => emit({ ...ev, src: "status" }) });
 
   const onHistory = (raw) => {
@@ -128,10 +135,10 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
     // Baseline first: it also gives the side chat's root agent id,
     // so scoped status checks work from the first watch row. The
     // watch still subscribes before the send.
-    const baselineRaw = await readRawHistory(opts, threadId, abortSignal, counters, 5);
+    const baselineRaw = await readRawHistory(opts, threadId, signal, counters, 5);
     replyState.baselineSeq = baselineRaw ? historyBaseline(baselineRaw) : null;
     activity.setRootAgentId(rootAgentIdFromHistory(baselineRaw));
-    source = createTurnSource({ opts, threadId, abortSignal, counters,
+    source = createTurnSource({ opts, threadId, abortSignal: signal, counters,
       onRow: (row, line) => handlers.row(row, line),
       onHistory: (raw, why) => handlers.history(raw, why),
       silenceBaseMs: opts.silenceReadMs });
@@ -146,14 +153,14 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
       counters.dispatchAttempts = attempt + 1;
       const res = await runOnce({ command: opts.command,
         args: ["send", last, ...threadArgs, "--wait", String(waits[attempt])],
-        timeoutMs: Math.min(remaining(), 120_000), abortSignal,
+        timeoutMs: Math.min(remaining(), 120_000), abortSignal: signal,
         env: opts.env, spawnImpl: opts._spawn });
       validateSendPayload(parseJsonOutput(res, "send"), "send");
       counters.sentMs = Date.now() - startedAt;
       deliveredSeq = await confirmDelivered({
-        readHistory: () => readRawHistory(opts, threadId, abortSignal, counters),
+        readHistory: () => readRawHistory(opts, threadId, signal, counters),
         message: last, baselineSeq: replyState.baselineSeq,
-        delaysMs: opts.confirmDelaysMs, abortSignal, onRaw: onHistory });
+        delaysMs: opts.confirmDelaysMs, abortSignal: signal, onRaw: onHistory });
       logLine(`[muse-send] attempt=${attempt + 1} wait=${waits[attempt]}s `
         + `delivered=${deliveredSeq != null} seq=${deliveredSeq ?? "-"} `
         + `baseline=${replyState.baselineSeq ?? "-"}`);
@@ -176,16 +183,17 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
       const finish = (how) => {
         if (timer) clearTimeout(timer);
         wakeUp = () => {};
-        abortSignal?.removeEventListener?.("abort", onAbort);
+        signal?.removeEventListener?.("abort", onAbort);
         resolve(how);
       };
       const onAbort = () => {
         if (timer) clearTimeout(timer);
         wakeUp = () => {};
-        reject(new MuseCliError("Request aborted; muse-cli was stopped. Your Muse may still finish the turn in the side chat.", "aborted"));
+        reject(new MuseCliError("Request aborted; muse-cli was stopped. Your Muse may still finish the turn in the side chat.",
+          signal.reason?.code === "canceled" ? "canceled" : "aborted"));
       };
-      if (abortSignal?.aborted) return onAbort();
-      abortSignal?.addEventListener?.("abort", onAbort, { once: true });
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener?.("abort", onAbort, { once: true });
       const arm = (ms) => {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => { timer = null; decide(); }, Math.max(0, ms));
@@ -199,7 +207,7 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
             if (replies.length) return finish("cap");
             if (timer) clearTimeout(timer);
             wakeUp = () => {};
-            abortSignal?.removeEventListener?.("abort", onAbort);
+            signal?.removeEventListener?.("abort", onAbort);
             return reject(noReplyError(opts, threadId));
           }
           if (!replies.length) return arm(deadline - now);
@@ -243,6 +251,8 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
     turnError = e;
     throw e;
   } finally {
+    unregister();
+    linked.dispose();
     if (!handedOff) source?.stop();
     // Real close reason (abort / no-reply / undelivered / ...), so
     // the panel never falls back to the generic safety-net text.

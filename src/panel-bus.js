@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { appConfigDir } from "./local-config.js";
 import { createPanelMapper } from "./panel-events.js";
 import { hubPublish } from "./event-hub.js";
+import { createHash } from "node:crypto";
 
 const MAX_BUS_BYTES = 1_000_000; // own log rotation, checked per turn
 
@@ -62,14 +63,31 @@ export function originOf(ev) {
  * closes stages and adds the final-report row, close() is the
  * safety net for error paths. All no-ops when disabled.
  */
+/**
+ * Group id of a chat: every turn of the same editor chat (the
+ * first message, its tool-result continuations, and later
+ * "continue" messages alike) belongs to ONE main task in the
+ * panel. Derived from the side-chat thread id, hashed so the
+ * raw id never lands in the panel file.
+ */
+export function groupIdFor(options = {}) {
+  const chat = options.threadId ?? options.chatId
+    ?? (options.useMainChat ? "main" : null);
+  if (!chat) return null;
+  return "grp-" + createHash("sha256").update(String(chat))
+    .digest("hex").slice(0, 16);
+}
+
 export function createPanelTurn(options = {}) {
   const env = options.env ?? process.env;
-  if (!panelEnabled(env)) {
-    return { wrap: (fn) => fn, finish() {}, close() {}, late() {} };
-  }
-  const file = panelFilePath(env);
   const turnId = `turn-${Date.now().toString(36)}-`
     + Math.random().toString(36).slice(2, 8);
+  const groupId = groupIdFor(options) ?? turnId;
+  if (!panelEnabled(env)) {
+    return { turnId, groupId, wrap: (fn) => fn,
+      finish() {}, close() {}, late() {} };
+  }
+  const file = panelFilePath(env);
   const mapper = createPanelMapper({ turnId });
   let closed = false;
   let n = 0;
@@ -77,12 +95,13 @@ export function createPanelTurn(options = {}) {
   // rows and stages also carry where they came from (source, event
   // name, seq, time), exactly as the source gave it, nothing added.
   const stamp = (events, ev) => events.map((e) => ({
-    ...e, eid: `${turnId}:${++n}`, at: Date.now(),
+    ...e, groupId, eid: `${turnId}:${++n}`, at: Date.now(),
     ...(ev && (e.kind === "row" || e.kind === "stage") ? { origin: originOf(ev) } : {}),
   }));
   rotateIfHuge(file);
   publish(file, stamp(mapper.turnStart(options.panelPrompt ?? "")));
   return {
+    turnId, groupId,
     wrap(onProgress) {
       return (ev) => {
         publish(file, stamp(mapper.push(ev), ev));
@@ -101,10 +120,16 @@ export function createPanelTurn(options = {}) {
       if (closed) return;
       closed = true;
       // finish() runs on every success return, so reaching close()
-      // unfinished means the turn threw or was interrupted.
-      publish(file, stamp(mapper.fail(error
-        ? String(error?.message ?? error)
-        : "Turn ended without a final report")));
+      // unfinished means the turn threw or was interrupted. A
+      // cancel (panel button or editor abort) is its own status,
+      // never dressed up as a failure.
+      const canceled = error?.code === "canceled"
+        || error?.code === "aborted" || error?.name === "AbortError";
+      publish(file, stamp(canceled
+        ? mapper.cancel(String(error?.message ?? "Canceled"))
+        : mapper.fail(error
+          ? String(error?.message ?? error)
+          : "Turn ended without a final report")));
     },
   };
 }

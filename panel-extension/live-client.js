@@ -90,8 +90,36 @@ function createLiveClient({ port = null, onEvent, onState = () => {},
     } catch { set("down"); }
   };
 
+  /** POST /v1/muse/cancel: abort the real running turn.
+   * Resolves the number of turns the server aborted (0 = none
+   * running there, or server unreachable -- never faked). */
+  const cancel = (id) => new Promise((resolve) => {
+    const token = readToken(env);
+    if (!token || !id) return resolve(0);
+    try {
+      const body = JSON.stringify({ id });
+      const r = request({ host: "127.0.0.1",
+        port: port ?? serverPort(env), path: "/v1/muse/cancel",
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body) } }, (res) => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => { data += c; });
+        res.on("end", () => {
+          try { resolve(JSON.parse(data).canceled ?? 0); }
+          catch { resolve(0); }
+        });
+      });
+      r.on("error", () => resolve(0));
+      r.end(body);
+    } catch { resolve(0); }
+  });
+
   return {
     connect,
+    cancel,
     /** Something happened (file changed): reconnect if not live. */
     poke() { if (status === "down" || status === "idle") connect(); },
     close() { closed = true; try { req?.destroy(); } catch {} set("idle"); },

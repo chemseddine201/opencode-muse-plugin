@@ -30,6 +30,7 @@ import { join } from "node:path";
 import { logRawReply } from "./debug.js";
 import { defaultConversationsFile } from "./conversations.js";
 import { serveEventStream } from "./event-hub.js";
+import { cancelTurn } from "./turn-registry.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -314,6 +315,17 @@ export function createProxyServer(options = {}) {
         // Live panel events (SSE). The panel reads them as they happen;
         // the panel-events.ndjson file remains the durable record.
         return serveEventStream(req, res);
+      }
+      if (req.method === "POST" && url.pathname === "/v1/muse/cancel") {
+        // Panel Cancel: abort the real running turn (by groupId =
+        // whole chat/main task, or by turnId). Same bearer auth.
+        let body;
+        try { body = JSON.parse(await readBody(req)); }
+        catch { return openAiError(res, 400, "Request body is not valid JSON"); }
+        const id = typeof body?.id === "string" ? body.id.slice(0, 200) : "";
+        const canceled = cancelTurn(id);
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ ok: true, canceled }));
       }
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         let body;

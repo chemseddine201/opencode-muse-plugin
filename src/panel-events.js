@@ -6,7 +6,10 @@
 // are adopted; all code here is ours.
 //
 // Contract (one JSON object per line on the panel bus):
-//   { v:1, kind:"turn",  turnId, status, prompt?, startedAt, endedAt? }
+//   { v:1, kind:"turn",  turnId, groupId, status, prompt?, startedAt, endedAt? }
+// groupId = the whole editor chat: one main task in the panel;
+// every turn of that chat (first message, tool continuations,
+// later continues) is a sub-message under it.
 //   { v:1, kind:"stage", turnId, id, title, status, order,
 //     startedAt, endedAt? }   (one "Worked for Xs" work segment)
 //   { v:1, kind:"row",   turnId, id, stageId, type, status, title,
@@ -336,6 +339,17 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
       const out = [];
       const body = cleanDetail(redactSecrets(text));
       if (body) lastRow(out, "planner", "done", "Later report from Muse", body);
+      return out;
+    },
+    cancel(message = "") {
+      const out = [];
+      closeAll(out, "canceled");
+      closeStage(out, "canceled");
+      const text = cleanDetail(redactSecrets(message));
+      if (text) lastRow(out, "error", "canceled", "Canceled", text);
+      out.push({ v: 1, kind: "turn", turnId, status: "canceled",
+        ...(turnPrompt ? { prompt: turnPrompt } : {}),
+        startedAt: turnStartedAt, endedAt: now() });
       return out;
     },
     fail(message = "") {

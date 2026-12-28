@@ -13,6 +13,7 @@ import {
 } from "./progress-events.js";
 import { logLine } from "./debug.js";
 import { createPanelTurn } from "./panel-bus.js";
+import { linkAbort, registerTurn } from "./turn-registry.js";
 import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
 import { extractProgressEvents, historyBaseline } from "./progress.js";
 import { MuseCliError, parseJsonOutput, runOnce, spawnSpec } from "./muse-process.js";
@@ -215,14 +216,19 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
   // Subscribe before the final send so this turn's events are caught.
   // The subscription now lives through collection: watch
   // activity extends the quiet deadline after the first reply.
-  const panel = createPanelTurn(opts); const events = startProgressEvents(opts, threadId, panel.wrap(onProgress), abortSignal, baselineSeq, rootAgentIdFromHistory(baselineRaw));
+  const linked = linkAbort(abortSignal);
+  const signal = linked.signal;
+  const panel = createPanelTurn({ ...opts, threadId });
+  const unregister = registerTurn({ turnId: panel.turnId,
+    groupId: panel.groupId, controller: linked.controller });
+  const events = startProgressEvents(opts, threadId, panel.wrap(onProgress), signal, baselineSeq, rootAgentIdFromHistory(baselineRaw));
   let turnError = null;
   try {
     const res = await runOnce({
       command: opts.command,
       args: ["send", last, ...threadArgs, "--wait", String(waitSeconds)],
       timeoutMs: remaining(),
-      abortSignal,
+      abortSignal: signal,
       env: opts.env,
       spawnImpl: opts._spawn,
     });
@@ -244,7 +250,7 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
     const collected = await collectTurnReplies({
       firstReply: reply,
       baselineSeq,
-      fetchHistory: () => fetchRawHistory(opts, threadId, abortSignal, counters),
+      fetchHistory: () => fetchRawHistory(opts, threadId, signal, counters),
       checkSubagents: events.checkSubagents,
       activity: events.activity,
       backgroundEvidence: events.backgroundEvidence,
@@ -253,7 +259,7 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
       unknownQuietMs: opts.turnUnknownQuietMs,
       runningRecheckMs: opts.turnRunningRecheckMs,
       deadlineMs: deadline,
-      abortSignal,
+      abortSignal: signal,
     });
     counters.collectedReplies =
       (counters.collectedReplies ?? 0) + collected.replies.length;
@@ -264,6 +270,7 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
     turnError = e;
     throw e;
   } finally {
+    unregister(); linked.dispose();
     events.stop(); panel.close(turnError ?? undefined);
     // Counters in every leg (OpenCode / proxy / Antigravity extend):
     // numbers only, to the --log file when configured.
