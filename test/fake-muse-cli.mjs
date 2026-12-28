@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fake muse-cli for tests. Behavior via FAKE_MUSE_MODE env:
-//  text | tool | badjson | authfail | noreply | slow
+//  text | tool | badjson | authfail | noreply | slow | intermediate
+//  dropfirst | dropall | sentfalse (dispatch-ack failure shapes)
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,20 +16,23 @@ const statePath = process.env.FAKE_MUSE_STATE
 function readState() {
   try { return JSON.parse(readFileSync(statePath, "utf8")); } catch { return null; }
 }
-function writeState(until, sent = false) {
+function writeState(until, sent = false, text = null) {
   // Monotonic: watch and send race to mark the turn in-flight;
   // neither may shorten the other's window. `sent` = a send happened
   // (only then does the side chat hold this turn's messages).
   const prev = readState();
   try {
     writeFileSync(statePath, JSON.stringify({
-      until: Math.max(prev?.until ?? 0, until), sent: Boolean(prev?.sent || sent) }));
+      until: Math.max(prev?.until ?? 0, until), sent: Boolean(prev?.sent || sent),
+      text: text ?? prev?.text ?? null }));
   } catch {}
 }
 
-// Fire-and-forget sends (`send --wait 0`), like real muse-cli: the
-// message lands in the side chat at once and the agent's reply shows up
-// in history later, with status "completed". One JSON line per send.
+// Sends with --wait >= 1 land in the side chat at once and the
+// agent's reply shows up in history, with status "completed" (real
+// muse-cli, measured 2026-12-28). --wait 0 also claims sent:true
+// there but never delivers; dropfirst/dropall reproduce that shape
+// at any wait. One JSON line per delivered send.
 const turnsPath = `${statePath}.turns.jsonl`;
 const threadArg = () => {
   const a = process.argv.slice(2);
@@ -66,11 +70,11 @@ function turnEvents(mode) {
     // Each side chat has its own history (seq stays global and rising).
     if ((turn.thread ?? null) !== threadArg()) return;
     const seq = 100 + i * 10;
-    out.push({ seq, event_name: "message.user", payload: { display_text: turn.text } });
+    out.push({ seq, event_name: "message.user", parent_agent_id: "fake-root", payload: { display_text: turn.text, parent_agent_id: "fake-root" } });
     const reply = replyFor(turn, mode);
     if (reply && Date.now() >= reply.at) {
-      out.push({ seq: seq + 1, event_name: "message.assistant",
-        payload: { display_text: reply.text, status: "completed" } });
+      out.push({ seq: seq + 1, event_name: "message.assistant", parent_agent_id: "fake-root",
+        payload: { display_text: reply.text, status: "completed", parent_agent_id: "fake-root" } });
     }
   });
   return out;
@@ -92,21 +96,23 @@ if (args[0] === "session-start") {
 if (args[0] === "history" && mode === "intermediate") {
   const state = readState();
   const events = [
-    { seq: 10, event_name: "message.user", payload: { display_text: "old" } },
+    { seq: 10, event_name: "message.user", parent_agent_id: "fake-root", payload: { display_text: "old", parent_agent_id: "fake-root" } },
   ];
   if (state?.sent) {
     events.push(
-      { seq: 11, event_name: "message.assistant", payload: {
+      { seq: 11, event_name: "message.user", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
+        display_text: state.text ?? "search both engines" } },
+      { seq: 12, event_name: "message.assistant", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
         display_text: "Started 2 subagents", metadata: { message_kind: "commentary" } } },
-      { seq: 12, event_name: "message.assistant", payload: {
+      { seq: 13, event_name: "message.assistant", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
         display_text: "Two agents are running in parallel now.", status: "completed" } },
     );
     if (Date.now() >= state.until) {
       // Final report, push-classified (self-referential reply_to):
       // muse-cli is_reply rejects this shape; collection must not.
-      events.push({ seq: 13, event_name: "message.assistant", payload: {
+      events.push({ seq: 14, event_name: "message.assistant", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
         display_text: "Final report: both searches done.", status: "completed",
-        reply_to_message_id: 13, metadata: { message_kind: "push" } } });
+        reply_to_message_id: 14, metadata: { message_kind: "push" } } });
     }
   }
   console.log(JSON.stringify({ chat_events: events }));
@@ -116,12 +122,12 @@ if (args[0] === "history") {
   // Raw history: baseline seq 10, then commentary + presentation events.
   const limit = Number(args[args.indexOf("--limit") + 1]) || 10;
   const all = [
-    { seq: 10, event_name: "message.user", payload: { display_text: "old" } },
-    { seq: 11, event_name: "message.assistant", payload: {
+    { seq: 10, event_name: "message.user", parent_agent_id: "fake-root", payload: { display_text: "old", parent_agent_id: "fake-root" } },
+    { seq: 11, event_name: "message.assistant", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
       display_text: "Started 2 subagents", metadata: { message_kind: "commentary" } } },
-    { seq: 12, event_name: "delta.presentation", payload: {
+    { seq: 12, event_name: "delta.presentation", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
       display_text: "2 subagents running" } },
-    { seq: 13, event_name: "message.assistant", payload: {
+    { seq: 13, event_name: "message.assistant", parent_agent_id: "fake-root", payload: { parent_agent_id: "fake-root",
       display_text: "final answer", status: "completed" } },
   ];
   all.push(...turnEvents(mode));
@@ -168,7 +174,9 @@ if (args[0] === "watch") {
 } else if (args[0] === "raw" && args[1] === "subagents.list") {
   const state = readState();
   const running = state && Date.now() < state.until ? 2 : 0;
-  console.log(JSON.stringify({ ok: true, result: { active_count: running, recent_count: 0, active: running ? [{ agent_id: "f1", status: "running", prompt: "fake worker" }, { agent_id: "f2", status: "running", prompt: "fake worker 2" }] : [], recent: running ? [] : [{ agent_id: "f1", status: "completed", prompt: "fake worker" }, { agent_id: "f2", status: "completed", prompt: "fake worker 2" }] } }));
+  const unrelated = process.env.FAKE_MUSE_UNRELATED_RUNNING === "1"
+    ? [{ agent_id: "other1", parent_agent_id: "other-root", status: "running", prompt: "UNRELATED-SECRET-TASK" }] : [];
+  console.log(JSON.stringify({ ok: true, result: { active_count: running + unrelated.length, recent_count: 0, active: [...(running ? [{ agent_id: "f1", parent_agent_id: "fake-root", status: "running", prompt: "fake worker" }, { agent_id: "f2", parent_agent_id: "fake-root", status: "running", prompt: "fake worker 2" }] : []), ...unrelated], recent: running ? [] : [{ agent_id: "f1", parent_agent_id: "fake-root", status: "completed", prompt: "fake worker" }, { agent_id: "f2", parent_agent_id: "fake-root", status: "completed", prompt: "fake worker 2" }] } }));
   process.exit(0);
 } else if (args[0] === "send") {
   const waitIdx = args.indexOf("--wait");
@@ -181,31 +189,43 @@ if (args[0] === "watch") {
     console.log("this is not json");
     process.exit(0);
   }
-  if (wait === 0) {
-    if (mode === "intermediate") {
-      // Agents start with the message; the final report lands later.
-      writeState(Date.now() + (Number(process.env.FAKE_MUSE_DELAY_MS) || 800), true);
-    } else {
-      recordSend(args[1] ?? "");
-    }
-    console.log(JSON.stringify({ sent: true, stream: 1,
+  if (mode === "sentfalse") {
+    console.log(JSON.stringify({ sent: false, error: "not accepted" }));
+    process.exit(0);
+  }
+  // dropall: payload claims success, nothing ever lands (the real
+  // --wait 0 shape). dropfirst: only the first dispatch is lost.
+  const dropped = mode === "dropall"
+    || (mode === "dropfirst" && sentTurns().length === 0
+      && !readState()?.sent);
+  if (dropped) {
+    if (mode === "dropfirst") writeState(0, true, args[1] ?? "");
+    console.log(JSON.stringify({ sent: true, stream: 2,
       note: "fire-and-forget; check `muse-cli history` for the reply" }));
     process.exit(0);
   }
   if (mode === "intermediate") {
-    // First reply is intermediate; final report lands after the delay
-    // while subagents run (see history/status phase state above).
+    // Agents start with the message; the final report lands later.
     const delay = Number(process.env.FAKE_MUSE_DELAY_MS) || 800;
-    writeState(Date.now() + delay, true);
-    console.log(JSON.stringify({ sent: true,
-      reply: { text: "Two agents are running in parallel now." } }));
-  } else if (mode === "slow") {
+    writeState(Date.now() + delay, true, args[1] ?? "");
+    console.log(JSON.stringify({ sent: true, stream: 2,
+      ...(wait > 0 ? { reply: { text: "Two agents are running in parallel now." } } : {}) }));
+    process.exit(0);
+  }
+  recordSend(args[1] ?? "");
+  if (wait === 0) {
+    console.log(JSON.stringify({ sent: true, stream: 2,
+      note: "fire-and-forget; check `muse-cli history` for the reply" }));
+    process.exit(0);
+  }
+  if (mode === "slow") {
     const delay = Number(process.env.FAKE_MUSE_DELAY_MS) || 5000;
     writeState(Date.now() + delay);
     setTimeout(() => console.log(JSON.stringify({ sent: true, reply: { text: "slow reply" } })), delay);
   } else if (mode === "noreply") {
     writeState(0);
-    console.log(JSON.stringify({ sent: true }));
+    console.log(JSON.stringify({ sent: true, stream: 2,
+      note: `no assistant reply within ${wait}s; check \`muse-cli history\`` }));
   } else if (mode === "tool") {
     console.log(JSON.stringify({
       sent: true,

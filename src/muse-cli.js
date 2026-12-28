@@ -9,6 +9,11 @@ import { chunkText, extractSessionId } from "./core.js";
 import { MuseCliError, parseJsonOutput, runOnce } from "./muse-process.js";
 import { sendFinalLegacy } from "./send-wait-legacy.js";
 import { sendFinalInstant } from "./turn-loop.js";
+import { confirmDelivered, undeliveredError, validateSendPayload }
+  from "./send-ack.js";
+import { readRawHistory } from "./turn-source.js";
+import { historyBaseline } from "./progress.js";
+import { logLine } from "./debug.js";
 
 export { MuseCliError, quoteWindowsArg, spawnSpec } from "./muse-process.js";
 
@@ -49,6 +54,12 @@ export function resolveOptions(options = {}, env = process.env) {
         && pick("QUIET_FALLBACK_MS") !== undefined
         ? Number(pick("QUIET_FALLBACK_MS")) : 1_500)),
     runningRecheckMs: options.runningRecheckMs ?? 15_000,
+    // Dispatch ack wait for the instant loop and chunk sends. Never
+    // 0: measured --wait 0 reports sent:true but never delivers
+    // (send-ack.js). Minimum 1 s whatever is configured.
+    dispatchWaitSeconds: Math.max(1, Math.floor(
+      num(options.dispatchWaitSeconds ?? pick("DISPATCH_WAIT_SECONDS"), 1))),
+    confirmDelaysMs: options.confirmDelaysMs, // test seam
     silenceReadMs: options.silenceReadMs ?? 2_000,
     lateWindowMs: options.lateWindowMs
       ?? (pick("LATE_WINDOW_SECONDS") !== undefined
@@ -145,15 +156,31 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
     const part =
       `[OpenCode request part ${i + 1}/${chunks.length} — do not act or answer yet, only acknowledge with "OK". The full request follows in the next part(s).]\n\n` +
       chunks[i];
-    const res = await runOnce({
-      command: opts.command,
-      args: ["send", part, ...threadArgs, "--wait", "0"],
-      timeoutMs: Math.min(remaining(), 120_000),
-      abortSignal,
-      env: opts.env,
-      spawnImpl: opts._spawn,
-    });
-    parseJsonOutput(res, "send (chunk)");
+    // Same dispatch ack as the final send: --wait 0 never delivers,
+    // so chunks confirm in history too (one retry, else fail fast
+    // instead of assembling a request with a missing part).
+    const baseRaw = await readRawHistory(opts, threadId, abortSignal, null, 5);
+    const baselineSeq = baseRaw ? historyBaseline(baseRaw) : null;
+    const waits = [opts.dispatchWaitSeconds, 5];
+    let deliveredSeq = null;
+    for (let attempt = 0; attempt < waits.length && deliveredSeq == null; attempt++) {
+      const res = await runOnce({
+        command: opts.command,
+        args: ["send", part, ...threadArgs, "--wait", String(waits[attempt])],
+        timeoutMs: Math.min(remaining(), 120_000),
+        abortSignal,
+        env: opts.env,
+        spawnImpl: opts._spawn,
+      });
+      validateSendPayload(parseJsonOutput(res, "send (chunk)"), "send (chunk)");
+      deliveredSeq = await confirmDelivered({
+        readHistory: () => readRawHistory(opts, threadId, abortSignal, null),
+        message: part, baselineSeq,
+        delaysMs: opts.confirmDelaysMs, abortSignal });
+      logLine(`[muse-send] chunk=${i + 1}/${chunks.length} attempt=${attempt + 1} `
+        + `wait=${waits[attempt]}s delivered=${deliveredSeq != null}`);
+    }
+    if (deliveredSeq == null) throw undeliveredError(threadId, waits.length);
   }
 
   const last = chunks.length > 1

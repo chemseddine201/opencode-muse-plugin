@@ -30,14 +30,34 @@ writeFileSync(
 );
 const fake = join(root, "fake-muse-cli.mjs");
 writeFileSync(fake, `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
+const turnsFile = new URL("./turns.jsonl", import.meta.url);
+const turns = () => { try {
+  return readFileSync(turnsFile, "utf8").split("\\n").filter(Boolean)
+    .map((l) => JSON.parse(l));
+} catch { return []; } };
 if (args[0] === "session-start") {
   console.log(JSON.stringify({ session_id: "fake-thread-1" }));
+} else if (args[0] === "history") {
+  const events = [{ seq: 10, event_name: "message.user",
+    payload: { display_text: "old" } }];
+  turns().forEach((t, i) => {
+    events.push({ seq: 100 + i * 10, event_name: "message.user",
+      payload: { display_text: t.prompt } });
+    events.push({ seq: 101 + i * 10, event_name: "message.assistant",
+      payload: { display_text: t.reply, status: "completed" } });
+  });
+  console.log(JSON.stringify({ chat_events: events }));
+} else if (args[0] === "watch") {
+  setTimeout(() => process.exit(0), 300);
 } else if (args[0] === "send") {
   const prompt = args[1] ?? "";
-  const wait = Number(args[args.indexOf("--wait") + 1] ?? 0);
-  if (wait === 0) console.log(JSON.stringify({ sent: true }));
-  else if (prompt.includes("SECRET_MARKER_42")) {
+  const replyText = prompt.includes("SECRET_MARKER_42")
+    ? JSON.stringify({ type: "text", text: "DONE_MARKER_SEEN" })
+    : JSON.stringify({ type: "tool_calls", calls: [{ name: "read", input: { filePath: "src/index.js" } }] });
+  appendFileSync(turnsFile, JSON.stringify({ prompt, reply: replyText }) + "\\n");
+  if (prompt.includes("SECRET_MARKER_42")) {
     console.log(JSON.stringify({ sent: true, reply: { text: JSON.stringify({ type: "text", text: "DONE_MARKER_SEEN" }) } }));
   } else {
     // Deliberately wrong arg name (filePath): repair must map it to path.

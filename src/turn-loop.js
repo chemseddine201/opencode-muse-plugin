@@ -2,10 +2,13 @@
 //
 // 0.9.2 waited inside `muse-cli send --wait` for the first reply, then
 // sat out 10 s (or 120 s when subagent state was unknown) of quiet.
-// Here the final message is sent fire-and-forget (`--wait 0`) and the
-// turn is driven by events:
+// Here the final message is dispatched with a short `--wait`
+// (default 1 s) and the turn is driven by events. `--wait 0` is
+// never used: measured 2026-12-28 it exits 0 with sent:true but the
+// message never lands in the side chat (send-ack.js).
 //   1. A local frame goes out before anything is spawned ("Sending…"),
-//      and a second one when muse-cli confirms the message was sent.
+//      and a second one only once this turn's user message is seen
+//      in history (delivery confirmed, one retry, else fail fast).
 //      Both are real events of this turn, nothing more is claimed.
 //   2. `watch` rows become progress the moment they are parsed; each
 //      non-token row triggers one history read (turn-source.js).
@@ -31,11 +34,13 @@ import { formatProgressCounters, newProgressCounters, watchRowToProgress }
 import { extractProgressEvents, historyBaseline } from "./progress.js";
 import { logLine } from "./debug.js";
 import { MuseCliError, parseJsonOutput, runOnce } from "./muse-process.js";
-import { createAgentActivity } from "./agent-activity.js";
+import { createAgentActivity, rootAgentIdFromHistory } from "./agent-activity.js";
 import { createTurnSource, readRawHistory } from "./turn-source.js";
 import { anchorKey, scanTurnHistory } from "./turn-replies.js";
 import { handOffLateReplies, stopLateReplies, takeLateReplies } from "./late-replies.js";
 import { backgroundHint } from "./agent-activity.js";
+import { confirmDelivered, undeliveredError, validateSendPayload }
+  from "./send-ack.js";
 
 function noReplyError(opts, threadId) {
   return new MuseCliError(
@@ -79,6 +84,7 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
     emit: (ev) => emit({ ...ev, src: "status" }) });
 
   const onHistory = (raw) => {
+    activity.setRootAgentId(rootAgentIdFromHistory(raw));
     const floor = replyState.anchorSeq ?? replyState.baselineSeq;
     if (floor != null) {
       for (const ev of extractProgressEvents(raw, floor, historySeen)) {
@@ -115,22 +121,53 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
 
   // Mutable so the late-reply window can take the same watch over.
   const handlers = { row: onRow, history: onHistory };
-  const source = createTurnSource({ opts, threadId, abortSignal, counters,
-    onRow: (row, line) => handlers.row(row, line),
-    onHistory: (raw, why) => handlers.history(raw, why),
-    silenceBaseMs: opts.silenceReadMs });
+  let source = null;
   let handedOff = false;
+  let turnError = null;
   try {
+    // Baseline first: it also gives the side chat's root agent id,
+    // so scoped status checks work from the first watch row. The
+    // watch still subscribes before the send.
     const baselineRaw = await readRawHistory(opts, threadId, abortSignal, counters, 5);
     replyState.baselineSeq = baselineRaw ? historyBaseline(baselineRaw) : null;
-    const res = await runOnce({ command: opts.command,
-      args: ["send", last, ...threadArgs, "--wait", "0"],
-      timeoutMs: Math.min(remaining(), 120_000), abortSignal,
-      env: opts.env, spawnImpl: opts._spawn });
-    parseJsonOutput(res, "send");
-    counters.sentMs = Date.now() - startedAt;
+    activity.setRootAgentId(rootAgentIdFromHistory(baselineRaw));
+    source = createTurnSource({ opts, threadId, abortSignal, counters,
+      onRow: (row, line) => handlers.row(row, line),
+      onHistory: (raw, why) => handlers.history(raw, why),
+      silenceBaseMs: opts.silenceReadMs });
+    // Dispatch ack: short --wait (never 0, see send-ack.js), payload
+    // validated, then delivery proven by this turn's user message in
+    // history. The confirming reads feed onHistory, so a reply that
+    // already landed is collected, not re-read. One retry with a
+    // longer wait; still unseen -> fail fast, no silent waiting.
+    const waits = [opts.dispatchWaitSeconds ?? 1, 5];
+    let deliveredSeq = null;
+    for (let attempt = 0; attempt < waits.length && deliveredSeq == null; attempt++) {
+      counters.dispatchAttempts = attempt + 1;
+      const res = await runOnce({ command: opts.command,
+        args: ["send", last, ...threadArgs, "--wait", String(waits[attempt])],
+        timeoutMs: Math.min(remaining(), 120_000), abortSignal,
+        env: opts.env, spawnImpl: opts._spawn });
+      validateSendPayload(parseJsonOutput(res, "send"), "send");
+      counters.sentMs = Date.now() - startedAt;
+      deliveredSeq = await confirmDelivered({
+        readHistory: () => readRawHistory(opts, threadId, abortSignal, counters),
+        message: last, baselineSeq: replyState.baselineSeq,
+        delaysMs: opts.confirmDelaysMs, abortSignal, onRaw: onHistory });
+      logLine(`[muse-send] attempt=${attempt + 1} wait=${waits[attempt]}s `
+        + `delivered=${deliveredSeq != null} seq=${deliveredSeq ?? "-"} `
+        + `baseline=${replyState.baselineSeq ?? "-"}`);
+      if (deliveredSeq == null && attempt + 1 < waits.length) {
+        local("Delivery not confirmed yet; sending once more");
+      }
+    }
+    if (deliveredSeq == null) throw undeliveredError(threadId, waits.length);
+    counters.deliveredMs = Date.now() - startedAt;
     local("Muse received the request");
-    source.read("after-send");
+    // Root is known by now (confirming history): one scoped status
+    // check so running subagents reach the panel promptly, not only
+    // at the close decision.
+    void activity.check();
     source.startFallback();
 
     const closedBy = await new Promise((resolve, reject) => {
@@ -202,11 +239,17 @@ export async function sendFinalInstant({ opts, threadId, threadArgs, last,
         replyState, panel, onLate: opts.onLateReply });
     }
     return { text, threadId, closedBy };
+  } catch (e) {
+    turnError = e;
+    throw e;
   } finally {
-    if (!handedOff) source.stop();
-    panel.close();
+    if (!handedOff) source?.stop();
+    // Real close reason (abort / no-reply / undelivered / ...), so
+    // the panel never falls back to the generic safety-net text.
+    panel.close(turnError ?? undefined);
     logLine(`[muse-turn] mode=instant ${formatProgressCounters(counters)} `
       + `sentMs=${counters.sentMs ?? 0} firstProgressMs=${counters.firstProgressMs ?? 0} `
-      + `firstReplyMs=${counters.firstReplyMs ?? 0} fallbackReads=${counters.fallbackReads ?? 0}`);
+      + `firstReplyMs=${counters.firstReplyMs ?? 0} fallbackReads=${counters.fallbackReads ?? 0} `
+      + `dispatchAttempts=${counters.dispatchAttempts ?? 0} deliveredMs=${counters.deliveredMs ?? 0}`);
   }
 }

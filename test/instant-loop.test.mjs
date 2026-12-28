@@ -1,9 +1,9 @@
-// Instant event loop (default send mode): fire-and-forget send, watch-
-// first events, explicit close, quiet fallback <= 2 s, late replies.
-// Everything runs against test/fake-muse-cli.mjs, which answers
-// `send --wait 0` like real muse-cli (message lands, reply shows up in
-// history later with status "completed"). Timings here are the fake's,
-// not the owner's real scenario.
+// Instant event loop (default send mode): dispatch-acked send
+// (short --wait + delivery proven in history; --wait 0 never
+// delivers on real muse-cli, see send-ack.test.mjs), watch-first
+// events, explicit close, quiet fallback <= 2 s, late replies.
+// Everything runs against test/fake-muse-cli.mjs. Timings here are
+// the fake's, not the owner's real scenario.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -90,7 +90,7 @@ test("quiet fallback is capped at 2 s; 120 s unknown wait is gone from the defau
   assert.equal(resolveOptions({}, { OPENCODE_MUSE_PLUGIN_SEND_MODE: "wait" }).sendMode, "wait");
 });
 
-test("fire-and-forget send, first frame before any muse-cli process returns", async () => {
+test("dispatch-acked send, first frame before any muse-cli process returns", async () => {
   const { dir, env: e } = env({ FAKE_MUSE_MODE: "text" });
   const c = counters();
   const frames = [];
@@ -104,7 +104,8 @@ test("fire-and-forget send, first frame before any muse-cli process returns", as
   assert.ok(frames.some((f) => f.text === "Muse received the request"));
   const sends = calls(dir).filter((a) => a[0] === "send");
   assert.equal(sends.length, 1);
-  assert.deepEqual(sends[0].slice(-2), ["--wait", "0"], "never blocks in send --wait");
+  assert.deepEqual(sends[0].slice(-2), ["--wait", "1"],
+    "short dispatch-ack wait, never --wait 0 (undelivered) nor a blocking wait");
   assert.ok(["idle", "quiet"].includes(closedBy));
 });
 

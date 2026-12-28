@@ -16,6 +16,8 @@ import { createPanelTurn } from "./panel-bus.js";
 import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
 import { extractProgressEvents, historyBaseline } from "./progress.js";
 import { MuseCliError, parseJsonOutput, runOnce, spawnSpec } from "./muse-process.js";
+import { validateSendPayload } from "./send-ack.js";
+import { rootAgentIdFromHistory } from "./agent-activity.js";
 
 /**
  * Event-driven progress while the final send waits (0.9.2). One
@@ -26,7 +28,7 @@ import { MuseCliError, parseJsonOutput, runOnce, spawnSpec } from "./muse-proces
  * Best-effort: any failure just means heartbeat-only progress.
  * Counters (numbers only) go to opts.progressCounters if provided.
  */
-export function startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSeq = 0) {
+export function startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSeq = 0, rootAgentId = opts.rootAgentId ?? null) {
   const counters = opts.progressCounters ?? newProgressCounters();
   const seen = new Set();
   const agentState = new Map();
@@ -54,7 +56,9 @@ export function startProgressEvents(opts, threadId, onProgress, abortSignal, bas
   // throttle but still joins an in-flight call. Returns the parsed
   // {known, running} state; unknown on any failure.
   const checkSubagents = (force = false) => {
-    if (stopped) return Promise.resolve({ known: false, running: 0 });
+    // subagents.list is global; without this chat's root id its
+    // answer is about other chats and must not be used/emitted.
+    if (stopped || !rootAgentId) return Promise.resolve({ known: false, running: 0 });
     if (statusInFlight) {
       // A watch row arrived during this check: its result may
       // predate the row, so queue one trailing recheck.
@@ -73,11 +77,11 @@ export function startProgressEvents(opts, threadId, onProgress, abortSignal, bas
           timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
         });
         const json = parseJsonOutput(res, "subagents.status");
-        const state = subagentRunningState(json);
+        const state = subagentRunningState(json, rootAgentId);
         if (state.known && state.running > 0) backgroundEvidence = true;
         // Changes emit from every check (deduped by agentState),
         // including collector expiry checks during collection.
-        for (const ev of subagentStatusLines(json, agentState)) emit(ev);
+        for (const ev of subagentStatusLines(json, agentState, rootAgentId)) emit(ev);
         return state;
       } catch {
         counters.statusErrors++; /* shape/route unverified: silent */
@@ -211,7 +215,8 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
   // Subscribe before the final send so this turn's events are caught.
   // The subscription now lives through collection: watch
   // activity extends the quiet deadline after the first reply.
-  const panel = createPanelTurn(opts); const events = startProgressEvents(opts, threadId, panel.wrap(onProgress), abortSignal, baselineSeq);
+  const panel = createPanelTurn(opts); const events = startProgressEvents(opts, threadId, panel.wrap(onProgress), abortSignal, baselineSeq, rootAgentIdFromHistory(baselineRaw));
+  let turnError = null;
   try {
     const res = await runOnce({
       command: opts.command,
@@ -222,6 +227,7 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
       spawnImpl: opts._spawn,
     });
     const json = parseJsonOutput(res, "send");
+    validateSendPayload(json, "send");
     const reply = extractReplyText(json);
     if (reply == null) {
       throw new MuseCliError(
@@ -254,8 +260,11 @@ export async function sendFinalLegacy({ opts, threadId, threadArgs, last,
     counters.closedBy = collected.closedBy;
     counters.collectMs = Date.now() - collectStartedAt;
     panel.finish(collected.text); return { text: collected.text, threadId };
+  } catch (e) {
+    turnError = e;
+    throw e;
   } finally {
-    events.stop(); panel.close();
+    events.stop(); panel.close(turnError ?? undefined);
     // Counters in every leg (OpenCode / proxy / Antigravity extend):
     // numbers only, to the --log file when configured.
     logLine(`[muse-turn] ${formatProgressCounters(counters)}`);

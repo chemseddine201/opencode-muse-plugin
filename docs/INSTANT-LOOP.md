@@ -6,8 +6,8 @@ Plugin version stays 0.9.2. Muse Panel moves to 0.7.0.
 
 | Before (0.9.2) | Now (default) |
 |---|---|
-| Final message sent with `muse-cli send --wait N`; the turn waited inside it for the first reply | Sent with `send --wait 0`; replies are read from the side chat's history as events arrive |
-| First visible line only when a `watch` row with text arrived | A line goes out at once ("Sending your request to Muse"), another when muse-cli confirms the send |
+| Final message sent with `muse-cli send --wait N`; the turn waited inside it for the first reply | Dispatched with a short `send --wait 1` (dispatch ack), delivery proven by the turn's own user message in history, one retry at `--wait 5`, else fail fast; replies are read from history as events arrive. `--wait 0` is never used: measured 2026-12-28 it exits 0 with `sent:true` but the message never lands (new or existing side chat) |
+| First visible line only when a `watch` row with text arrived | A line goes out at once ("Sending your request to Muse"), another only once delivery is confirmed in history ("Muse received the request") |
 | History read at most every 5 s, only on some rows | One read on every non-token `watch` row (one in flight, one queued); while `watch` is silent, a read every 2 s, then 5 s after 30 s of silence, then 10 s after 2 min |
 | After the first reply: 10 s of quiet, or 120 s when subagent state was unknown | Agents known idle: close at once. Known running: stay open. Unknown: close after 1.5 s of quiet (setting capped at 2 s). No 120 s wait |
 | `subagents.status` called on many events, failing each time | Called through one swappable layer with a circuit breaker: after 3 failures in a row it is not called again in that process |
@@ -68,3 +68,29 @@ time), only with fields the source really gave.
 `OPENCODE_MUSE_PLUGIN_SEND_MODE=wait` restores the 0.9.2 blocking send
 and collector unchanged (`src/send-wait-legacy.js`), including its 10 s
 and 120 s waits. `TURN_COLLECT=off` still means first reply only.
+
+## Dispatch acknowledgement (`src/send-ack.js`)
+
+The send payload is validated (`sent:false`/`ok:false`/`error`
+rejects at once; the real payload has no `ok`/`id`) and logged to
+the debug log. Delivery is then proven in history: this turn's user
+message must appear after the pre-send baseline (reads at once,
++1 s, +2 s; each read itself takes ~1.5-3 s on the owner's PC, and
+the confirming reads feed the event loop so an already-landed reply
+is collected). One retry at `--wait 5`; still unseen fails the turn
+fast with `send_undelivered` instead of waiting for a reply to a
+message that was never delivered. Chunk sends of a long prompt get
+the same treatment. `OPENCODE_MUSE_PLUGIN_DISPATCH_WAIT_SECONDS`
+raises the first wait (minimum 1; 0 is clamped, never honoured).
+Panel close always carries the real error (abort / no-reply /
+undelivered), never the generic safety-net text.
+
+## Subagent status is scoped to the side chat
+
+`subagents.list` is global (every chat's agents). The turn captures
+its side chat's root agent id from history (`parent_agent_id`) and
+only descendants of that root count for the idle close or reach the
+panel; without a known root the status is unknown and the quiet
+fallback applies. Measured 2026-12-28: unscoped, a finished ACK
+turn stayed open and its panel filled with unrelated chats' agents
+while other work was running.
