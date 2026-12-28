@@ -235,29 +235,37 @@ test("install-panel registers through a fork editor CLI (Cursor)", () => {
   assert.ok(calls[0].includes("--install-extension"));
 });
 
-test("shipped panel is free to live on every surface", () => {
+test("shipped panel coexists with Antigravity, Claude pattern", () => {
   const manifest = JSON.parse(readFileSync(
     join(panelSourceDir(), "package.json"), "utf8"));
-  assert.equal(manifest.version, "0.3.0");
+  assert.equal(manifest.version, "0.5.0");
   const containers = manifest.contributes.viewsContainers;
   assert.deepEqual(Object.keys(containers).sort(),
     ["activitybar", "panel", "secondarySidebar"]);
+  // Same gating the Claude extension uses: secondary side bar on
+  // editors >= 1.106, activity bar only as the old-editor fallback.
+  const noSec = "musePanel:doesNotSupportSecondarySidebar";
+  assert.equal(containers.secondarySidebar[0].when, "!" + noSec);
+  assert.equal(containers.activitybar[0].when, noSec);
   const views = manifest.contributes.views;
   assert.equal(views["muse-sidebar"][0].id, "muse.panel");
   assert.equal(views["muse-secondary"][0].id, "muse.panel.secondary");
   assert.equal(views["muse-bottom"][0].id, "muse.panel.bottom");
-  // Antigravity's right-hand agent panel is a built-in container,
-  // not a standard secondary side bar: the view must be
-  // contributed into it directly to appear there.
-  assert.equal(
-    views["antigravity.agentViewContainerId"][0].id,
-    "muse.panel.agent");
+  // Antigravity's internal agent container is not contributable:
+  // the editor logs it does not exist and dumps the view into
+  // Explorer with a warning badge. Never contribute into it.
+  assert.equal(views["antigravity.agentViewContainerId"], undefined);
   const host = readFileSync(
     join(panelSourceDir(), "extension.js"), "utf8");
   for (const id of ["muse.panel", "muse.panel.secondary",
-    "muse.panel.bottom", "muse.panel.agent"]) {
+    "muse.panel.bottom"]) {
     assert.ok(host.includes(`"${id}"`), `provider registers ${id}`);
   }
+  assert.ok(!host.includes('"muse.panel.agent"'),
+    "no agent-container view registered");
+  assert.ok(host.includes("doesNotSupportSecondarySidebar")
+    && host.includes("106"),
+    "host gates secondary sidebar by editor version");
 });
 
 test("panel rendering is atomic, never whole-component", () => {
@@ -275,4 +283,32 @@ test("panel rendering is atomic, never whole-component", () => {
     join(panelSourceDir(), "extension.js"), "utf8");
   assert.ok(host.includes('"delta"'),
     "host broadcasts only changed items");
+});
+
+test("vsix bundles the plugin runtime for the Start button", async () => {
+  const { buildVsix, panelManifest, pluginRuntimeFiles } =
+    await import("../src/panel-install.js");
+  const runtime = pluginRuntimeFiles().map((f) => f.rel);
+  assert.ok(runtime.includes("plugin/bin/opencode-muse-plugin.js"));
+  assert.ok(runtime.includes("plugin/src/muse-cli.js"));
+  assert.ok(runtime.includes("plugin/server/pc-agent.js"));
+  const root = mkdtempSync(join(tmpdir(), "panel-vsix-"));
+  const out = join(root, "muse-panel.vsix");
+  buildVsix(panelSourceDir(), panelManifest(panelSourceDir()), out);
+  const text = readFileSync(out).toString("latin1");
+  assert.match(text, /extension\/plugin\/bin\/opencode-muse-plugin\.js/);
+  const manifest = panelManifest(panelSourceDir());
+  const commands = manifest.contributes.commands.map((c) => c.command);
+  assert.ok(commands.includes("muse.panel.server.start"));
+  assert.ok(commands.includes("muse.panel.server.stop"));
+  const host = readFileSync(
+    join(panelSourceDir(), "extension.js"), "utf8");
+  assert.match(host, /serve-extend/);
+  assert.match(host, /ELECTRON_RUN_AS_NODE/);
+  assert.match(host, /cleanServerConfig/);
+  const webview = readFileSync(
+    join(panelSourceDir(), "media", "panel.js"), "utf8");
+  assert.match(webview, /data-server-toggle/);
+  assert.match(webview, /cfg-computer-use/);
+  assert.match(webview, /cfg-log-path/);
 });

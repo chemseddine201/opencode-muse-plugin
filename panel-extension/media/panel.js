@@ -1,4 +1,4 @@
-// Muse Panel webview (0.3.0): renders stages + action rows from
+// Muse Panel webview (0.5.0): renders stages + action rows from
 // structured panel events, Antigravity-style: stage checklist on
 // top, collapsible stage cards, one row per action with status
 // icon, expandable detail, clickable file/URL targets, live
@@ -33,6 +33,21 @@
 
   // Static skeleton, built exactly once.
   app.innerHTML = `
+    <div class="server-bar" id="server-bar">
+      <span class="server-dot" id="server-dot"></span>
+      <span class="server-label" id="server-label">Server: checking\u2026</span>
+      <button class="server-btn" id="server-btn" data-server-toggle>Start server</button>
+      <button class="server-cfg-btn" id="server-cfg-btn" data-server-cfg title="Server settings">\u2699</button>
+    </div>
+    <div class="server-config" id="server-config" hidden>
+      <label><input type="checkbox" id="cfg-computer-use"> computer-use (pc-agent)</label>
+      <label>Log path <input type="text" id="cfg-log-path" spellcheck="false"></label>
+      <label>Proxy port <input type="text" id="cfg-port" inputmode="numeric" placeholder="8787"></label>
+      <label>Extend port <input type="text" id="cfg-extend-port" inputmode="numeric" placeholder="8788"></label>
+      <label>Computer-use port <input type="text" id="cfg-cu-port" inputmode="numeric" placeholder="auto"></label>
+      <p class="server-detail" id="server-detail"></p>
+      <pre class="detail server-log" id="server-log" hidden></pre>
+    </div>
     <p class="empty" id="empty">Waiting for a Muse turn\u2026</p>
     <div class="turn-head" id="turn-head" hidden>
       <span class="turn-title">Muse</span>
@@ -50,6 +65,60 @@
   const stagesEl = document.getElementById("stages");
   const orphansEl = document.getElementById("orphans");
   const orphanRowsEl = document.getElementById("orphan-rows");
+  const serverDotEl = document.getElementById("server-dot");
+  const serverLabelEl = document.getElementById("server-label");
+  const serverBtnEl = document.getElementById("server-btn");
+  const serverConfigEl = document.getElementById("server-config");
+  const serverDetailEl = document.getElementById("server-detail");
+  const serverLogEl = document.getElementById("server-log");
+  const cfgEls = {
+    computerUse: document.getElementById("cfg-computer-use"),
+    logPath: document.getElementById("cfg-log-path"),
+    port: document.getElementById("cfg-port"),
+    extendPort: document.getElementById("cfg-extend-port"),
+    computerUsePort: document.getElementById("cfg-cu-port"),
+  };
+  let serverStatus = "stopped";
+
+  function readConfig() {
+    return { computerUse: cfgEls.computerUse.checked,
+      logPath: cfgEls.logPath.value.trim(),
+      port: cfgEls.port.value.trim(),
+      extendPort: cfgEls.extendPort.value.trim(),
+      computerUsePort: cfgEls.computerUsePort.value.trim() };
+  }
+
+  // Server state updates touch only the header bar (atomic).
+  function applyServer(data) {
+    serverStatus = data.status ?? "stopped";
+    serverDotEl.className = "server-dot status-" + serverStatus;
+    const labels = { stopped: "Server: stopped",
+      starting: "Server: starting\u2026",
+      running: "Server: running" + (data.pid ? " (pid " + data.pid + ")" : ""),
+      external: "Server: running (external)",
+      stopping: "Server: stopping\u2026",
+      error: "Server: error" };
+    serverLabelEl.textContent = labels[serverStatus] ?? serverStatus;
+    const own = serverStatus === "running"
+      || serverStatus === "starting";
+    serverBtnEl.textContent = own ? "Stop server" : "Start server";
+    serverBtnEl.disabled = serverStatus === "external"
+      || serverStatus === "stopping";
+    serverBtnEl.title = serverStatus === "external"
+      ? "Started outside the panel; stop it where it was started"
+      : "";
+    if (data.config && document.activeElement?.tagName !== "INPUT") {
+      cfgEls.computerUse.checked = data.config.computerUse !== false;
+      cfgEls.logPath.value = data.config.logPath ?? "";
+      cfgEls.port.value = data.config.port ?? "";
+      cfgEls.extendPort.value = data.config.extendPort ?? "";
+      cfgEls.computerUsePort.value = data.config.computerUsePort ?? "";
+    }
+    serverDetailEl.textContent = data.detail ?? "";
+    const log = (data.log ?? []).join("\n");
+    serverLogEl.hidden = !log;
+    if (serverLogEl.textContent !== log) serverLogEl.textContent = log;
+  }
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -72,7 +141,8 @@
   }
 
   function rowHtml(row, now) {
-    const expanded = expandedRows.has(row.id);
+    const expanded = expandedRows.has(row.id)
+      || (row.type === "subagent" && !expandedRows.has("!" + row.id));
     const target = row.target
       ? `<button class="target" data-open="${esc(row.id)}">${
           esc(row.target.kind === "file"
@@ -112,7 +182,8 @@
     const sig = rowSig(row);
     if (rec.sig !== sig) {
       rec.sig = sig;
-      rec.el.className = `row status-${row.status}`;
+      rec.el.className = `row status-${row.status} type-${row.type}`
+        + (row.parentId ? " nested" : "");
       rec.el.dataset.row = row.id;
       rec.el.innerHTML = rowHtml(row, now);
       rec.durationEl = rec.el.querySelector(".duration");
@@ -122,7 +193,7 @@
 
   function stageSig(stage) {
     return JSON.stringify([stage.status, stage.title,
-      stage.startedAt, stage.endedAt,
+      stage.detail, stage.startedAt, stage.endedAt,
       collapsedStages.has(stage.id)]);
   }
 
@@ -136,6 +207,7 @@
           <span class="stage-title"></span>
           <span class="duration"></span>
         </button>
+        <p class="stage-detail" hidden></p>
         <div class="rows"></div>
         <p class="empty stage-empty">\u2026</p>`;
       rec = { el, sig: null,
@@ -143,6 +215,7 @@
         titleEl: el.querySelector(".stage-title"),
         durationEl: el.querySelector(".duration"),
         rowsEl: el.querySelector(".rows"),
+        detailEl: el.querySelector(".stage-detail"),
         emptyEl: el.querySelector(".stage-empty") };
       stageEls.set(stage.id, rec);
     }
@@ -153,6 +226,8 @@
       rec.el.className = `stage status-${stage.status}`;
       rec.caretEl.textContent = collapsed ? "\u25B8" : "\u25BE";
       rec.titleEl.textContent = stage.title ?? "";
+      rec.detailEl.hidden = collapsed || !stage.detail;
+      rec.detailEl.textContent = stage.detail ?? "";
       rec.durationEl.textContent = duration(stage, now);
       rec.rowsEl.hidden = collapsed;
       rec.emptyEl.hidden = collapsed || rec.rowsEl.children.length > 0;
@@ -180,6 +255,8 @@
       rec.el.className = `check status-${stage.status}`;
       rec.iconEl.textContent = STATUS_ICON[stage.status] ?? "\u2022";
       rec.titleEl.textContent = stage.title ?? "";
+      rec.detailEl.hidden = collapsed || !stage.detail;
+      rec.detailEl.textContent = stage.detail ?? "";
       rec.durationEl.textContent = duration(stage, now);
     }
     return rec.el;
@@ -323,6 +400,19 @@
   }
 
   app.addEventListener("click", (event) => {
+    if (event.target.closest("[data-server-toggle]")) {
+      if (!host) return;
+      if (serverStatus === "running" || serverStatus === "starting") {
+        host.postMessage({ type: "serverStop" });
+      } else {
+        host.postMessage({ type: "serverStart", config: readConfig() });
+      }
+      return;
+    }
+    if (event.target.closest("[data-server-cfg]")) {
+      serverConfigEl.hidden = !serverConfigEl.hidden;
+      return;
+    }
     const stageBtn = event.target.closest("[data-toggle-stage]");
     if (stageBtn) {
       const id = stageBtn.dataset.toggleStage;
@@ -355,9 +445,15 @@
     }
   });
 
+  serverConfigEl.addEventListener("change", () => {
+    if (host) host.postMessage(
+      { type: "serverConfig", config: readConfig() });
+  });
+
   window.addEventListener("message", (event) => {
     if (event.data?.type === "snapshot") applySnapshot(event.data);
     else if (event.data?.type === "delta") applyDelta(event.data);
+    else if (event.data?.type === "server") applyServer(event.data);
   });
 
   reconcile();

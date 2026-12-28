@@ -1,4 +1,4 @@
-# Muse Panel (0.3.0)
+# Muse Panel (0.5.0)
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
@@ -41,12 +41,26 @@ Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, Void and Qoder
 panel. Use `--dry-run` to preview, or
 `--extensions-dir <path>` for a non-default extensions directory.
 
-Then restart the editor. The panel is free to live anywhere: in
-Antigravity IDE it appears inside the agent panel on the right
-(that panel is a built-in container, not a standard secondary
-side bar, so the view is contributed into it directly), and the
-**Muse** icon is also in the activity bar, the secondary side
-bar and the bottom panel. The view can be dragged between
-containers like any other, and all open copies stay in sync. Inside Antigravity's own chat the markdown checklist
+Then restart the editor and press **Start server** in the
+panel: the plugin runtime is bundled inside the extension, so
+`serve-extend` runs as its child process with no command line.
+Open the gear first to set your config (computer-use on/off,
+log path, ports); it is saved and applied at start. Stop only
+stops the server the panel started -- a server already running
+from the command line is reported as external and left alone.
+The command-line path stays for OpenCode, which has a plugin
+but no extension; the button is additive.
+
+In Antigravity IDE the panel lives in
+the secondary side bar on the right, beside Antigravity's agent
+panel -- the same placement pattern the Claude extension uses,
+so the two coexist and switch instead of one replacing the
+other. (Contributing into Antigravity's internal agent
+container is not possible: the editor reports that container
+does not exist for extensions.) On editors older than 1.106,
+which lack a secondary side bar, the **Muse** icon falls back
+to the activity bar. It is also in the bottom panel, the view
+can be dragged between containers like any other, and all open
+copies stay in sync. Inside Antigravity's own chat the markdown checklist
 remains the fallback; this panel is the native-grade surface
 beside it.

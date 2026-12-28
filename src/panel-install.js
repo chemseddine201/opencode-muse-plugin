@@ -197,8 +197,34 @@ const xmlEscape = (s) => String(s)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;")
   .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+/**
+ * Plugin runtime bundled inside the extension (plugin/), so the
+ * panel's Start button can run serve-extend with no command line
+ * and no separate checkout. The CLI path remains for OpenCode.
+ */
+export function pluginRuntimeFiles(root = PACKAGE_ROOT) {
+  const out = [];
+  const add = (rel) => {
+    const full = join(root, rel);
+    if (existsSync(full)) out.push({ full, rel: "plugin/" + rel });
+  };
+  add("package.json");
+  add("bin/opencode-muse-plugin.js");
+  for (const dir of ["src", "server"]) {
+    const abs = join(root, dir);
+    if (!existsSync(abs)) continue;
+    for (const name of readdirSync(abs).sort()) {
+      if (name.endsWith(".js") || name === "package.json") {
+        add(dir + "/" + name);
+      }
+    }
+  }
+  return out;
+}
+
 /** Package panel-extension/ as a .vsix the editor CLI accepts. */
-export function buildVsix(sourceDir, manifest, outPath) {
+export function buildVsix(sourceDir, manifest, outPath,
+  root = PACKAGE_ROOT) {
   const engine = manifest.engines?.vscode ?? "^1.85.0";
   const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
@@ -235,6 +261,9 @@ export function buildVsix(sourceDir, manifest, outPath) {
     { name: "[Content_Types].xml", data: Buffer.from(contentTypes) },
     { name: "extension.vsixmanifest", data: Buffer.from(vsixManifest) },
     ...listFiles(sourceDir).map(({ full, rel }) => ({
+      name: `extension/${rel}`, data: readFileSync(full),
+    })),
+    ...pluginRuntimeFiles(root).map(({ full, rel }) => ({
       name: `extension/${rel}`, data: readFileSync(full),
     })),
   ];
@@ -300,6 +329,11 @@ function copyInstall({ sourceDir, extensionsDir, manifest, folder, log, now }) {
     log(`Previous install backed up to ${backupPath}`);
   }
   cpSync(sourceDir, target, { recursive: true });
+  for (const { full, rel } of pluginRuntimeFiles()) {
+    const dest = join(target, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(full, dest);
+  }
   if (!existsSync(join(target, "package.json"))
       || !existsSync(join(target, "extension.js"))) {
     throw new Error(`Install verification failed: ${target} is incomplete.`);
@@ -396,9 +430,11 @@ export function installPanel(options = {}) {
       extensionsDir: editor.extensionsDir, ...result });
   }
   log("Restart the editor, then open the Muse icon. In Antigravity "
-    + "the panel sits inside the agent panel on the right; it is "
-    + "also in the activity bar, the secondary side bar and the "
-    + "bottom panel -- drag it wherever you like.");
+    + "the panel lives in the secondary side bar on the right, "
+    + "beside Antigravity's agent panel; it is also in the "
+    + "bottom panel -- drag it wherever you like. The server is "
+    + "included: press Start server in the panel (config first "
+    + "via the gear), no command line needed.");
   const first = installs[0];
   return { sourceDir, extensionsDir: first.extensionsDir,
     target: first.target, backupPath: first.backupPath,

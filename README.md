@@ -565,7 +565,7 @@ terminal** so you always see what ran. If the token may have leaked,
 rotate it and restart. If you do not need machine access, do not run
 it at all — that is the safest option.
 
-## Muse Panel extension (0.1.0, unreleased)
+## Muse Panel extension (0.5.0, unreleased)
 
 Antigravity-style progress surface for Muse Desktop: a sidebar
 webview (`panel-extension/`) renders each turn as stages with
