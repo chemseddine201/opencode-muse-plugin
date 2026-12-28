@@ -162,7 +162,7 @@
       rec.caretEl.textContent = open ? "\u25be" : "\u25b8";
       // Hierarchy indent; capped visually so deep nesting keeps
       // the label readable, depth itself is unlimited.
-      const indent = Math.min(item.depth ?? 0, 8) * 14;
+      const indent = Math.min(item.depth ?? 0, 6) * 10;
       rec.el.style.marginLeft = `${indent}px`;
       rec.el.style.width = `calc(100% - ${indent}px)`;
       // Detail directly under this item, inline. Closed items
