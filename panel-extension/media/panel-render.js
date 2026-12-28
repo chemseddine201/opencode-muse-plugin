@@ -202,7 +202,7 @@
     : turn?.status === "error" ? "Failed"
     : turn?.status === "canceled" ? "Canceled" : "In Progress";
 
-  const GENERIC = /^(working|muse is working|muse|done|not working|final report|sending your request to muse|muse received the request|muse is writing the reply|started \d+ subagents?)[.!]?$/i;
+  const GENERIC = /^(working|muse is working|muse|done|not working|final report|sending your request to muse|muse received the request|muse is writing the reply|started \d+ subagents?|online|is working|is responding|is thinking)[.!]?$/i;
   function turnTitle(turn, rows, tabTitle) {
     if (tabTitle && !GENERIC.test(tabTitle.trim())) return tabTitle;
     for (const r of rows ?? []) {
@@ -241,7 +241,8 @@
         items.push({ id: `launch:${row.id}`, kind: "launched",
           label: launchedLabel(row), status: row.status, row,
           startedAt: row.startedAt });
-      } else if (!row.parentId) {
+      } else if (!row.parentId
+          && !GENERIC.test(String(row.title ?? "").trim())) {
         items.push({ id: `row:${row.id}`, kind: "step",
           label: row.title ?? "", status: row.status, row,
           startedAt: row.startedAt });
