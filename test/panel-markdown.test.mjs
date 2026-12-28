@@ -10,7 +10,7 @@ import { panelSourceDir } from "../src/panel-install.js";
 
 function load() {
   const win = {};
-  for (const file of ["panel-markdown.js", "panel-render.js"]) {
+  for (const file of ["panel-markdown.js", "panel-calls.js", "panel-render.js"]) {
     vm.runInNewContext(readFileSync(
       join(panelSourceDir(), "media", file), "utf8"),
     { window: win });
@@ -118,4 +118,61 @@ test("markdown: local file links and code paths open in editor", () => {
   assert.match(html, /<code>npm test<\/code>/);
   assert.equal(md.fileRef("https://example.com/a.js"), null);
   assert.equal(md.fileRef("just words"), null);
+});
+
+test("prompt: agent tags hidden, only the user's text renders", () => {
+  const win = load();
+  const R = win.MusePanelRender;
+  const raw = "<USER_REQUEST>\nFix src/panel.js please\n</USER_REQUEST>\n"
+    + "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-28\n"
+    + "open documents: g:\\xampp\\a.php (LANGUAGE_UNSPECIFIED)\n"
+    + "</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel x\n"
+    + "</USER_SETTINGS_CHANGE>";
+  assert.equal(R.cleanPrompt(raw), "Fix src/panel.js please");
+  const items = R.sidebarItems(
+    { status: "done", prompt: raw, startedAt: 0, endedAt: 1 }, []);
+  assert.equal(items[0].detail, "Fix src/panel.js please");
+  const html = R.detailHtml(items[0], { inline: true });
+  assert.doesNotMatch(html, /USER_REQUEST|ADDITIONAL_METADATA|LANGUAGE/);
+  assert.match(html, /data-md-file="src\/panel\.js"/);
+  assert.equal(R.cleanPrompt("plain text"), "plain text");
+});
+
+test("markdown: plain-text file paths become open-file links", () => {
+  const { MusePanelMarkdown: md } = load();
+  const html = md.mdHtml(
+    "Open panel-extension/media/panel.js:42 and D:\\work\\a.php, "
+    + "see package.json. Version 0.8.5 and/or words stay text.");
+  assert.match(html,
+    /data-md-file="panel-extension\/media\/panel\.js" data-md-line="42"/);
+  assert.match(html, /data-md-file="D:\\work\\a\.php"/);
+  assert.match(html, /data-md-file="package\.json"/);
+  assert.doesNotMatch(html, /data-md-file="0\.8/);
+  assert.doesNotMatch(html, /data-md-file="and/);
+});
+
+test("final response: tool_calls JSON renders readable entries", () => {
+  const win = load();
+  const R = win.MusePanelRender;
+  const body = JSON.stringify({ type: "tool_calls", calls: [
+    { name: "update_focus", input: { steps: [
+      { step: "Inventory src", status: "in_progress" },
+      { step: "Report", status: "pending" } ] } },
+    { name: "invoke_subagent", input: {
+      Role: "Src Inventory Auditor", Prompt: "Audit **src/** now" } },
+    { name: "read_file", input: { path: "src/panel-events.js" } },
+  ] });
+  const html = R.detailHtml({ kind: "completed",
+    detailTitle: "Final response", startedAt: 0, detail: body },
+    { inline: true });
+  assert.match(html, /call-name">update_focus</);
+  assert.match(html, /Inventory src/);
+  assert.match(html, /call-name">invoke_subagent</);
+  assert.match(html, /Src Inventory Auditor/);
+  assert.match(html, /<strong>src\/<\/strong>/);
+  assert.match(html, /data-md-file="src\/panel-events\.js"/);
+  assert.doesNotMatch(html, /"type":\s*"tool_calls"/);
+  assert.doesNotMatch(html, /\{&quot;/);
+  assert.equal(R.toolCallsHtml('{"hello":1}'), "");
+  assert.equal(R.toolCallsHtml("plain"), "");
 });

@@ -189,7 +189,7 @@ test("webview row builder shows who, task, specifics and full message", () => {
     agent: "main", status: "done", title: "Ran npm test",
     specs: { command: "npm test" },
     detail: "npm test\nall passed" }, 0, true);
-  assert.match(open, /<pre class="detail">npm test\nall passed<\/pre>/,
+  assert.match(open, /<div class="detail md">npm test\nall passed<\/div>/,
     "terminal output in the collapse when the source sent it");
   assert.equal(R.nowText([{ title: "A", status: "done" },
     { title: "B", status: "running" }]), "Now: B \u00b7 2 steps");

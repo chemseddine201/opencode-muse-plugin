@@ -106,7 +106,7 @@ function loadPanel() {
     addEventListener(type, fn) { this.listeners[type] = fn; } };
   const ctx = { window: win, document, console,
     setInterval: () => 1, clearInterval: () => {} };
-  for (const file of ["panel-markdown.js", "panel-render.js"]) {
+  for (const file of ["panel-markdown.js", "panel-calls.js", "panel-render.js"]) {
     vm.runInNewContext(readFileSync(join(panelSourceDir(),
       "media", file), "utf8"), ctx);
   }
