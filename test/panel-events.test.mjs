@@ -12,22 +12,40 @@ function mapper() {
   return createPanelMapper({ turnId: "turn-test", now: () => (t += 1000) });
 }
 
-test("commentary opens stages; previous stage closes done", () => {
+test("timeline: prompt, work segment, comment entry, order", () => {
   const m = mapper();
-  const start = m.turnStart();
+  const start = m.turnStart("Fix the panel token=supersecretvalue");
+  assert.equal(start.length, 1);
   assert.equal(start[0].kind, "turn");
-  assert.equal(start[1].kind, "stage");
+  assert.match(start[0].prompt, /Fix the panel/);
+  assert.doesNotMatch(start[0].prompt, /supersecretvalue/);
+  const work = m.push({ kind: "watch",
+    text: "Reading — Analyzed `src/a.js#L1` · tool: read" });
+  const stage = work.find((e) => e.kind === "stage");
+  assert.ok(stage && stage.status === "running");
   const evs = m.push({ kind: "commentary", text: "Checking the workspace" });
-  assert.ok(evs.some((e) => e.kind === "stage" && e.status === "done"));
-  assert.ok(evs.some((e) => e.kind === "stage"
-    && e.title === "Checking the workspace" && e.status === "running"));
+  assert.ok(evs.some((e) => e.kind === "stage" && e.status === "done"
+    && e.id === stage.id), "commentary closes the work segment");
+  const comment = evs.find((e) => e.entry === "comment");
+  assert.equal(comment.detail, "Checking the workspace");
+  assert.equal(comment.stageId, null);
+  assert.ok(comment.order > stage.order, "timeline order increases");
+  // Same commentary again is not a second entry.
+  assert.equal(m.push({ kind: "commentary",
+    text: "Checking the workspace" }).length, 0);
+  // Next action opens a fresh work segment after the comment.
+  const next = m.push({ kind: "watch", text: "Ran checks — command: `npm test`" });
+  const stage2 = next.find((e) => e.kind === "stage");
+  assert.ok(stage2 && stage2.id !== stage.id
+    && stage2.order > comment.order);
 });
 
 test("file detail becomes Analyzed row with clickable target", () => {
   const m = mapper();
   m.turnStart();
-  const [row] = m.push({ kind: "presentation",
-    text: "Checking files — Analyzed `src/progress.js#L12` · tool: read" });
+  const row = m.push({ kind: "presentation",
+    text: "Checking files — Analyzed `src/progress.js#L12` · tool: read" })
+    .find((e) => e.kind === "row");
   assert.equal(row.type, "view_file");
   assert.equal(row.title, "Analyzed src/progress.js #L12");
   assert.deepEqual(row.target,
@@ -38,8 +56,9 @@ test("file detail becomes Analyzed row with clickable target", () => {
 test("command and query rows carry type and title", () => {
   const m = mapper();
   m.turnStart();
-  const [cmd] = m.push({ kind: "watch",
-    text: "Running tests — command: `npm test`" });
+  const cmd = m.push({ kind: "watch",
+    text: "Running tests — command: `npm test`" })
+    .find((e) => e.kind === "row");
   assert.equal(cmd.type, "run_command");
   assert.equal(cmd.title, "Ran npm test");
   assert.equal(cmd.status, "running");
@@ -54,8 +73,10 @@ test("command and query rows carry type and title", () => {
 test("subagent status changes update the same row id", () => {
   const m = mapper();
   m.turnStart();
-  const [a] = m.push({ kind: "subagent", text: "worker-1: running" });
-  const [b] = m.push({ kind: "subagent", text: "worker-1: completed" });
+  const a = m.push({ kind: "subagent", text: "worker-1: running" })
+    .find((e) => e.kind === "row");
+  const b = m.push({ kind: "subagent", text: "worker-1: completed" })
+    .find((e) => e.kind === "row");
   assert.equal(a.id, b.id);
   assert.equal(a.type, "subagent");
   assert.equal(b.status, "done");
@@ -64,12 +85,16 @@ test("subagent status changes update the same row id", () => {
 
 test("finish closes stage, adds final report row and done turn", () => {
   const m = mapper();
-  m.turnStart();
-  m.push({ kind: "commentary", text: "Working" });
+  m.turnStart("Do it");
+  m.push({ kind: "watch", text: "Reading — Analyzed `src/a.js`" });
   const evs = m.finish("All done. token=supersecretvalue");
   assert.ok(evs.some((e) => e.kind === "stage" && e.status === "done"));
   const report = evs.find((e) => e.type === "planner");
   assert.equal(report.title, "Final report");
+  assert.equal(report.entry, "final");
+  assert.equal(report.stageId, null);
+  assert.equal(evs.at(-1).prompt, "Do it",
+    "done turn keeps the prompt for the user bubble");
   assert.doesNotMatch(report.detail, /supersecretvalue/);
   assert.equal(evs.at(-1).kind, "turn");
   assert.equal(evs.at(-1).status, "done");
@@ -123,7 +148,7 @@ test("panel disabled by env is a pure pass-through", () => {
   turn.close(new Error("y"));
 });
 
-test("subagent row: identity, task, detail, under current step", () => {
+test("subagent row: identity, task, detail, timeline entry", () => {
   const m = mapper();
   m.turnStart();
   m.push({ kind: "commentary", text: "Searching both engines" });
@@ -134,7 +159,8 @@ test("subagent row: identity, task, detail, under current step", () => {
   assert.match(row.title, /Subagent: worker-1/);
   assert.match(row.title, /Search Google for dotMix/);
   assert.match(row.detail, /query: dotMix JavaScript framework/);
-  assert.equal(row.stageId, "stage-2");
+  assert.equal(row.stageId, null,
+    "Started-worker entry stands on the timeline, not in a segment");
   // History-enriched update upgrades detail, never downgrades.
   const out2 = m.push({ kind: "action",
     text: "Reading \u2014 tool: read \u00b7 Analyzed `src/a.js`" });

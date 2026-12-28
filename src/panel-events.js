@@ -6,10 +6,11 @@
 // are adopted; all code here is ours.
 //
 // Contract (one JSON object per line on the panel bus):
-//   { v:1, kind:"turn",  turnId, status, startedAt, endedAt? }
-//   { v:1, kind:"stage", turnId, id, title, status, detail?,
-//     startedAt, endedAt? }
+//   { v:1, kind:"turn",  turnId, status, prompt?, startedAt, endedAt? }
+//   { v:1, kind:"stage", turnId, id, title, status, order,
+//     startedAt, endedAt? }   (one "Worked for Xs" work segment)
 //   { v:1, kind:"row",   turnId, id, stageId, type, status, title,
+//     order, entry? ("comment" | "final" timeline entries),
 //     agent, parentId?, task?, parentAgent?,
 //     target?: {kind:"file", path, line?} | {kind:"url", url},
 //     specs?: {tool?, files?:[{path,line?}], moreFiles?, command?,
@@ -50,8 +51,13 @@ function sameAction(row, oneLine) {
 
 /**
  * Stateful per-turn mapper: progress events in, panel events out.
- * Main-agent commentary opens a step (the previous step closes
- * done). Each agent keeps its own running action: a new action of
+ * Timeline model (Antigravity-style): the user prompt, then work
+ * segments ("Worked for Xs") holding the actions, main-agent
+ * commentary as its own timeline entry between segments, every
+ * subagent as a "Started <name>" entry with its own collapse, and
+ * the final report last. `order` is creation order, so a snapshot
+ * (stages and rows sent separately) rebuilds the same timeline.
+ * Each agent keeps its own running action: a new action of
  * an agent closes only that agent's previous running action, never
  * another agent's. A later, richer version of the same action
  * updates its row; a repeated but different action gets a new row.
@@ -59,6 +65,9 @@ function sameAction(row, oneLine) {
 export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   let stageSeq = 0;
   let rowSeq = 0;
+  let orderSeq = 0;
+  let turnStartedAt = null;
+  let turnPrompt = "";
   let stage = null;
   const running = new Map(); // agent key -> running action row
   const agentRows = new Map(); // agent key -> subagent row
@@ -94,19 +103,16 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
     out.push({ ...stage, status, endedAt: now() });
     stage = null;
   };
-  const openStage = (out, title) => {
+  const openStage = (out) => {
     closeStage(out);
     stageSeq++;
-    const full = cleanDetail(title);
-    const short = clean(title);
     stage = { v: 1, kind: "stage", turnId, id: `stage-${stageSeq}`,
-      title: short || "Working", status: "running",
-      // The step carries its own full message under its title.
-      ...(full && full !== short ? { detail: full } : {}),
+      title: "Working", status: "running", order: ++orderSeq,
       startedAt: now() };
     out.push({ ...stage });
     return stage;
   };
+  const ensureStage = (out) => stage ?? openStage(out);
 
   /** The one row standing for a subagent, created on first sight. */
   const ensureAgentRow = (out, name, parentName, depth = 0) => {
@@ -119,7 +125,8 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
       parentId = ensureAgentRow(out, parentName, null, depth + 1).id;
     }
     const row = { v: 1, kind: "row", turnId, id: nextId(),
-      stageId: stage.id, type: "subagent", status: "running",
+      stageId: stage?.id ?? null, type: "subagent", status: "running",
+      order: ++orderSeq,
       agent: name, ...(parentId ? { parentId, parentAgent: parentName } : {}),
       title: `Subagent: ${name}`,
       detail: `Subagent ${name} is working; its task has not been reported yet.`,
@@ -138,10 +145,11 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
     const status = inferStatus(oneLine, "subagent");
     if (!label) {
       // Count-only line ("2 subagents running"): one row, in place.
+      ensureStage(out);
       const prior = byKey.get("subagent-count");
       const row = { ...(prior ?? { v: 1, kind: "row", turnId,
         id: nextId(), stageId: stage.id, type: "subagent",
-        agent: "main", startedAt: now() }),
+        agent: "main", order: ++orderSeq, startedAt: now() }),
       status, title: oneLine, detail: text,
       endedAt: status === "running" ? undefined : now() };
       store("subagent-count", row);
@@ -173,6 +181,7 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   /** One action (or a subagent's own message) as a row. */
   const actionRow = (out, ev, kind, text, oneLine, agent) => {
     const akey = agent === "main" ? "main" : agentKey(agent);
+    if (agent === "main") ensureStage(out);
     const parent = agent === "main" ? null
       : ensureAgentRow(out, agent, ev?.parentAgent);
     const t = extractTargets(oneLine);
@@ -213,7 +222,8 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
     }
     closeRunning(out, akey);
     const row = { v: 1, kind: "row", turnId, id: nextId(),
-      stageId: parent?.stageId ?? stage.id, type, status, title, agent,
+      stageId: parent?.stageId ?? stage?.id ?? null, type, status,
+      title, agent, order: ++orderSeq,
       ...(parent ? { parentId: parent.id } : {}),
       startedAt: now(),
       ...(status === "running" ? {} : { endedAt: now() }),
@@ -238,16 +248,18 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
   };
   const lastRow = (out, type, status, title, text) => {
     out.push({ v: 1, kind: "row", turnId, id: nextId(),
-      stageId: `stage-${stageSeq || 1}`, type, agent: "main",
+      stageId: null, type, agent: "main", entry: "final",
+      order: ++orderSeq,
       status, title, detail: text, startedAt: now(), endedAt: now() });
   };
 
   return {
-    turnStart(title = "Working") {
-      const out = [{ v: 1, kind: "turn", turnId, status: "running",
-        startedAt: now() }];
-      openStage(out, title);
-      return out;
+    turnStart(prompt = "") {
+      turnPrompt = cleanDetail(redactSecrets(prompt));
+      turnStartedAt = now();
+      return [{ v: 1, kind: "turn", turnId, status: "running",
+        ...(turnPrompt ? { prompt: turnPrompt } : {}),
+        startedAt: turnStartedAt }];
     },
     push(ev) {
       const out = [];
@@ -260,17 +272,23 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
         const agent = typeof ev === "object" && ev?.agent
           ? String(ev.agent) : "main";
         if (kind === "commentary" && agent === "main") {
-          // Generic heartbeat lines never open a stage of their own:
-          // one "Working" heading, stages carry the real task names.
+          // Generic heartbeat lines are not timeline entries.
           if (/^(muse is working|working|muse is thinking)[.!]?$/i
               .test(clean(raw))) return out;
-          if (stage && stage.title.toLowerCase() === clean(raw).toLowerCase()) {
-            return out;
-          }
-          openStage(out, raw);
+          if (byKey.get("last-comment")?.message === oneLine) return out;
+          // Commentary closes the current work segment and stands
+          // as its own entry, like Antigravity's comments between
+          // "Worked for Xs" collapses.
+          closeStage(out);
+          const row = { v: 1, kind: "row", turnId, id: nextId(),
+            stageId: null, type: "planner", agent: "main",
+            entry: "comment", order: ++orderSeq, status: "done",
+            title: clean(oneLine), detail: text, message: oneLine,
+            startedAt: now(), endedAt: now() };
+          byKey.set("last-comment", row);
+          emit(out, row);
           return out;
         }
-        if (!stage) openStage(out, "Working");
         if (kind === "subagent") subagentUpdate(out, ev, text, oneLine);
         else actionRow(out, ev, kind, text, oneLine, agent);
       } catch { /* mapping never breaks a turn */ }
@@ -283,7 +301,8 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
       const text = cleanDetail(redactSecrets(finalText));
       if (text) lastRow(out, "planner", "done", "Final report", text);
       out.push({ v: 1, kind: "turn", turnId, status: "done",
-        endedAt: now() });
+        ...(turnPrompt ? { prompt: turnPrompt } : {}),
+        startedAt: turnStartedAt, endedAt: now() });
       return out;
     },
     /** A reply that arrived after the turn closed (late window). */
@@ -300,7 +319,8 @@ export function createPanelMapper({ turnId, now = () => Date.now() } = {}) {
       const text = cleanDetail(redactSecrets(message));
       if (text) lastRow(out, "error", "error", "Turn failed", text);
       out.push({ v: 1, kind: "turn", turnId, status: "error",
-        endedAt: now() });
+        ...(turnPrompt ? { prompt: turnPrompt } : {}),
+        startedAt: turnStartedAt, endedAt: now() });
       return out;
     },
   };

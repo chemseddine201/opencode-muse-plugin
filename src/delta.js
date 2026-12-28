@@ -123,6 +123,26 @@ export function planDelta({ key, prompt, tools, toolCallsEnabled = true, enabled
   return plan;
 }
 
+/**
+ * The user's own last message (text parts only), for the panel
+ * timeline. Only when the newest entry is a user message: a
+ * tool-result continuation has no new user bubble. Never the
+ * serialized snapshot. Returns "" when there is none.
+ */
+export function lastUserText(prompt) {
+  const messages = Array.isArray(prompt) ? prompt : [];
+  const last = [...messages].reverse()
+    .find((m) => m && m.role && m.role !== "system");
+  if (!last || last.role !== "user") return "";
+  if (typeof last.content === "string") return last.content.trim();
+  const parts = Array.isArray(last.content) ? last.content : [];
+  return parts
+    .filter((part) => part && (part.type === "text"
+      || typeof part === "string"))
+    .map((part) => (typeof part === "string" ? part : part.text ?? ""))
+    .join("\n").trim();
+}
+
 /** Serialize sends per thread key; a queued turn still honors its abort. */
 export function runExclusive(key, fn) {
   const prior = queues.get(key) ?? Promise.resolve();
@@ -172,7 +192,9 @@ export async function sendWithDelta({
       const plan = planDelta({ key, prompt, tools,
         toolCallsEnabled: opts.toolCallsEnabled, enabled: opts.deltaEnabled });
       const promptText = build(plan);
-      const { text } = await sendToMuse(promptText, providerOptions, abortSignal, onProgress);
+      const { text } = await sendToMuse(promptText,
+        { ...providerOptions, panelPrompt: lastUserText(prompt) },
+        abortSignal, onProgress);
       plan.commit();
       return { text, promptText, mode: plan.mode };
     });
@@ -189,7 +211,8 @@ export async function sendWithDelta({
       prev: entry ? { hashes: entry.hashes, toolsHash: entry.toolsHash } : null });
     const promptText = build(plan);
     const { text } = await sendToMuse(promptText,
-      { ...providerOptions, threadId }, abortSignal, onProgress);
+      { ...providerOptions, threadId, panelPrompt: lastUserText(prompt) },
+      abortSignal, onProgress);
     store.commit({ entry, explicitId: conversationId, threadId,
       hashes: plan.hashes, toolsHash: plan.toolsHash, replyText: text });
     return { text, promptText, mode: plan.mode, threadId };

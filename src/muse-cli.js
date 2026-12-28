@@ -56,6 +56,8 @@ export function resolveOptions(options = {}, env = process.env) {
         && Number(pick("LATE_WINDOW_SECONDS")) >= 0
         ? Number(pick("LATE_WINDOW_SECONDS")) * 1000 : 600_000),
     onLateReply: options.onLateReply,
+    // Last user message text, for the panel timeline's user bubble.
+    panelPrompt: options.panelPrompt,
     // One side chat per editor chat (conversations.js), unless a fixed
     // thread or the main chat is configured.
     chatPerConversation: options.chatPerConversation

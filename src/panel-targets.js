@@ -69,9 +69,10 @@ export function extractTargets(text) {
   const bareUrl = text.match(/https?:\/\/[^\s)\]]+/);
   const files = [];
   for (const m of analyzedAll) {
-    const lineMatch = m[1].match(/^(.*?)#L(\d+)$/);
+    const lineMatch = m[1].match(/^(.*?)#L(\d+)(?:-(\d+))?$/);
     const file = lineMatch
-      ? { path: lineMatch[1], line: Number(lineMatch[2]) }
+      ? { path: lineMatch[1], line: Number(lineMatch[2]),
+          ...(lineMatch[3] ? { lineEnd: Number(lineMatch[3]) } : {}) }
       : { path: m[1] };
     if (!files.some((f) => f.path === file.path && f.line === file.line)) {
       files.push(file);
@@ -128,7 +129,8 @@ export function buildTitle(text, type, t) {
   const extra = (t.files?.length ?? 0) - 1 + (t.moreFiles ?? 0);
   const others = extra > 0 ? ` (+${extra} more)` : "";
   if (type === "view_file" && t.path) {
-    return `Analyzed ${t.path}${t.line ? ` #L${t.line}` : ""}${others}`;
+    const range = t.files?.[0]?.lineEnd ? `-${t.files[0].lineEnd}` : "";
+    return `Analyzed ${t.path}${t.line ? ` #L${t.line}${range}` : ""}${others}`;
   }
   if (type === "edit_file" && t.path) return `Edited ${t.path}${others}`;
   if (type === "run_command" && t.command) return clean(`Ran ${t.command}`);

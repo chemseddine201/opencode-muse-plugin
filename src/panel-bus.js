@@ -81,7 +81,7 @@ export function createPanelTurn(options = {}) {
     ...(ev && (e.kind === "row" || e.kind === "stage") ? { origin: originOf(ev) } : {}),
   }));
   rotateIfHuge(file);
-  publish(file, stamp(mapper.turnStart()));
+  publish(file, stamp(mapper.turnStart(options.panelPrompt ?? "")));
   return {
     wrap(onProgress) {
       return (ev) => {

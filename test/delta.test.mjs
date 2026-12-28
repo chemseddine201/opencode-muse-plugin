@@ -141,3 +141,17 @@ test("tool calls still work on a delta turn", async () => {
   assert.equal(res.finishReason.unified, "tool-calls");
   assert.equal(res.content[0].toolName, "read");
 });
+
+test("lastUserText: only a trailing user message, text parts only", async () => {
+  const { lastUserText } = await import("../src/delta.js");
+  assert.equal(lastUserText([
+    { role: "system", content: "sys" },
+    { role: "user", content: [{ type: "text", text: "Fix it" },
+      { type: "tool-result", output: "secret-ish" }] },
+  ]), "Fix it");
+  assert.equal(lastUserText([
+    { role: "user", content: "old" },
+    { role: "tool", content: "result" },
+  ]), "", "tool-result continuation has no new user bubble");
+  assert.equal(lastUserText([]), "");
+});
