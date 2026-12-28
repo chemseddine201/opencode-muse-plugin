@@ -13,6 +13,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(e.message);
     return 2;
   }
+  if (opts.logPath) process.env.OPENCODE_MUSE_PLUGIN_DEBUG_LOG = opts.logPath;
   if (opts.help || opts.command === "help") {
     console.log(HELP);
     return 0;

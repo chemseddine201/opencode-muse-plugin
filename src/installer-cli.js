@@ -26,7 +26,7 @@ export function museCliInstallCommand(platform = process.platform) {
 }
 
 export function parseArgs(argv) {
-  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null, computerUseArgs: [] };
+  const opts = { command: "install", dryRun: false, yes: false, configPath: null, pluginEntry: null, help: false, port: null, editors: null, withAntigravity: false, noAntigravity: false, extendAntigravity: false, extendPort: null, subagentsShape: false, host: null, rotateToken: false, computerUse: false, computerUseHost: null, computerUsePort: null, computerUseArgs: [], logPath: null };
   const args = [...argv];
   if (args[0] && !args[0].startsWith("-")) {
     opts.command = args.shift();
@@ -65,6 +65,8 @@ export function parseArgs(argv) {
     else if (a.startsWith("--computer-use-host=")) opts.computerUseHost = a.slice("--computer-use-host=".length);
     else if (a === "--computer-use-port") opts.computerUsePort = Number(args[++i]);
     else if (a.startsWith("--computer-use-port=")) opts.computerUsePort = Number(a.slice("--computer-use-port=".length));
+    else if (a === "--log") opts.logPath = args[++i] ?? null;
+    else if (a.startsWith("--log=")) opts.logPath = a.slice("--log=".length);
     else throw new Error(`Unknown argument: ${a} (try --help)`);
   }
   return opts;
@@ -148,6 +150,11 @@ Other commands:
                        uses --extend-antigravity. Accepts --port and
                        --extend-port. Prints safe request logs
                        (method/path/status/upstream/native count only).
+  --log <path>         With serve / serve-extend: append safe per-turn
+                       counters (watchSpawns, historyReads,
+                       collectedReplies, closedBy; numbers only, no
+                       tokens/bodies) to this file, so a turn can be
+                       diagnosed from a file, not terminal copy-paste.
   --computer-use       With serve / serve-extend ONLY: also start the
                        optional pc-agent command server IN THE SAME
                        process, so one command runs everything and

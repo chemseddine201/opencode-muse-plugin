@@ -7,6 +7,15 @@ export function debugLogPath(env = process.env) {
   return env.OPENCODE_MUSE_PLUGIN_DEBUG_LOG || env.CHEMSEDDINE201_DEBUG_LOG || env.ROMANOV_DEBUG_LOG || null;
 }
 
+/** Append one safe diagnostic line (counters only) to the log file. */
+export function logLine(line, env = process.env) {
+  const path = debugLogPath(env);
+  if (!path) return;
+  try {
+    appendFileSync(path, `${new Date().toISOString()} ${line}\n`);
+  } catch { /* diagnosis must never break a turn */ }
+}
+
 export function logRawReply({ source, rawText, parsed, promptText }, env = process.env) {
   const path = debugLogPath(env);
   if (!path) return;
