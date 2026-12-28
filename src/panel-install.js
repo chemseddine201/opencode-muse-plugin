@@ -395,9 +395,10 @@ export function installPanel(options = {}) {
     installs.push({ editor: editor.id,
       extensionsDir: editor.extensionsDir, ...result });
   }
-  log("Restart the editor, then open the Muse icon. The panel is "
-    + "available in the activity bar, the secondary side bar (beside "
-    + "Antigravity) and the bottom panel -- drag it wherever you like.");
+  log("Restart the editor, then open the Muse icon. In Antigravity "
+    + "the panel sits inside the agent panel on the right; it is "
+    + "also in the activity bar, the secondary side bar and the "
+    + "bottom panel -- drag it wherever you like.");
   const first = installs[0];
   return { sourceDir, extensionsDir: first.extensionsDir,
     target: first.target, backupPath: first.backupPath,

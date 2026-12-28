@@ -16,6 +16,10 @@
         "title": "Muse: Focus Progress Panel (Secondary Side Bar)"
       },
       {
+        "command": "muse.panel.agent.focus",
+        "title": "Muse: Focus Progress Panel (Antigravity Agent Panel)"
+      },
+      {
         "command": "muse.panel.bottom.focus",
         "title": "Muse: Focus Progress Panel (Bottom Panel)"
       },
@@ -35,9 +39,16 @@
       "title": "Muse Panel"
     },
     "views": {
-      "muse-sidebar": [
+      "antigravity.agentViewContainerId": [
         {
-          "id": "muse.panel",
+          "id": "muse.panel.agent",
+          "name": "Muse Progress",
+          "type": "webview"
+        }
+      ],
+      "muse-bottom": [
+        {
+          "id": "muse.panel.bottom",
           "name": "Muse Progress",
           "type": "webview"
         }
@@ -49,9 +60,9 @@
           "type": "webview"
         }
       ],
-      "muse-bottom": [
+      "muse-sidebar": [
         {
-          "id": "muse.panel.bottom",
+          "id": "muse.panel",
           "name": "Muse Progress",
           "type": "webview"
         }
@@ -65,23 +76,23 @@
           "title": "Muse"
         }
       ],
-      "secondarySidebar": [
-        {
-          "icon": "media/icon.svg",
-          "id": "muse-secondary",
-          "title": "Muse"
-        }
-      ],
       "panel": [
         {
           "icon": "media/icon.svg",
           "id": "muse-bottom",
           "title": "Muse"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "icon": "media/icon.svg",
+          "id": "muse-secondary",
+          "title": "Muse"
+        }
       ]
     }
   },
-  "description": "Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events. Place it anywhere: activity bar, secondary side bar (beside Antigravity), or bottom panel.",
+  "description": "Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events. Place it anywhere: inside the Antigravity agent panel on the right, the activity bar, the secondary side bar, or the bottom panel.",
   "displayName": "Muse Panel",
   "engines": {
     "vscode": "^1.85.0"
@@ -90,5 +101,5 @@
   "main": "./extension.js",
   "name": "muse-panel",
   "publisher": "chemseddine201",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

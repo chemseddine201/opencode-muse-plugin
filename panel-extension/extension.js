@@ -1,4 +1,4 @@
-// Muse Panel extension host (0.2.0).
+// Muse Panel extension host (0.3.0).
 // Watches the opencode-muse-plugin panel bus file with fs.watch
 // (event-driven, no polling), keeps the latest turn's stages/rows,
 // and forwards them to every open panel webview via postMessage — the
@@ -53,6 +53,8 @@ class PanelProvider {
     this.offset = 0;
     this.leftover = "";
     this.views = new Set();
+    this.sent = new Map(); // kind:id -> signature last broadcast
+    this.sentTurnId = null;
     this.watcher = null;
     this.file = eventsFile();
     this.readTail(true);
@@ -97,17 +99,58 @@ class PanelProvider {
     if (changed) this.post();
   }
 
+  // Broadcast only what changed since the last post (atomic
+  // updates end to end); a new turn resets every view. A view
+  // that just opened gets one full snapshot, then deltas.
   post() {
-    const message = snapshot(this.state);
+    const { turnId, turn, stages, rows } = this.state;
+    let message;
+    if (turnId !== this.sentTurnId) {
+      this.sent.clear();
+      this.sentTurnId = turnId;
+      message = { ...snapshot(this.state), turnId, reset: true };
+      for (const s of stages.values()) {
+        this.sent.set(`stage:${s.id}`, JSON.stringify(s));
+      }
+      for (const r of rows.values()) {
+        this.sent.set(`row:${r.id}`, JSON.stringify(r));
+      }
+      if (turn) this.sent.set("turn", JSON.stringify(turn));
+    } else {
+      const changed = (kind, items) => items.filter((item) => {
+        const sig = JSON.stringify(item);
+        if (this.sent.get(`${kind}:${item.id}`) === sig) return false;
+        this.sent.set(`${kind}:${item.id}`, sig);
+        return true;
+      });
+      const turnSig = turn ? JSON.stringify(turn) : null;
+      const turnChanged = turnSig !== this.sent.get("turn");
+      if (turnChanged) this.sent.set("turn", turnSig);
+      message = { type: "delta", turnId,
+        turn: turnChanged ? turn : null,
+        stages: changed("stage", [...stages.values()]),
+        rows: changed("row", [...rows.values()]) };
+      if (!message.turn && !message.stages.length
+          && !message.rows.length) return;
+    }
     for (const view of this.views) {
       try { view.webview.postMessage(message); }
       catch { this.views.delete(view); }
     }
   }
 
+  postSnapshot(view) {
+    try {
+      view.webview.postMessage(
+        { ...snapshot(this.state), turnId: this.state.turnId });
+    } catch { this.views.delete(view); }
+  }
+
   clear() {
     this.state = createState();
-    this.post();
+    this.sent.clear();
+    this.sentTurnId = null;
+    for (const view of this.views) this.postSnapshot(view);
   }
 
   resolveWebviewView(view) {
@@ -117,11 +160,11 @@ class PanelProvider {
       localResourceRoots: [host.Uri.joinPath(
         this.context.extensionUri, "media")] };
     view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage((msg) => this.onMessage(msg));
-    this.post();
+    view.webview.onDidReceiveMessage(
+      (msg) => this.onMessage(msg, view));
   }
 
-  async onMessage(msg) {
+  async onMessage(msg, view) {
     try {
       if (msg?.type === "openFile" && msg.path) {
         const doc = await host.workspace.openTextDocument(
@@ -135,8 +178,8 @@ class PanelProvider {
         }
       } else if (msg?.type === "openUrl" && /^https?:\/\//.test(msg.url)) {
         await host.env.openExternal(host.Uri.parse(msg.url));
-      } else if (msg?.type === "ready") {
-        this.post();
+      } else if (msg?.type === "ready" && view) {
+        this.postSnapshot(view);
       }
     } catch { /* target may not exist locally; panel stays usable */ }
   }
@@ -161,11 +204,15 @@ class PanelProvider {
 
 function activate(context) {
   const provider = new PanelProvider(context);
-  // Same provider on every surface (activity bar, secondary side
-  // bar beside Antigravity, bottom panel) so the panel is free to
-  // live wherever the user puts it; all open views stay in sync.
+  // Same provider on every surface so the panel is free to live
+  // wherever the user puts it; all open views stay in sync. The
+  // agent surface contributes the view directly into Antigravity's
+  // own agent container: its right-hand panel is that built-in
+  // container, not a standard secondary side bar, so a
+  // secondarySidebar container alone never appears there. Editors
+  // without that container simply have no such surface.
   const viewIds = ["muse.panel", "muse.panel.secondary",
-    "muse.panel.bottom"];
+    "muse.panel.bottom", "muse.panel.agent"];
   context.subscriptions.push(
     ...viewIds.map((id) => host.window.registerWebviewViewProvider(
       id, provider,
