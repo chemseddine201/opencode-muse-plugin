@@ -1,1 +1,94 @@
-{"activationEvents":["onStartupFinished"],"categories":["Other"],"contributes":{"commands":[{"command":"muse.panel.focus","title":"Muse: Focus Progress Panel"},{"command":"muse.panel.clear","title":"Muse: Clear Progress Panel"}],"configuration":{"properties":{"musePanel.eventsFile":{"default":"","description":"Path to panel-events.ndjson written by opencode-muse-plugin. Empty = ~/.config/opencode-muse-plugin/panel-events.ndjson","type":"string"}},"title":"Muse Panel"},"views":{"muse-sidebar":[{"id":"muse.panel","name":"Muse Progress","type":"webview"}]},"viewsContainers":{"activitybar":[{"icon":"media/icon.svg","id":"muse-sidebar","title":"Muse"}]}},"description":"Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events.","displayName":"Muse Panel","engines":{"vscode":"^1.85.0"},"license":"MIT","main":"./extension.js","name":"muse-panel","publisher":"chemseddine201","version":"0.1.0"}
+{
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "muse.panel.focus",
+        "title": "Muse: Focus Progress Panel"
+      },
+      {
+        "command": "muse.panel.secondary.focus",
+        "title": "Muse: Focus Progress Panel (Secondary Side Bar)"
+      },
+      {
+        "command": "muse.panel.bottom.focus",
+        "title": "Muse: Focus Progress Panel (Bottom Panel)"
+      },
+      {
+        "command": "muse.panel.clear",
+        "title": "Muse: Clear Progress Panel"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "musePanel.eventsFile": {
+          "default": "",
+          "description": "Path to panel-events.ndjson written by opencode-muse-plugin. Empty = ~/.config/opencode-muse-plugin/panel-events.ndjson",
+          "type": "string"
+        }
+      },
+      "title": "Muse Panel"
+    },
+    "views": {
+      "muse-sidebar": [
+        {
+          "id": "muse.panel",
+          "name": "Muse Progress",
+          "type": "webview"
+        }
+      ],
+      "muse-secondary": [
+        {
+          "id": "muse.panel.secondary",
+          "name": "Muse Progress",
+          "type": "webview"
+        }
+      ],
+      "muse-bottom": [
+        {
+          "id": "muse.panel.bottom",
+          "name": "Muse Progress",
+          "type": "webview"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "icon": "media/icon.svg",
+          "id": "muse-sidebar",
+          "title": "Muse"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "icon": "media/icon.svg",
+          "id": "muse-secondary",
+          "title": "Muse"
+        }
+      ],
+      "panel": [
+        {
+          "icon": "media/icon.svg",
+          "id": "muse-bottom",
+          "title": "Muse"
+        }
+      ]
+    }
+  },
+  "description": "Antigravity-style progress panel for Muse Desktop: stages, expandable action rows and clickable files, fed live by opencode-muse-plugin panel events. Place it anywhere: activity bar, secondary side bar (beside Antigravity), or bottom panel.",
+  "displayName": "Muse Panel",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "license": "MIT",
+  "main": "./extension.js",
+  "name": "muse-panel",
+  "publisher": "chemseddine201",
+  "version": "0.2.0"
+}

@@ -1,7 +1,7 @@
-// Muse Panel extension host (0.1.0).
+// Muse Panel extension host (0.2.0).
 // Watches the opencode-muse-plugin panel bus file with fs.watch
 // (event-driven, no polling), keeps the latest turn's stages/rows,
-// and forwards them to the sidebar webview via postMessage — the
+// and forwards them to every open panel webview via postMessage — the
 // same surface pattern Antigravity uses for its progress card.
 // All rendering code is ours; no Google code or assets.
 
@@ -52,7 +52,7 @@ class PanelProvider {
     this.state = createState();
     this.offset = 0;
     this.leftover = "";
-    this.view = null;
+    this.views = new Set();
     this.watcher = null;
     this.file = eventsFile();
     this.readTail(true);
@@ -98,7 +98,11 @@ class PanelProvider {
   }
 
   post() {
-    if (this.view) this.view.webview.postMessage(snapshot(this.state));
+    const message = snapshot(this.state);
+    for (const view of this.views) {
+      try { view.webview.postMessage(message); }
+      catch { this.views.delete(view); }
+    }
   }
 
   clear() {
@@ -107,7 +111,8 @@ class PanelProvider {
   }
 
   resolveWebviewView(view) {
-    this.view = view;
+    this.views.add(view);
+    view.onDidDispose(() => this.views.delete(view));
     view.webview.options = { enableScripts: true,
       localResourceRoots: [host.Uri.joinPath(
         this.context.extensionUri, "media")] };
@@ -156,9 +161,16 @@ class PanelProvider {
 
 function activate(context) {
   const provider = new PanelProvider(context);
+  // Same provider on every surface (activity bar, secondary side
+  // bar beside Antigravity, bottom panel) so the panel is free to
+  // live wherever the user puts it; all open views stay in sync.
+  const viewIds = ["muse.panel", "muse.panel.secondary",
+    "muse.panel.bottom"];
   context.subscriptions.push(
-    host.window.registerWebviewViewProvider("muse.panel", provider),
-    // muse.panel.focus is auto-provided by the editor for the view id.
+    ...viewIds.map((id) => host.window.registerWebviewViewProvider(
+      id, provider,
+      { webviewOptions: { retainContextWhenHidden: true } })),
+    // <view id>.focus is auto-provided by the editor for each view.
     host.commands.registerCommand("muse.panel.clear", () =>
       provider.clear()),
     provider,

@@ -1,4 +1,4 @@
-# Muse Panel (0.1.0)
+# Muse Panel (0.2.0)
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
@@ -31,12 +31,20 @@ file with `OPENCODE_MUSE_PLUGIN_PANEL_FILE` (plugin side) or the
 npx opencode-muse-plugin install-panel
 ```
 
-The command copies this extension into the editor's extensions
-directory for you (backing up any previous install first) - no
-manual copy. Then restart the editor; the **Muse** icon appears
-in the activity bar. Use `--dry-run` to preview, or
+The command packages this extension as a .vsix and installs it
+through each detected editor's own CLI, so it is registered
+automatically - never a manual copy (an unregistered folder is
+treated as removed by the editor and never loads). Detected
+editors: Antigravity IDE, the stock editor and its Insiders,
+Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, Void and Qoder
+- every editor built on the same base that is present gets the
+panel. Use `--dry-run` to preview, or
 `--extensions-dir <path>` for a non-default extensions directory.
 
-Works in the editor and Antigravity IDE. Inside
-Antigravity's own chat the markdown checklist remains the fallback;
-this panel is the native-grade surface beside it.
+Then restart the editor. The panel is free to live anywhere: the
+**Muse** icon is in the activity bar, the secondary side bar
+(beside Antigravity) and the bottom panel, and the view can be
+dragged between containers like any other. All open copies stay
+in sync. Inside Antigravity's own chat the markdown checklist
+remains the fallback; this panel is the native-grade surface
+beside it.

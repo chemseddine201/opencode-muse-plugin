@@ -9,11 +9,15 @@
 // CLI (--install-extension), which registers it properly.
 //
 // Editors are auto-detected by their data folder in the home
-// directory (Antigravity IDE first, then the other editor), and
-// the panel is installed into every detected editor. If an
-// editor CLI is missing or fails, we fall back to copy +
-// registration in extensions.json (and clearing any .obsolete
-// mark), which is exactly what the CLI would have written.
+// directory (Antigravity IDE first, then every other known editor
+// built on the same base: the stock editor and its Insiders,
+// Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, Void, Qoder),
+// and the panel is installed into every detected editor through
+// that editor's own CLI, so registration is always automatic --
+// never a manual copy. Only if an editor CLI is missing or fails
+// do we fall back to copy + registration in extensions.json (and
+// clearing any .obsolete mark), which is exactly what the CLI
+// would have written.
 // A previous install of the same version is moved aside as a
 // timestamped backup on the copy path (never deleted).
 import { spawnSync } from "node:child_process";
@@ -22,17 +26,53 @@ import {
   renameSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Data-folder names are the editors' own on-disk conventions.
+// Data-folder names and CLI names are the editors' own on-disk
+// conventions. winBins are the per-user Windows install locations
+// of each CLI shim, tried before the bare name on PATH.
 const EDITORS = [
   { id: "antigravity-ide", dataDir: ".antigravity-ide",
     clis: ["antigravity-ide", "antigravity"] },
-  { id: "editor", dataDir: ".vscode", clis: ["code"] },
+  { id: "editor", dataDir: ".vscode", clis: ["code"],
+    winBins: [["Microsoft VS Code", "bin", "code.cmd"]] },
+  { id: "editor-insiders", dataDir: ".vscode-insiders",
+    clis: ["code-insiders"],
+    winBins: [["Microsoft VS Code Insiders", "bin",
+      "code-insiders.cmd"]] },
+  { id: "cursor", dataDir: ".cursor", clis: ["cursor"],
+    winBins: [["cursor", "resources", "app", "bin", "cursor.cmd"],
+      ["Cursor", "resources", "app", "bin", "cursor.cmd"]] },
+  { id: "windsurf", dataDir: ".windsurf", clis: ["windsurf"],
+    winBins: [["Windsurf", "bin", "windsurf.cmd"]] },
+  { id: "vscodium", dataDir: ".vscode-oss", clis: ["codium"],
+    winBins: [["VSCodium", "bin", "codium.cmd"]] },
+  { id: "trae", dataDir: ".trae", clis: ["trae"],
+    winBins: [["Trae", "bin", "trae.cmd"]] },
+  { id: "trae-cn", dataDir: ".trae-cn", clis: ["trae-cn"],
+    winBins: [["Trae CN", "bin", "trae-cn.cmd"]] },
+  { id: "kiro", dataDir: ".kiro", clis: ["kiro"],
+    winBins: [["Kiro", "bin", "kiro.cmd"]] },
+  { id: "positron", dataDir: ".positron", clis: ["positron"],
+    winBins: [["Positron", "bin", "positron.cmd"]] },
+  { id: "void", dataDir: ".void", clis: ["void"] },
+  { id: "qoder", dataDir: ".qoder", clis: ["qoder"],
+    winBins: [["Qoder", "bin", "qoder.cmd"]] },
 ];
+
+/** Known editors install-panel can detect and install into. */
+export const KNOWN_EDITORS = EDITORS.map(
+  ({ id, dataDir, clis }) => ({ id, dataDir, clis }));
+
+function editorClis(editor, home) {
+  const bins = (editor.winBins ?? [])
+    .map((parts) => join(home, "AppData", "Local", "Programs", ...parts))
+    .filter((p) => existsSync(p));
+  return [...bins, ...editor.clis];
+}
 
 export function panelSourceDir(root = PACKAGE_ROOT) {
   return join(root, "panel-extension");
@@ -46,11 +86,11 @@ export function detectEditors(env = process.env, home = homedir()) {
   }
   const found = EDITORS
     .filter((e) => existsSync(join(home, e.dataDir)))
-    .map((e) => ({ id: e.id, clis: e.clis,
+    .map((e) => ({ id: e.id, clis: editorClis(e, home),
       extensionsDir: join(home, e.dataDir, "extensions") }));
   if (found.length) return found;
-  const fallback = EDITORS[EDITORS.length - 1];
-  return [{ id: fallback.id, clis: fallback.clis,
+  const fallback = EDITORS.find((e) => e.id === "editor");
+  return [{ id: fallback.id, clis: editorClis(fallback, home),
     extensionsDir: join(home, fallback.dataDir, "extensions") }];
 }
 
@@ -273,7 +313,8 @@ function defaultRunCli(cli, args) {
     // Editor CLIs are .cmd shims; quote every argument ourselves
     // instead of passing args with shell:true (DEP0190).
     const quoted = args.map((a) => `"${String(a).replace(/"/g, "")}"`);
-    return spawnSync(`${cli} ${quoted.join(" ")}`,
+    const exe = /[\s\\]/.test(cli) ? `"${cli}"` : cli;
+    return spawnSync(`${exe} ${quoted.join(" ")}`,
       { encoding: "utf8", shell: true, timeout: 120000 });
   }
   return spawnSync(cli, args, { encoding: "utf8", timeout: 120000 });
@@ -289,7 +330,8 @@ function cliInstall({ editor, vsixPath, manifest, folder, log, runCli }) {
     const registered = Array.isArray(registry) && registry.some(
       (e) => e?.identifier?.id === `${manifest.publisher}.${manifest.name}`);
     if (res?.status === 0 && existsSync(target) && registered) {
-      return { target, backupPath: null, method: `cli:${cli}` };
+      const cliName = basename(cli).replace(/\.(cmd|bat|exe)$/i, "");
+      return { target, backupPath: null, method: `cli:${cliName}` };
     }
     const detail = (res?.stderr || res?.stdout || res?.error?.message || "")
       .toString().trim().split("\n").slice(-2).join(" ");
@@ -353,7 +395,9 @@ export function installPanel(options = {}) {
     installs.push({ editor: editor.id,
       extensionsDir: editor.extensionsDir, ...result });
   }
-  log("Restart the editor, then open the Muse icon in the activity bar.");
+  log("Restart the editor, then open the Muse icon. The panel is "
+    + "available in the activity bar, the secondary side bar (beside "
+    + "Antigravity) and the bottom panel -- drag it wherever you like.");
   const first = installs[0];
   return { sourceDir, extensionsDir: first.extensionsDir,
     target: first.target, backupPath: first.backupPath,
