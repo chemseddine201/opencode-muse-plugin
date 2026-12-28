@@ -204,6 +204,12 @@ test("webview timeline: worked head, group summary, comment entry", () => {
     title: "Checking", detail: "Checking <b>now</b>" });
   assert.match(comment, /Checking &lt;b&gt;now&lt;\/b&gt;/,
     "comment text escaped, never raw HTML");
+  // Sidebar model: clock time under every element.
+  const at = new Date(2026, 11, 28, 19, 45, 41).getTime();
+  assert.match(R.clockText({ startedAt: at }), /19:45:41|7:45:41/);
+  assert.match(R.commentHtml({ entry: "comment", title: "x",
+    detail: "y", startedAt: at }), /class="clock muted">[^<]*:45:41</);
+  assert.equal(R.clockText({}), "");
   const src = readFileSync(join(panelSourceDir(), "media", "panel.js"),
     "utf8");
   assert.ok(src.includes("user-bubble"), "user bubble on the timeline");

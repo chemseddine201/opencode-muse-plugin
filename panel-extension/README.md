@@ -1,4 +1,4 @@
-# Muse Panel (0.7.0)
+# Muse Panel (0.7.1)
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
@@ -89,3 +89,5 @@ can be dragged between containers like any other, and all open
 copies stay in sync. Inside Antigravity's own chat the markdown checklist
 remains the fallback; this panel is the native-grade surface
 beside it.
+
+0.7.1: clock time (HH:MM:SS) under every timeline element, like the Muse sidebar popup; clicking any agent/subagent row opens its progress details in place.

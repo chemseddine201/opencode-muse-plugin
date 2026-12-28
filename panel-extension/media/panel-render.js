@@ -33,6 +33,17 @@
       "'": "&#39;" }[c]));
   }
 
+  /** Clock time under an element (sidebar model): HH:MM:SS. */
+  function clockText(item) {
+    if (item?.startedAt == null) return "";
+    return new Date(item.startedAt).toLocaleTimeString([], {
+      hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+  function clockHtml(item) {
+    const t = clockText(item);
+    return t ? `<div class="clock muted">${esc(t)}</div>` : "";
+  }
+
   function duration(item, now) {
     if (item?.startedAt == null) return "";
     const end = item.endedAt ?? now;
@@ -157,7 +168,7 @@
     const label = row.entry === "final" && row.title
       && row.title !== "Final report"
       ? `<p class="entry-label muted">${esc(row.title)}</p>` : "";
-    return `${label}<div class="comment-text">${esc(row.detail ?? row.title ?? "")}</div>`;
+    return `${label}<div class="comment-text">${esc(row.detail ?? row.title ?? "")}</div>${clockHtml(row)}`;
   }
 
   function rowSig(row, expanded) {
@@ -182,7 +193,7 @@
   }
 
   window.MusePanelRender = { ICONS, STATUS_ICON, STATUS_WORD, esc,
-    duration, groupSummary, stageHeadText, isAgentRow, isComment,
+    duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText };
 })();

@@ -87,3 +87,9 @@ button { font: inherit; color: inherit; background: none; border: none;
   border-radius: 3px; max-width: 14em; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .turn-tab.shown { border-color: var(--vscode-focusBorder, #08f); }
+
+/* Clock under every element, like the Muse sidebar popup. */
+.clock { font-size: 0.82em; font-variant-numeric: tabular-nums;
+  margin-left: 22px; }
+.stage > .clock { margin-left: 18px; }
+.entry-comment .clock { margin-left: 0; }

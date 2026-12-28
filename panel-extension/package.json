@@ -94,5 +94,5 @@
   "main": "./extension.js",
   "name": "muse-panel",
   "publisher": "chemseddine201",
-  "version": "0.7.0"
+  "version": "0.7.1"
 }

@@ -118,12 +118,14 @@
           <span class="stage-title"></span>
           <span class="stage-summary muted"></span>
         </button>
+        <div class="clock muted"></div>
         <div class="stage-body"><div class="rows"></div></div>`;
       el.querySelector(".stage-head").dataset.toggleStage = stage.id;
       rec = { el, sig: null, placed: false,
         caretEl: el.querySelector(".caret"),
         titleEl: el.querySelector(".stage-title"),
         summaryEl: el.querySelector(".stage-summary"),
+        clockEl: el.querySelector(".clock"),
         bodyEl: el.querySelector(".stage-body"),
         rowsEl: el.querySelector(".rows") };
       stageEls.set(stage.id, rec);
@@ -137,6 +139,7 @@
       rec.caretEl.textContent = expanded ? "\u25BE" : "\u25B8";
       rec.titleEl.textContent = R.stageHeadText(stage, now);
       rec.summaryEl.textContent = summary;
+      rec.clockEl.textContent = R.clockText(stage);
       rec.bodyEl.hidden = !expanded;
     }
     return rec;
@@ -150,14 +153,16 @@
       const el = document.createElement("div");
       const headEl = document.createElement("button");
       headEl.className = "row-head";
+      const clockEl = document.createElement("div");
+      clockEl.className = "clock muted";
       const bodyEl = document.createElement("div");
       bodyEl.className = "row-body";
       const detailEl = document.createElement("div");
       const childrenEl = document.createElement("div");
       childrenEl.className = "children";
       bodyEl.append(detailEl, childrenEl);
-      el.append(headEl, bodyEl);
-      rec = { el, headEl, bodyEl, detailEl, childrenEl, sig: null,
+      el.append(headEl, clockEl, bodyEl);
+      rec = { el, headEl, clockEl, bodyEl, detailEl, childrenEl, sig: null,
         placed: false };
       rowEls.set(row.id, rec);
     }
@@ -170,6 +175,8 @@
         + (row.parentId ? " nested" : "")
         + (comment ? " entry-comment" : "");
       rec.el.dataset.row = row.id;
+      rec.clockEl.textContent = comment ? "" : R.clockText(row);
+      rec.clockEl.hidden = comment || !R.clockText(row);
       if (comment) {
         rec.headEl.hidden = true;
         rec.detailEl.innerHTML = R.commentHtml(row);
