@@ -1,15 +1,14 @@
-# Muse Panel (0.7.1)
+# Muse Panel (0.8.0)
 
-Antigravity-style progress panel for **Muse Desktop**, shipped with
-opencode-muse-plugin. A sidebar webview renders each Muse turn as
-an Antigravity-style timeline: the user message, "Worked for Xs"
-collapses holding the actions (Explored file / Ran command summary,
-Analyzed <file> #L rows, each action its own collapse with its
-specifics and full message), main-agent comments between segments,
-"Started <worker>" entries whose collapse holds the worker's
-message and steps, and the final report last. Running segments
-and workers are open; finished ones collapse. Our own code and
-design throughout.
+Progress panel for **Muse Desktop**, shipped with
+opencode-muse-plugin. A sidebar webview renders each Muse turn
+like the Muse sidebar popup: a Complete / In Progress badge and
+the task title in the header, a left vertical timeline (Started,
+Launched subagent..., Completed / Working..., then one
+SUBAGENT NN section per worker with its real steps), and a right
+detail pane showing the selected item -- Summary with file cards
+for a finished turn, the step's own title and text otherwise,
+clock time under every element. Our own code throughout.
 
 ## How it works
 
@@ -91,3 +90,9 @@ remains the fallback; this panel is the native-grade surface
 beside it.
 
 0.7.1: clock time (HH:MM:SS) under every timeline element, like the Muse sidebar popup; clicking any agent/subagent row opens its progress details in place.
+
+0.8.0: rebuilt on the Muse sidebar popup model -- same layout,
+design and message rendering (badge + title + X header, left
+timeline with SUBAGENT NN sections, selected item highlighted,
+right Summary/detail pane with file cards), fed by the same live
+events; only details the source actually sends are shown.

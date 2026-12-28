@@ -192,8 +192,148 @@
     return `Last: ${children[children.length - 1].title} \u00b7 ${steps}`;
   }
 
+  // ---- Muse sidebar model (owner's screenshots, 2026-12-28) ----
+  // Header badge + task title, left vertical timeline (Started,
+  // Launched subagent..., Completed / Working...), then one
+  // SUBAGENT NN section per worker with its real steps; the
+  // selected item's details render on the right. Same layout,
+  // same vocabulary, only data the source actually sent.
+  const badgeText = (turn) => turn?.status === "done" ? "Complete"
+    : turn?.status === "error" ? "Failed"
+    : turn?.status === "canceled" ? "Canceled" : "In Progress";
+
+  const GENERIC = /^(working|muse is working|muse|done|not working|final report|sending your request to muse|muse received the request|muse is writing the reply|started \d+ subagents?)[.!]?$/i;
+  function turnTitle(turn, rows, tabTitle) {
+    if (tabTitle && !GENERIC.test(tabTitle.trim())) return tabTitle;
+    for (const r of rows ?? []) {
+      if (r.task && !GENERIC.test(String(r.task).trim())) {
+        return String(r.task);
+      }
+    }
+    const first = String(turn?.prompt ?? "").split("\n")
+      .map((s) => s.trim()).find(Boolean);
+    return first ? (first.length > 64 ? first.slice(0, 63) + "\u2026" : first)
+      : "Muse";
+  }
+
+  const orderOf = (r) => r.order ?? r.startedAt ?? 0;
+  const byOrder = (a, b) => orderOf(a) - orderOf(b);
+  const launchedLabel = (row) => row.task
+    ? `Launched subagent to ${row.task}` : `Launched ${row.agent}`;
+
+  /** Flat sidebar items in display order, sections inline. */
+  function sidebarItems(turn, rows) {
+    const all = [...(rows ?? [])].sort(byOrder);
+    const agents = all.filter(isAgentRow);
+    const agentIds = new Set(agents.map((r) => r.id));
+    const final = all.find((r) => r.entry === "final");
+    const items = [{ id: "__started", kind: "started", label: "Started",
+      status: "done", startedAt: turn?.startedAt ?? null,
+      detailTitle: "Started",
+      detail: turn?.prompt ?? "" }];
+    // Main timeline: main-agent steps, comments and launches in
+    // creation order. A worker's own steps live in its section.
+    for (const row of all) {
+      if (row.entry === "final") continue;
+      if (row.parentId && agentIds.has(row.parentId)
+          && !isAgentRow(row)) continue;
+      if (isAgentRow(row)) {
+        items.push({ id: `launch:${row.id}`, kind: "launched",
+          label: launchedLabel(row), status: row.status, row,
+          startedAt: row.startedAt });
+      } else if (!row.parentId) {
+        items.push({ id: `row:${row.id}`, kind: "step",
+          label: row.title ?? "", status: row.status, row,
+          startedAt: row.startedAt });
+      }
+    }
+    const running = !turn || turn.status === "running";
+    if (running) {
+      items.push({ id: "__working", kind: "working", label: "Working\u2026",
+        status: "running", startedAt: turn?.startedAt ?? null,
+        detailTitle: "Working\u2026",
+        detail: [...all].reverse().find((r) => r.status === "running")
+          ?.title ?? "" });
+    } else {
+      items.push({ id: "__completed", kind: "completed",
+        label: turn.status === "done" ? "Completed"
+          : turn.status === "error" ? "Failed" : "Canceled",
+        status: turn.status === "done" ? "done" : turn.status,
+        startedAt: turn.endedAt ?? final?.startedAt ?? null,
+        row: final ?? null, detailTitle: "Summary",
+        detail: final?.detail ?? final?.title ?? "" });
+    }
+    agents.forEach((agent, i) => {
+      const section = `SUBAGENT ${String(i + 1).padStart(2, "0")}`;
+      const steps = all.filter((r) => r.parentId === agent.id);
+      if (!steps.length) {
+        items.push({ id: `agent:${agent.id}`, kind: "step", section,
+          label: agent.task || agent.agent, status: agent.status,
+          row: agent, startedAt: agent.startedAt });
+      }
+      for (const row of steps) {
+        items.push({ id: `row:${row.id}`, kind: "step", section,
+          label: isAgentRow(row) ? launchedLabel(row) : row.title ?? "",
+          status: row.status, row, startedAt: row.startedAt });
+      }
+      if (agent.status === "running") {
+        items.push({ id: `working:${agent.id}`, kind: "working", section,
+          label: "Working\u2026", status: "running",
+          startedAt: agent.startedAt, row: agent,
+          detailTitle: "Working\u2026",
+          detail: nowText(steps.filter((r) => !isAgentRow(r))) });
+      }
+    });
+    return items;
+  }
+
+  function fileCardsHtml(row) {
+    if (!row) return "";
+    const files = [...(row.specs?.files ?? [])];
+    if (!files.length && row.target?.kind === "file") {
+      files.push(row.target);
+    }
+    return files.map((f, i) => {
+      const name = String(f.path).split(/[\\/]/).pop() || f.path;
+      const ext = (name.includes(".") ? name.split(".").pop() : "")
+        .toUpperCase();
+      const preview = row.detail && row.detail.includes("\n")
+        ? `<pre class="file-preview">${esc(row.detail.slice(0, 800))}</pre>`
+        : "";
+      return `<div class="file-card">${preview}<div class="file-meta">`
+        + `<span class="file-icon">{ }</span><span class="file-name">`
+        + `<button class="target" data-open-file="${esc(row.id)}" `
+        + `data-index="${i}">${esc(name)}</button>`
+        + `<span class="file-ext muted">${esc(ext)}</span></span>`
+        + `<span class="file-more muted">\u2026</span></div></div>`;
+    }).join("");
+  }
+
+  /** Right pane for the selected sidebar item. */
+  function detailHtml(item) {
+    if (!item) return "";
+    const row = item.row ?? null;
+    const title = item.detailTitle
+      ?? (item.kind === "launched" ? launchedLabel(row) : item.label);
+    const body = item.detail ?? row?.detail ?? row?.task ?? "";
+    const clock = clockText(item);
+    return `<h2 class="detail-title">${esc(title)}</h2>`
+      + (body ? `<div class="detail-text">${esc(body)}</div>` : "")
+      + (row ? specsHtml(row) : "")
+      + fileCardsHtml(row)
+      + (row && isAgentRow(row) ? NOT_FROM_SOURCE : "")
+      + (row ? originHtml(row) : "")
+      + (clock ? `<div class="clock muted">${esc(clock)}</div>` : "");
+  }
+
+  const itemSig = (item, selected) => JSON.stringify([item.kind,
+    item.section ?? "", item.label, item.status, item.startedAt,
+    item.detail ?? "", item.row ? rowSig(item.row, false) : "",
+    selected]);
+
   window.MusePanelRender = { ICONS, STATUS_ICON, STATUS_WORD, esc,
     duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
-    rowSig, stageSig, nowText };
+    rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
+    detailHtml, itemSig, launchedLabel };
 })();
