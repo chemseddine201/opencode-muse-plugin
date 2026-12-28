@@ -97,3 +97,96 @@ test("CLI parses install-panel with --dry-run and --extensions-dir", () => {
   assert.equal(parseArgs(["install-panel", "--extensions-dir=D:/e2"])
     .extensionsDir, "D:/e2");
 });
+test("detectEditors finds Antigravity IDE first, then the other editor", async () => {
+  const { detectEditors } = await import("../src/panel-install.js");
+  const root = mkdtempSync(join(tmpdir(), "panel-editors-"));
+  mkdirSync(join(root, ".antigravity-ide"), { recursive: true });
+  mkdirSync(join(root, ".vscode"), { recursive: true });
+  const editors = detectEditors({}, root);
+  assert.deepEqual(editors.map((e) => e.id), ["antigravity-ide", "editor"]);
+  assert.match(editors[0].extensionsDir, /\.antigravity-ide[\\/]extensions$/);
+});
+
+test("buildVsix packages a real vsix with manifest and extension files", async () => {
+  const { buildVsix, panelManifest } = await import("../src/panel-install.js");
+  const { sourceDir, root } = fixture();
+  const out = join(root, "muse-panel.vsix");
+  buildVsix(sourceDir, panelManifest(sourceDir), out);
+  const bytes = readFileSync(out);
+  assert.equal(bytes.subarray(0, 2).toString(), "PK");
+  const text = bytes.toString("latin1");
+  assert.match(text, /extension\.vsixmanifest/);
+  assert.match(text, /extension\/package\.json/);
+  assert.match(text, /extension\/media\/panel\.js/);
+  assert.match(text, /Publisher="chemseddine201"/);
+});
+
+test("copy install registers in extensions.json and clears .obsolete", () => {
+  const { sourceDir, extensionsDir } = fixture();
+  mkdirSync(extensionsDir, { recursive: true });
+  writeFileSync(join(extensionsDir, ".obsolete"),
+    JSON.stringify({ "chemseddine201.muse-panel-0.1.0": true }));
+  writeFileSync(join(extensionsDir, "extensions.json"), "[]");
+  installPanel({ sourceDir, extensionsDir, log: () => {} });
+  const registry = JSON.parse(
+    readFileSync(join(extensionsDir, "extensions.json"), "utf8"));
+  assert.equal(registry.length, 1);
+  assert.equal(registry[0].identifier.id, "chemseddine201.muse-panel");
+  assert.equal(registry[0].relativeLocation,
+    "chemseddine201.muse-panel-0.1.0");
+  const obsolete = JSON.parse(
+    readFileSync(join(extensionsDir, ".obsolete"), "utf8"));
+  assert.ok(!("chemseddine201.muse-panel-0.1.0" in obsolete));
+});
+
+test("default install uses each editor CLI and installs into both", () => {
+  const { sourceDir, root } = fixture();
+  const home = join(root, "home");
+  mkdirSync(join(home, ".antigravity-ide", "extensions"),
+    { recursive: true });
+  mkdirSync(join(home, ".vscode", "extensions"), { recursive: true });
+  const calls = [];
+  const runCli = (cli, args) => {
+    calls.push([cli, ...args]);
+    // Simulate the editor CLI: unpack + register.
+    const dataDir = cli.startsWith("antigravity")
+      ? ".antigravity-ide" : ".vscode";
+    const extDir = join(home, dataDir, "extensions");
+    const folder = "chemseddine201.muse-panel-0.1.0";
+    mkdirSync(join(extDir, folder), { recursive: true });
+    writeFileSync(join(extDir, folder, "package.json"), "{}");
+    writeFileSync(join(extDir, "extensions.json"), JSON.stringify([{
+      identifier: { id: "chemseddine201.muse-panel" },
+      version: "0.1.0", relativeLocation: folder,
+    }]));
+    return { status: 0, stdout: "successfully installed", stderr: "" };
+  };
+  const result = installPanel({
+    sourceDir, env: {}, home, runCli, log: () => {},
+  });
+  assert.equal(result.installs.length, 2);
+  assert.deepEqual(result.installs.map((i) => i.editor),
+    ["antigravity-ide", "editor"]);
+  assert.ok(result.installs.every((i) => i.method.startsWith("cli:")));
+  assert.ok(calls.every((c) => c.includes("--install-extension")));
+  assert.ok(calls[0][0].startsWith("antigravity"));
+});
+
+test("default install falls back to copy+register when the CLI fails", () => {
+  const { sourceDir, root } = fixture();
+  const home = join(root, "home");
+  mkdirSync(join(home, ".antigravity-ide", "extensions"),
+    { recursive: true });
+  const result = installPanel({
+    sourceDir, env: {}, home, log: () => {},
+    runCli: () => ({ status: 1, stdout: "", stderr: "boom" }),
+  });
+  assert.equal(result.installs.length, 1);
+  assert.equal(result.installs[0].editor, "antigravity-ide");
+  assert.equal(result.installs[0].method, "copy+register");
+  assert.ok(existsSync(join(result.target, "extension.js")));
+  const registry = JSON.parse(readFileSync(join(
+    home, ".antigravity-ide", "extensions", "extensions.json"), "utf8"));
+  assert.equal(registry[0].identifier.id, "chemseddine201.muse-panel");
+});
+
