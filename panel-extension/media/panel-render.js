@@ -1,4 +1,4 @@
-// Muse Panel webview helpers (0.6.1): pure HTML builders and
+// Muse Panel webview helpers (0.7.0): pure HTML builders and
 // signatures for one row or stage. No state, no DOM queries, so
 // panel.js stays the only place that touches the document. Loaded
 // before panel.js; exposes window.MusePanelRender. All code ours.
@@ -65,6 +65,22 @@
     }${row.parentAgent ? ` <span class="muted">spawned by ${esc(row.parentAgent)}</span>` : ""}</span>`;
   }
 
+  // Where the row's latest event came from, exactly as the source
+  // gave it (0.7.0 full copy): source, event name, seq, time.
+  function originHtml(row) {
+    const o = row.origin;
+    if (!o) return "";
+    const parts = [o.src];
+    if (o.event) parts.push(o.event);
+    if (o.seq) parts.push(`seq ${o.seq}`);
+    if (o.at) parts.push(new Date(o.at).toLocaleTimeString());
+    return `<span class="origin muted">Source: ${esc(parts.join(" \u00b7 "))}</span>`;
+  }
+
+  // Honest empty state: Muse does not send a subagent's own tool
+  // calls (queries, opened files, command logs) to the plugin.
+  const NOT_FROM_SOURCE = '<span class="muted not-source">This agent\u2019s own queries, opened files and command logs are not available from the source.</span>';
+
   function rowLineHtml(row, now, expanded) {
     const target = row.target && !row.specs?.files && !row.specs?.url
       ? `<button class="target" data-open="${esc(row.id)}">${
@@ -75,8 +91,10 @@
     const detail = showDetail
       ? `<button class="toggle" data-toggle-row="${esc(row.id)}">${
           expanded ? "\u25BE" : "\u25B8"} Full message</button>`
-        + (expanded ? `<pre class="detail">${esc(row.detail)}</pre>` : "")
-      : "";
+        + (expanded ? `<pre class="detail">${esc(row.detail)}</pre>${originHtml(row)}` : "")
+      : (expanded ? originHtml(row) : "");
+    const agentNote = expanded && row.type === "subagent" && row.agent !== "main"
+      ? NOT_FROM_SOURCE : "";
     const title = row.type === "subagent" && row.agent !== "main"
       ? whoHtml(row) : `<span class="row-title">${esc(row.title)}</span>`;
     return `
@@ -86,14 +104,14 @@
       <span class="type-icon">${ICONS[row.type] ?? "\u2022"}</span>
       <span class="row-main">${title}${target}${specsHtml(row)}
         ${row.type === "subagent" && row.agent !== "main"
-          ? '<span class="now"></span>' : ""}${detail}</span>
+          ? '<span class="now"></span>' : ""}${detail}${agentNote}</span>
       <span class="duration">${duration(row, now)}</span>`;
   }
 
   function rowSig(row, expanded) {
     return JSON.stringify([row.status, row.type, row.title, row.task,
       row.agent, row.parentAgent, row.target, row.specs, row.detail,
-      row.startedAt, row.endedAt, expanded]);
+      row.startedAt, row.endedAt, row.origin, expanded]);
   }
 
   function stageSig(stage, collapsed) {

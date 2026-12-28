@@ -1,8 +1,12 @@
-// Muse Panel extension host (0.6.1).
-// Watches the opencode-muse-plugin panel bus file with fs.watch
-// (event-driven, no polling), keeps the latest turn's stages/rows,
-// and forwards them to every open panel webview via postMessage — the
-// same surface pattern Antigravity uses for its progress card.
+// Muse Panel extension host (0.7.0).
+// Two inputs, one state, every event applied once (by its eid):
+//   - live: SSE from the standalone plugin server (live-client.js),
+//     each event the moment it is published;
+//   - durable: the panel bus file, watched with fs.watch (event-driven,
+//     no polling); it covers reloads and processes without the server.
+// Keeps the last few turns (independent editor chats now run at the
+// same time), shows one, offers the others as tabs, and forwards only
+// changed items to every open panel webview via postMessage.
 // All rendering code is ours; no Google code or assets.
 // The plugin server runs separately, outside this extension;
 // the panel only renders progress and never starts or stops it.
@@ -12,6 +16,10 @@ const host = require("vscode");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createLiveClient } = require("./live-client.js");
+
+const MAX_TURNS = 6;
+const MAX_EIDS = 20_000;
 
 function eventsFile() {
   const configured = host.workspace
@@ -64,7 +72,11 @@ function snapshot(state) {
 class PanelProvider {
   constructor(context) {
     this.context = context;
-    this.state = createState();
+    this.turns = new Map(); // turnId -> state, oldest first
+    this.state = createState(); // the shown turn's state
+    this.pinned = false; // the user picked a tab
+    this.eids = new Set();
+    this.turnsSig = "";
     this.offset = 0;
     this.leftover = "";
     this.views = new Set();
@@ -75,12 +87,67 @@ class PanelProvider {
     this.file = eventsFile();
     this.readTail(true);
     this.watch();
+    this.live = createLiveClient({
+      onEvent: (ev) => { this.ingest(ev); this.flush(); } });
+    this.live.connect();
+  }
+
+  /** Apply one event once, to its own turn. */
+  ingest(ev) {
+    if (!ev || ev.v !== 1 || !ev.turnId) return;
+    if (ev.eid) {
+      if (this.eids.has(ev.eid)) return;
+      this.eids.add(ev.eid);
+      if (this.eids.size > MAX_EIDS) this.eids = new Set([...this.eids].slice(-MAX_EIDS / 2));
+    }
+    let st = this.turns.get(ev.turnId);
+    if (!st) {
+      if (!(ev.kind === "turn" && ev.status === "running")) return;
+      st = createState();
+      this.turns.set(ev.turnId, st);
+      while (this.turns.size > MAX_TURNS) {
+        const oldest = this.turns.keys().next().value;
+        if (oldest === this.state.turnId) break;
+        this.turns.delete(oldest);
+      }
+      // Follow the newest turn unless the user picked one, or the one
+      // shown is still running (two chats at once: the new one is a tab).
+      const shownRunning = this.state.turn?.status === "running";
+      if (!this.pinned && (!shownRunning || this.replaying)) this.show(ev.turnId);
+    }
+    const key = applyEvent(st, ev);
+    if (st === this.state && key) {
+      if (key === "reset") this.dirty.clear();
+      else this.dirty.add(key);
+    }
+  }
+
+  show(turnId) {
+    const st = this.turns.get(turnId);
+    if (!st) return;
+    this.state = st;
+    this.dirty.clear();
+  }
+
+  /** Post changed items of the shown turn, and the tab list if it changed. */
+  flush() {
+    if (this.dirty.size || this.state.turnId !== this.sentTurnId) this.post();
+    const tabs = [...this.turns.entries()].map(([turnId, st]) => ({ turnId,
+      status: st.turn?.status ?? "running", startedAt: st.turn?.startedAt ?? null,
+      title: [...st.stages.values()][0]?.title ?? "Muse" }));
+    const sig = JSON.stringify([tabs, this.state.turnId]);
+    if (sig === this.turnsSig) return;
+    this.turnsSig = sig;
+    for (const view of this.views) {
+      try { view.webview.postMessage({ type: "turns", turns: tabs, shown: this.state.turnId }); }
+      catch { this.views.delete(view); }
+    }
   }
 
   watch() {
     const dir = path.dirname(this.file);
     try { fs.mkdirSync(dir, { recursive: true }); } catch { /* read-only */ }
-    const onChange = () => this.readTail(false);
+    const onChange = () => { this.readTail(false); this.live?.poke(); };
     try {
       this.watcher = fs.watch(dir, (_event, name) => {
         if (!name || name === path.basename(this.file)) onChange();
@@ -90,6 +157,7 @@ class PanelProvider {
 
   /** Read only appended bytes; truncation/rotation resets offset. */
   readTail(initial) {
+    this.replaying = initial;
     let stat;
     try { stat = fs.statSync(this.file); } catch { return; }
     if (stat.size < this.offset) { this.offset = 0; this.leftover = ""; }
@@ -108,15 +176,10 @@ class PanelProvider {
     this.leftover = lines.pop() ?? "";
     for (const line of lines) {
       if (!line.trim()) continue;
-      try {
-        const key = applyEvent(this.state, JSON.parse(line));
-        if (key === "reset") this.dirty.clear();
-        else if (key) this.dirty.add(key);
-      } catch { /* one malformed line never breaks the panel */ }
+      try { this.ingest(JSON.parse(line)); }
+      catch { /* one malformed line never breaks the panel */ }
     }
-    if (this.dirty.size || this.state.turnId !== this.sentTurnId) {
-      this.post();
-    }
+    this.flush();
   }
 
   // Broadcast only what changed since the last post (atomic
@@ -176,6 +239,9 @@ class PanelProvider {
   }
 
   clear() {
+    this.turns.clear();
+    this.pinned = false;
+    this.turnsSig = "";
     this.state = createState();
     this.dirty.clear();
     this.sent.clear();
@@ -210,6 +276,12 @@ class PanelProvider {
         await host.env.openExternal(host.Uri.parse(msg.url));
       } else if (msg?.type === "ready" && view) {
         this.postSnapshot(view);
+        this.turnsSig = "";
+        this.flush();
+      } else if (msg?.type === "showTurn" && this.turns.has(msg.turnId)) {
+        this.pinned = msg.turnId !== [...this.turns.keys()].pop();
+        this.show(msg.turnId);
+        this.flush();
       }
     } catch { /* target may not exist locally; panel stays usable */ }
   }
@@ -230,7 +302,7 @@ class PanelProvider {
 </body></html>`;
   }
 
-  dispose() { this.watcher?.close(); }
+  dispose() { this.watcher?.close(); this.live?.close(); }
 }
 
 function activate(context) {
@@ -266,4 +338,4 @@ function activate(context) {
 function deactivate() {}
 
 module.exports = { activate, deactivate,
-  _test: { createState, applyEvent, snapshot, eventsFile } };
+  _test: { createState, applyEvent, snapshot, eventsFile, PanelProvider } };

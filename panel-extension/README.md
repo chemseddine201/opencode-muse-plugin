@@ -1,4 +1,4 @@
-# Muse Panel (0.6.1)
+# Muse Panel (0.7.0)
 
 Antigravity-style progress panel for **Muse Desktop**, shipped with
 opencode-muse-plugin. A sidebar webview renders each Muse turn as
@@ -16,8 +16,13 @@ own code and design.
 2. Each progress event is mapped to a typed, statused row
    (`src/panel-events.js`) and appended as one JSON line to
    `~/.config/opencode-muse-plugin/panel-events.ndjson`.
-3. This extension watches that file with `fs.watch` (event-driven,
-   no polling) and forwards stage/row snapshots to the webview.
+3. This extension reads each event the moment it is published from the
+   plugin server's live channel (SSE at `/v1/muse/events`, same token,
+   port from `server.json` in the config folder), and also watches that
+   file with `fs.watch` (event-driven, no polling) as the durable
+   record. Every event has an id and is applied once, whichever path
+   brings it first. The panel never starts or stops the server; without
+   it the file alone keeps the panel working.
    Rows update in place by id; durations tick while running;
    file targets open at their line, URL targets open externally.
 4. Only the items an event changed are sent and re-drawn. The main
@@ -26,6 +31,14 @@ own code and design.
    subagent spawned by a subagent nests under its parent. Each row
    lists its tool, files, command, query, URL and task, and opens
    its full message on demand.
+
+0.7.0 also keeps the last six turns: two editor chats running at once
+each get a tab, the shown one is never switched away while it is still
+running, and a click on a tab shows that turn. Expanding a row shows
+where its latest event came from (source, event name, seq, time).
+Expanding a subagent says plainly that its own queries, opened files
+and command logs are not available from the source: Muse does not send
+them to the plugin today.
 
 Disable the bus with `OPENCODE_MUSE_PLUGIN_PANEL=off`. Override the
 file with `OPENCODE_MUSE_PLUGIN_PANEL_FILE` (plugin side) or the

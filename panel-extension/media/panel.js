@@ -1,4 +1,4 @@
-// Muse Panel webview (0.6.1): renders a turn Antigravity-style:
+// Muse Panel webview (0.7.0): renders a turn Antigravity-style:
 // stage checklist on top, collapsible stage cards, the main agent's
 // own in-progress, and every subagent as a row of its own (who it
 // is, its task, what it is doing now) with its steps nested under
@@ -9,7 +9,9 @@
 // the items that changed and only those elements are touched (plus
 // the one "Now" line of the agent they belong to). The 1s tick
 // touches only duration text of running items and stops while the
-// panel is hidden. All code and styling are ours.
+// panel is hidden. 0.7.0: a tab per recent turn (independent editor
+// chats run at once); a tab is touched only when its own status or
+// title changes. All code and styling are ours.
 (function () {
   "use strict";
   const R = window.MusePanelRender;
@@ -31,6 +33,7 @@
 
   // Static skeleton, built exactly once.
   app.innerHTML = `
+    <div class="turns" id="turns" hidden></div>
     <p class="empty" id="empty">Waiting for a Muse turn\u2026</p>
     <div class="turn-head" id="turn-head" hidden>
       <span class="turn-title">Muse</span>
@@ -51,6 +54,37 @@
   const stagesEl = $("stages");
   const orphansEl = $("orphans");
   const orphanRowsEl = $("orphan-rows");
+  const turnsEl = $("turns");
+  const tabEls = new Map(); // turnId -> { el, sig }
+
+  // One button per recent turn; only changed tabs are rewritten.
+  function updateTurns(list, shown) {
+    const ids = new Set();
+    for (const t of Array.isArray(list) ? list : []) {
+      ids.add(t.turnId);
+      let rec = tabEls.get(t.turnId);
+      if (!rec) {
+        const el = document.createElement("button");
+        el.className = "turn-tab";
+        el.dataset.showTurn = t.turnId;
+        rec = { el, sig: null };
+        tabEls.set(t.turnId, rec);
+        turnsEl.append(el);
+      }
+      const sig = JSON.stringify([t.status, t.title, t.turnId === shown]);
+      if (rec.sig !== sig) {
+        rec.sig = sig;
+        rec.el.className = `turn-tab status-${t.status}`
+          + (t.turnId === shown ? " shown" : "");
+        rec.el.innerHTML = `<span class="status-icon spin-${t.status === "running"}">${
+          R.STATUS_ICON[t.status] ?? "\u2022"}</span> ${R.esc(t.title)}`;
+      }
+    }
+    for (const [id, rec] of tabEls) {
+      if (!ids.has(id)) { rec.el.remove(); tabEls.delete(id); }
+    }
+    turnsEl.hidden = tabEls.size < 2;
+  }
 
   const isAgentRow = (row) => row.type === "subagent" && row.agent
     && row.agent !== "main";
@@ -329,6 +363,11 @@
   }
 
   app.addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-show-turn]");
+    if (tab) {
+      if (host) host.postMessage({ type: "showTurn", turnId: tab.dataset.showTurn });
+      return;
+    }
     const stageBtn = event.target.closest("[data-toggle-stage]");
     if (stageBtn) {
       const id = stageBtn.dataset.toggleStage;
@@ -381,6 +420,7 @@
   window.addEventListener("message", (event) => {
     if (event.data?.type === "snapshot") applySnapshot(event.data);
     else if (event.data?.type === "delta") applyDelta(event.data);
+    else if (event.data?.type === "turns") updateTurns(event.data.turns, event.data.shown);
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) updateDurations();

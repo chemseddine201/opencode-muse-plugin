@@ -73,3 +73,11 @@ button { font: inherit; color: inherit; background: none; border: none;
 .spec-label { color: var(--vscode-descriptionForeground); }
 .spec code { font-family: var(--vscode-editor-font-family); }
 .muted { color: var(--vscode-descriptionForeground); }
+
+/* 0.7.0: one tab per recent turn, source line, honest empty state */
+.turns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.turn-tab { font: inherit; font-size: 0.9em; padding: 1px 6px; cursor: pointer;
+  background: transparent; color: inherit; border: 1px solid var(--vscode-panel-border, #8884);
+  border-radius: 3px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-tab.shown { border-color: var(--vscode-focusBorder, #08f); }
+.origin, .not-source { display: block; font-size: 0.85em; margin-top: 2px; }
