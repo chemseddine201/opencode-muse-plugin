@@ -10,7 +10,7 @@ html, body { height: 100%; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
-  font-size: 12.5px; line-height: 1.35;
+  font-size: 12px; line-height: 1.3;
   color: #f5f5f5; background: #171717;
   margin: 0; padding: 0; overflow: hidden;
 }
@@ -23,37 +23,50 @@ button { font: inherit; color: inherit; background: none; border: none;
 .target:hover { text-decoration: underline; }
 
 /* Top bar: Progress, task count, clear X. */
-.top { display: flex; align-items: center; gap: 10px;
-  padding: 7px 12px 6px; border-bottom: 1px solid #2b2b2b;
+.top { display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px; border-bottom: 1px solid #2b2b2b;
   background: #1b1b1b; flex: none; }
 .top-title { font-size: 13px; font-weight: 600; }
 .top-count { flex: 1; font-size: 11px; }
-.close { width: 24px; height: 24px; border-radius: 50%; flex: none;
-  background: #2b2b2b; color: #d4d4d4; font-size: 14px;
-  text-align: center; line-height: 1; }
+.close { flex: none; border-radius: 6px; padding: 2px 8px;
+  background: #2b2b2b; color: #d4d4d4; font-size: 11px;
+  text-align: center; line-height: 1.4; }
 .close:hover { background: #383838; }
 
 /* Single column stack of task boxes, chronological. */
 .tasks { flex: 1; min-height: 0; overflow-y: auto;
-  padding: 8px 8px 14px; display: flex;
-  flex-direction: column; gap: 6px; }
+  padding: 5px 5px 8px; display: flex;
+  flex-direction: column; gap: 4px; }
 .task-box { border: 1px solid #2e2e2e; border-radius: 10px;
   background: #1e1e1e; overflow: hidden; flex: none; }
 .task-box.open { border-color: #3a3a3a; }
 .task-box.status-running { border-color: #2c4258; }
-.task-head { display: flex; align-items: flex-start; gap: 7px;
-  width: 100%; padding: 7px 10px; }
+.task-head { display: flex; align-items: flex-start; gap: 2px;
+  width: 100%; padding: 3px 4px 3px 6px; }
 .task-head:hover { background: #242424; }
+.task-toggle { display: flex; align-items: flex-start; gap: 6px;
+  flex: 1; min-width: 0; padding: 1px 0; }
+.task-action { flex: none; width: 20px; height: 20px;
+  border-radius: 5px; color: #a3a3a3; font-size: 12px;
+  text-align: center; line-height: 1; }
+.task-action:hover { background: #333; color: #f5f5f5; }
+.task-cancel { color: #fb923c; }
+.task-cancel:hover { color: #fdba74; }
+.task-action[hidden] { display: none; }
+.task-action:disabled { opacity: 0.4; cursor: default; }
 .task-chevron { width: 16px; flex: none; text-align: center;
   color: #a3a3a3; padding-top: 2px; }
-.badge { display: inline-block; padding: 1px 8px;
-  border-radius: 999px; font-size: 10.5px; font-weight: 600;
-  background: #2b2b2b; color: #d4d4d4; flex: none; margin-top: 1px; }
-.badge-done { background: #123524; color: #4ade80; }
-.badge-running { background: #1e2a3a; color: #7cc4ff; }
-.badge-error { background: #3a1e1e; color: #f87171; }
+/* Status icon: green completed, red failed, orange in progress. */
+.status-dot { width: 10px; height: 10px; border-radius: 50%;
+  flex: none; margin-top: 4px; background: #737373; }
+.dot-done { background: #22c55e; box-shadow: 0 0 5px #22c55e88; }
+.dot-error, .dot-canceled { background: #ef4444;
+  box-shadow: 0 0 5px #ef444488; }
+.dot-running { background: #f97316; box-shadow: 0 0 5px #f9731688;
+  animation: muse-pulse 1.2s ease-in-out infinite; }
+@keyframes muse-pulse { 50% { opacity: 0.45; } }
 .task-heading { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.task-title { font-size: 13px; font-weight: 600; line-height: 1.3;
+.task-title { font-size: 12.5px; font-weight: 600; line-height: 1.3;
   overflow-wrap: anywhere; }
 .task-clock { font-size: 10px; font-variant-numeric: tabular-nums; }
 .task-duration { font-size: 11px; flex: none; padding-top: 3px;
@@ -62,11 +75,11 @@ button { font: inherit; color: inherit; background: none; border: none;
 /* Inside the box: timeline; each item's detail under itself. */
 .task-body { border-top: 1px solid #2b2b2b; }
 .task-body[hidden] { display: none; }
-.side { padding: 6px 8px 4px 12px; position: relative; }
+.side { padding: 3px 5px 2px 9px; position: relative; }
 .side::before { content: ""; position: absolute; left: 20px;
   top: 10px; bottom: 8px; width: 1px; background: #333; }
 .side-item { display: flex; align-items: flex-start; gap: 7px;
-  width: 100%; padding: 3px 6px 3px 2px; border-radius: 6px;
+  width: 100%; padding: 1.5px 4px 1.5px 2px; border-radius: 6px;
   position: relative; color: #e5e5e5; }
 .side-item:hover { background: #262626; }
 .side-item.open { background: #2e2e2e; }
@@ -83,7 +96,7 @@ button { font: inherit; color: inherit; background: none; border: none;
   white-space: nowrap; padding-top: 2px; }
 .side-caret { width: 14px; flex: none; text-align: center;
   font-size: 11px; padding-top: 3px; }
-.side-item.kind-section { margin-top: 7px; background: #222; }
+.side-item.kind-section { margin-top: 4px; background: #222; }
 .side-item.kind-section .side-label { font-size: 10px;
   font-weight: 700; letter-spacing: 0.06em; color: #a3a3a3; }
 .side-item.kind-section.open .side-label { color: #f5f5f5; }
@@ -93,16 +106,16 @@ button { font: inherit; color: inherit; background: none; border: none;
 
 /* Inline detail directly under its own item, indented past
    the timeline rail, inside the same box. */
-.item-detail { margin: 1px 0 6px 24px; padding: 7px 9px;
+.item-detail { margin: 1px 0 4px 22px; padding: 4px 6px;
   border: 1px solid #2b2b2b; border-radius: 8px; background: #191919; min-width: 0; }
 .item-detail[hidden] { display: none; }
 .item-detail:empty { display: none; }
 .detail-label { font-size: 11px; margin: 7px 0 3px; }
 .detail-label:first-child { margin-top: 0; }
-.detail-title { font-size: 13.5px; font-weight: 600;
+.detail-title { font-size: 12.5px; font-weight: 600;
   margin: 0 0 4px; line-height: 1.25; overflow-wrap: anywhere; }
 .detail-text { white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: 12.5px; line-height: 1.42; color: #ededed; }
+  font-size: 12px; line-height: 1.38; color: #ededed; }
 .specs { display: grid; gap: 1px; margin-top: 7px; font-size: 11.5px; }
 .spec { overflow-wrap: anywhere; }
 .spec-label { color: #a3a3a3; }
@@ -137,13 +150,12 @@ button { font: inherit; color: inherit; background: none; border: none;
 
 /* Narrow sidebar: tighten type and padding, keep one column. */
 @media (max-width: 420px) {
-  .tasks { padding: 8px 8px 16px; }
-  .task-title { font-size: 14px; }
-  .detail-title { font-size: 15px; }
-  .item-detail { margin-left: 22px; padding: 10px 12px; }
-  .side { padding-left: 10px; }
-  .side::before { left: 19px; }
-  .side-clock { display: none; }
+  .tasks { padding: 4px 4px 8px; }
+  .task-title { font-size: 12.5px; }
+  .detail-title { font-size: 12.5px; }
+  .item-detail { margin-left: 20px; padding: 4px 6px; }
+  .side { padding-left: 8px; }
+  .side::before { left: 17px; }
 }
 
 /* Markdown response body: headings, lists, code, tables, links. */
@@ -196,7 +208,7 @@ button { font: inherit; color: inherit; background: none; border: none;
 /* Sent prompt and final response: clearly framed blocks. */
 .prompt-text, .response-text { border-left: 3px solid #2c4258;
   background: #1b2430; border-radius: 0 10px 10px 0;
-  padding: 6px 9px; }
+  padding: 4px 6px; }
 .response-text { border-left-color: #1f5138; background: #16241c; }
 .md-file { text-align: left; }
 .md-file:hover code { border-color: #7cc4ff; }

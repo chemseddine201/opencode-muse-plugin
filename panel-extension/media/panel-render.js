@@ -13,43 +13,43 @@
   "use strict";
 
   const ICONS = { view_file: "\u{1F4C4}", edit_file: "\u270F\uFE0F",
-    run_command: "\u25B6", search_web: "\u{1F50D}",
-    browser: "\u{1F310}", subagent: "\u{1F916}", planner: "\u{1F4AC}",
-    error: "\u26A0", generic: "\u2022" };
-  const STATUS_ICON = { pending: "\u25CB", running: "\u25D0",
-    done: "\u2713", error: "\u2715", canceled: "\u2298" };
-  const STATUS_WORD = { pending: "waiting", running: "in progress",
-    done: "done", error: "failed", canceled: "canceled" };
-  // Group vocabulary for a work segment's summary line, derived
-  // only from the row types actually inside it.
-  const GROUP_LABEL = { view_file: "Explored file",
-    edit_file: "Edited file", run_command: "Ran command",
-    search_web: "Searched web", browser: "Browsed",
+    run_command: "\u25B6", search_web: "\u{1F50D}", browser: "\u{1F310}",
+    subagent: "\u{1F916}", planner: "\u{1F4AC}", error: "\u26A0", generic: "\u2022" };
+  const STATUS_ICON = { pending: "\u25CB", running: "\u25D0", done: "\u2713",
+    error: "\u2715", canceled: "\u2298" };
+  const STATUS_WORD = { pending: "waiting", running: "in progress", done: "done",
+    error: "failed", canceled: "canceled" };
+  const GROUP_LABEL = { view_file: "Explored file", edit_file: "Edited file",
+    run_command: "Ran command", search_web: "Searched web", browser: "Browsed",
     subagent: "Started subagent", error: "Hit an error" };
 
-  function esc(s) {
-    return String(s ?? "").replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
-      "'": "&#39;" }[c]));
-  }
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  /** Clock time under an element (sidebar model): HH:MM:SS. */
+  // Internal items: clock time with seconds only, never the date.
   function clockText(item) {
     if (item?.startedAt == null) return "";
     return new Date(item.startedAt).toLocaleTimeString([], {
       hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
-  function clockHtml(item) {
+  // Top task title only: date and time, "21:52:07 (2026-12-28)".
+  function dateClockText(item) {
+    const time = clockText(item);
+    if (!time) return "";
+    const d = new Date(item.startedAt);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${time} (${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())})`;
+  }
+  const clockHtml = (item) => {
     const t = clockText(item);
     return t ? `<div class="clock muted">${esc(t)}</div>` : "";
-  }
+  };
 
   function duration(item, now) {
     if (item?.startedAt == null) return "";
     const end = item.endedAt ?? now;
     const s = Math.max(0, Math.round((end - item.startedAt) / 1000));
-    return s < 60 ? `${s}s`
-      : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+    return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
   }
 
   /** "Explored file, ran command" from the segment's real rows. */
@@ -75,8 +75,6 @@
       ? ` #L${f.line}${f.lineEnd ? `-${f.lineEnd}` : ""}` : "");
   }
 
-  // Every specific the action carried, labeled: tool, files,
-  // command, query, URL, task. Files and URLs are clickable.
   function specsHtml(row) {
     const s = row.specs;
     if (!s) return "";
@@ -101,8 +99,6 @@
     return items.length ? `<span class="specs">${items.join("")}</span>` : "";
   }
 
-  // Where the row's latest event came from, exactly as the source
-  // gave it: source, event name, seq, time.
   function originHtml(row) {
     const o = row.origin;
     if (!o) return "";
@@ -113,8 +109,6 @@
     return `<span class="origin muted">Source: ${esc(parts.join(" \u00b7 "))}</span>`;
   }
 
-  // Honest empty state: Muse does not send a subagent's own tool
-  // calls (queries, opened files, command logs) to the plugin.
   const NOT_FROM_SOURCE = '<span class="muted not-source">This agent\u2019s own queries, opened files and command logs are not available from the source.</span>';
 
   const isAgentRow = (row) => row.type === "subagent" && row.agent
@@ -174,8 +168,6 @@
 
   const inlineHtml = (text) => window.MusePanelMarkdown?.inlineHtml
     ? window.MusePanelMarkdown.inlineHtml(text) : esc(text);
-  // Editor agent tags (<USER_REQUEST> + ADDITIONAL_METADATA /
-  // USER_SETTINGS_CHANGE blocks) never render: user text only.
   const AGENT_BLOCK = /<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|SYSTEM_INFORMATION|WORKSPACE_INFORMATION|USER_INFORMATION|ENVIRONMENT_DETAILS|SYSTEM_REMINDER|additional_metadata|user_settings_change|system-reminder)[^>]*>[\s\S]*?<\/\1>/gi;
   function cleanPrompt(text) {
     let s = String(text ?? "");
@@ -183,6 +175,9 @@
       /<USER_REQUEST[^>]*>([\s\S]*?)<\/USER_REQUEST>/gi)];
     if (reqs.length) {
       s = reqs.map((m) => m[1].trim()).filter(Boolean).join("\n\n");
+    } else if (/not actually sent by the user/i.test(s)) {
+      // Subagent system wrapper: only the content= payload is real.
+      s = s.match(/content=([\s\S]*?)(?:<\/SYSTEM_MESSAGE>|$)/i)?.[1] ?? "";
     } else {
       s = s.replace(AGENT_BLOCK, "")
         .replace(/<\/?USER_REQUEST[^>]*>/gi, "");
@@ -219,13 +214,6 @@
     return `Last: ${children[children.length - 1].title} \u00b7 ${steps}`;
   }
 
-  // ---- Timeline model (owner's screenshots, 2026-12-28) ----
-  // Header badge + task title, vertical timeline (Started,
-  // Launched subagent..., Completed / Working...), then one
-  // SUBAGENT NN section per worker with its real steps. Every
-  // item is collapsible by itself: its details render directly
-  // under it, inline, as Markdown (JSON arguments highlighted).
-  // Only data the source actually sent.
   const badgeText = (turn) => turn?.status === "done" ? "Complete"
     : turn?.status === "error" ? "Failed"
     : turn?.status === "canceled" ? "Canceled" : "In Progress";
@@ -240,9 +228,15 @@
     }
     const first = cleanPrompt(turn?.prompt).split("\n")
       .map((s) => s.trim()).find(Boolean);
-    return first ? (first.length > 64 ? first.slice(0, 63) + "\u2026" : first)
-      : "Muse";
+    return first || "Muse";
   }
+
+  // Top title cap (~100-120 chars); full title in hover tooltip.
+  const TITLE_LIMIT = 110;
+  const truncateTitle = (title, limit = TITLE_LIMIT) => {
+    const text = String(title ?? "");
+    return text.length > limit ? text.slice(0, limit - 1) + "\u2026" : text;
+  };
 
   const orderOf = (r) => r.order ?? r.startedAt ?? 0;
   const byOrder = (a, b) => orderOf(a) - orderOf(b);
@@ -273,9 +267,6 @@
         childAgents.get(parent.id).push(agent);
       } else roots.push(agent);
     }
-    // Depth-first numbering: a parent is numbered before its
-    // children, siblings in creation order. Leftovers are cycle
-    // members; they surface as roots instead of vanishing.
     const numbering = new Map();
     const counted = new Set();
     const countWalk = (agent) => {
@@ -293,30 +284,46 @@
     const open = expanded == null
       ? new Set(dfsOrder.slice(0, DEFAULT_OPEN_AGENTS))
       : new Set(expanded);
-    const final = all.find((r) => r.entry === "final");
-    const items = [{ id: "__started", kind: "started",
-      label: "Prompt sent", status: "done",
-      startedAt: turn?.startedAt ?? null, depth: 0,
-      detailTitle: "Prompt sent",
-      detail: cleanPrompt(turn?.prompt) }];
-    // Main timeline: main-agent steps, comments and root launches
-    // in creation order. An agent's own steps and its nested
-    // launches live inside its section, under the agent.
+    const finals = all.filter((r) => r.entry === "final");
+    const runningTurn = !turn || turn.status === "running";
+    const final = runningTurn ? null : finals[finals.length - 1];
+    const prompts = (turn?.prompts?.length ? turn.prompts
+      : [{ prompt: turn?.prompt ?? "",
+          startedAt: turn?.startedAt ?? null, order: -1 }]);
+    const items = [];
+    const mainItems = []; // {order, item} merged chronologically
+    prompts.forEach((p, i) => {
+      mainItems.push({ order: p.order ?? -1 + i, item: {
+        id: i === 0 ? "__started" : `prompt:${p.turnId ?? i}`,
+        kind: "started", label: "Prompt sent", status: "done",
+        startedAt: p.startedAt ?? null, depth: 0,
+        detailTitle: "Prompt sent", detail: cleanPrompt(p.prompt) } });
+    });
     for (const row of all) {
-      if (row.entry === "final") continue;
+      if (row === final) continue;
       if (row.parentId && byId.has(row.parentId)) continue;
       if (isAgentRow(row)) {
-        items.push({ id: `launch:${row.id}`, kind: "launched",
+        mainItems.push({ order: orderOf(row), item: {
+          id: `launch:${row.id}`, kind: "launched",
           label: launchedLabel(row), status: row.status, row, depth: 0,
-          startedAt: row.startedAt });
+          startedAt: row.startedAt } });
+      } else if (row.entry === "final") {
+        mainItems.push({ order: orderOf(row), item: {
+          id: `row:${row.id}`, kind: "step", label: "Response",
+          status: row.status, row, depth: 0,
+          startedAt: row.startedAt, detailTitle: "Response",
+          detail: row.detail ?? row.title ?? "" } });
       } else if (!row.parentId
           && !GENERIC.test(String(row.title ?? "").trim())) {
-        items.push({ id: `row:${row.id}`, kind: "step",
+        mainItems.push({ order: orderOf(row), item: {
+          id: `row:${row.id}`, kind: "step",
           label: row.title ?? "", status: row.status, row, depth: 0,
-          startedAt: row.startedAt });
+          startedAt: row.startedAt } });
       }
     }
-    const running = !turn || turn.status === "running";
+    mainItems.sort((a, b) => a.order - b.order);
+    for (const { item } of mainItems) items.push(item);
+    const running = runningTurn;
     if (running) {
       items.push({ id: "__working", kind: "working", label: "Working…",
         status: "running", startedAt: turn?.startedAt ?? null, depth: 0,
@@ -355,8 +362,6 @@
           label: agent.task || agent.agent, status: agent.status,
           row: agent, startedAt: agent.startedAt });
       }
-      // Steps and child sections interleaved in creation order,
-      // each child section nested under this agent.
       const merged = [...steps.map((row) => ({ row })),
         ...kids.map((child) => ({ child }))].sort((a, b) =>
         orderOf(a.row ?? a.child) - orderOf(b.row ?? b.child));
@@ -378,8 +383,6 @@
       }
     };
     for (const agent of roots) emitAgent(agent, 0);
-    // Cycle leftovers only: descendants of a collapsed agent are
-    // reachable and stay hidden until their parent opens.
     for (const agent of agents) {
       if (!reachable.has(agent.id)) emitAgent(agent, 0);
     }
@@ -443,11 +446,8 @@
   const toolCallsHtml = (text) =>
     window.MusePanelCalls?.toolCallsHtml(text) ?? "";
 
-  /** Inline detail under one timeline item. Markdown body (JSON
-   * arguments highlighted instead), specs, file cards, honest
-   * limits, origin, clock. Inline mode drops the title that
-   * would only repeat the item head above it; Prompt sent and
-   * Final response keep their headings. */
+  /** Inline detail under one timeline item: Markdown body (JSON
+   * arguments highlighted), specs, files, origin, clock. */
   function detailHtml(item, opts) {
     if (!item) return "";
     const row = item.row ?? null;
@@ -490,10 +490,10 @@
     open]);
 
   window.MusePanelRender = { ICONS, STATUS_ICON, STATUS_WORD, esc,
-    duration, clockText, clockHtml, groupSummary, stageHeadText, isAgentRow, isComment,
+    duration, clockText, dateClockText, clockHtml, groupSummary,
+    stageHeadText, isAgentRow, isComment, truncateTitle, TITLE_LIMIT,
     rowLabel, rowHeadHtml, rowBodyHtml, rowLineHtml, commentHtml,
     rowSig, stageSig, nowText, badgeText, turnTitle, sidebarItems,
     detailHtml, jsonHtml, toolCallsHtml, cleanPrompt, itemSig,
-    launchedLabel, bodyHtml,
-    DEFAULT_OPEN_AGENTS };
+    launchedLabel, bodyHtml, DEFAULT_OPEN_AGENTS };
 })();

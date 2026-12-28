@@ -28,8 +28,8 @@
     <header class="top">
       <span class="top-title">Progress</span>
       <span class="top-count muted" id="top-count"></span>
-      <button class="close" id="close" title="Clear"
-        aria-label="Clear">\u00d7</button>
+      <button class="close clear-all" id="close"
+        title="Clear all tasks" aria-label="Clear all tasks">Clear all</button>
     </header>
     <p class="empty" id="empty">Waiting for a Muse turn\u2026</p>
     <main class="tasks" id="tasks"></main>`;
@@ -43,16 +43,23 @@
     el.className = "task-box";
     el.dataset.turnId = turnId;
     el.innerHTML = `
-      <button class="task-head" data-toggle-task=""
-        aria-expanded="false">
-        <span class="task-chevron">\u25b8</span>
-        <span class="badge"></span>
-        <span class="task-heading">
-          <span class="task-title"></span>
-          <span class="task-clock muted"></span>
-        </span>
-        <span class="task-duration muted"></span>
-      </button>
+      <div class="task-head">
+        <button class="task-toggle" data-toggle-task=""
+          aria-expanded="false">
+          <span class="task-chevron">\u25b8</span>
+          <span class="status-dot" role="img"></span>
+          <span class="task-heading">
+            <span class="task-title"></span>
+            <span class="task-clock muted"></span>
+          </span>
+          <span class="task-duration muted"></span>
+        </button>
+        <button class="task-action task-cancel" data-cancel-task=""
+          title="Cancel this task" aria-label="Cancel this task"
+          hidden>\u2298</button>
+        <button class="task-action task-delete" data-delete-task=""
+          title="Delete this message" aria-label="Delete this message">\u2715</button>
+      </div>
       <div class="task-body" hidden>
         <nav class="side" aria-label="Progress"></nav>
       </div>`;
@@ -63,9 +70,11 @@
       expandedSections: null, // null: first two agents open
       openItems: new Map(), // itemId -> user open/closed override
       lastItems: [], itemEls: new Map(), headSig: null,
-      el, headEl: el.querySelector(".task-head"),
+      el, headEl: el.querySelector(".task-toggle"),
       chevronEl: el.querySelector(".task-chevron"),
-      badgeEl: el.querySelector(".badge"),
+      badgeEl: el.querySelector(".status-dot"),
+      cancelEl: el.querySelector(".task-cancel"),
+      deleteEl: el.querySelector(".task-delete"),
       titleEl: el.querySelector(".task-title"),
       clockEl: el.querySelector(".task-clock"),
       durationEl: el.querySelector(".task-duration"),
@@ -73,6 +82,8 @@
       sideEl: el.querySelector(".side"),
     };
     task.headEl.dataset.toggleTask = turnId;
+    task.cancelEl.dataset.cancelTask = turnId;
+    task.deleteEl.dataset.deleteTask = turnId;
     tasks.set(turnId, task);
     if (!order.includes(turnId)) order.push(turnId);
     return task;
@@ -96,10 +107,17 @@
       + (expanded ? " open" : " collapsed");
     task.headEl.setAttribute("aria-expanded", String(expanded));
     task.chevronEl.textContent = expanded ? "\u25be" : "\u25b8";
-    task.badgeEl.textContent = R.badgeText(task.turn);
-    task.badgeEl.className = `badge badge-${status}`;
-    task.titleEl.textContent = title;
-    task.clockEl.textContent = R.clockText(task.turn);
+    task.badgeEl.textContent = "";
+    task.badgeEl.className = `status-dot dot-${status}`;
+    task.badgeEl.title = R.badgeText(task.turn);
+    task.badgeEl.setAttribute("aria-label", R.badgeText(task.turn));
+    task.cancelEl.hidden = status !== "running";
+    const shownTitle = R.truncateTitle(title);
+    task.titleEl.textContent = shownTitle;
+    // Full title on hover when the top title was truncated.
+    task.titleEl.title = shownTitle !== title ? title : "";
+    task.titleEl.setAttribute("aria-label", title);
+    task.clockEl.textContent = R.dateClockText(task.turn);
     task.bodyEl.hidden = !expanded;
   }
 
@@ -203,7 +221,7 @@
     const running = [...tasks.values()]
       .filter((t) => statusOf(t) === "running").length;
     const count = tasks.size
-      ? `${tasks.size} task${tasks.size === 1 ? "" : "s"}`
+      ? `${tasks.size} main task${tasks.size === 1 ? "" : "s"}`
         + (running ? ` \u00b7 ${running} running` : "")
       : "";
     if (countEl.textContent !== count) countEl.textContent = count;
@@ -242,7 +260,7 @@
     const ids = data.turnIds ?? [];
     // Evicted tasks leave the stack; unknown ids arrive by delta.
     for (const [turnId, task] of tasks) {
-      if (ids.length && !ids.includes(turnId)) {
+      if (!ids.includes(turnId)) {
         task.el.remove();
         tasks.delete(turnId);
       }
@@ -290,8 +308,25 @@
 
   app.addEventListener("click", (event) => {
     if (event.target.closest("#close")) {
-      applySnapshotAll({ tasks: [] });
+      // Confirmable, never auto-executed: the host shows a
+      // modal first; nothing clears until it is confirmed.
       if (host) host.postMessage({ type: "clear" });
+      return;
+    }
+    const cancelBtn = event.target.closest("[data-cancel-task]");
+    if (cancelBtn && host) {
+      // Host confirms in a modal before canceling; the button
+      // stays usable if the dialog is dismissed.
+      host.postMessage({ type: "cancelTask",
+        turnId: cancelBtn.dataset.cancelTask });
+      return;
+    }
+    const deleteBtn = event.target.closest("[data-delete-task]");
+    if (deleteBtn && host) {
+      // No optimistic removal: host confirms in a modal first,
+      // then its snapshot removes the box.
+      host.postMessage({ type: "deleteTask",
+        turnId: deleteBtn.dataset.deleteTask });
       return;
     }
     const head = event.target.closest("[data-toggle-task]");

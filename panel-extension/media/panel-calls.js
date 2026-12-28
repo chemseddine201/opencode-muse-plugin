@@ -56,10 +56,18 @@
     return rows.join("");
   }
   function toolCallsHtml(text) {
-    const t = String(text ?? "").trim();
+    const t = String(text ?? "").trim()
+      .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
     if (!t.startsWith("{") && !t.startsWith("[")) return "";
     let parsed;
     try { parsed = JSON.parse(t); } catch { return ""; }
+    // {"type":"text","text":"## Report\n\n..."} is an answer, not
+    // data: render its text as Markdown, never the raw envelope.
+    if (parsed && !Array.isArray(parsed)
+        && typeof parsed.text === "string"
+        && (parsed.type === "text" || !parsed.type)) {
+      return `<div class="call-text md">${bodyHtml(parsed.text)}</div>`;
+    }
     const calls = Array.isArray(parsed) ? parsed
       : Array.isArray(parsed?.calls) ? parsed.calls
       : Array.isArray(parsed?.tool_calls) ? parsed.tool_calls
