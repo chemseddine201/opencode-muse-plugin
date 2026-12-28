@@ -67,7 +67,7 @@ test("scan: only finished, non-commentary replies after the anchor count", () =>
 
 test("agent activity layer: settings, structured fields only, weak hints", () => {
   assert.equal(agentStatusConfig({ OPENCODE_MUSE_PLUGIN_AGENT_STATUS: "off" }), null);
-  assert.deepEqual(agentStatusConfig({}, "t1").args, ["raw", "subagents.status"]);
+  assert.deepEqual(agentStatusConfig({}, "t1").args, ["raw", "subagents.list"]);
   assert.deepEqual(agentStatusConfig({
     OPENCODE_MUSE_PLUGIN_AGENT_STATUS_ROUTE: "subagents.list",
     OPENCODE_MUSE_PLUGIN_AGENT_STATUS_QUERY: "session_id={thread}" }, "t1").args,

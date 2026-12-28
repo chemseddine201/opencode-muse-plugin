@@ -50,6 +50,16 @@ test("subagents.status: defensive shapes, changes only", () => {
   assert.deepEqual(subagentStatusLines(shape, agents).map((e) => e.text),
     ["worker-1: completed"]);
 
+  // Proven subagents.list shape: result.active/recent, prompt label.
+  const listState = new Map();
+  const list = { ok: true, result: { active_count: 1, recent_count: 1,
+    active: [{ agent_id: "a9", parent_agent_id: "root", status: "running",
+      prompt: "Fix the panel details\nmore" }],
+    recent: [{ agent_id: "a8", status: "completed", prompt: "Old task" }] } };
+  assert.deepEqual(subagentStatusLines(list, listState).map((e) => e.text),
+    ["Fix the panel details: running", "Old task: completed"]);
+  assert.deepEqual(subagentStatusLines(list, listState), []);
+
   // Unknown/malformed shapes: no invented lines.
   for (const bad of [null, 42, "x", {}, { agents: "no" },
     { agents: [null, {}] }]) {

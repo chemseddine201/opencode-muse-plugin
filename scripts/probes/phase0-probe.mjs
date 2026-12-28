@@ -189,8 +189,6 @@ async function main() {
   if (python) {
     const helper = join(HERE, "phase0-subscribe.py");
     const subs = [
-      { src: "activity.subscribe", args: ["activity.subscribe"] },
-      { src: "activity.subscribe-thread", args: ["activity.subscribe", "--thread", a.thread] },
       { src: "chat.subscribe-raw-thread", args: ["chat.subscribe", "--thread", a.thread] },
     ];
     for (const s of subs) {

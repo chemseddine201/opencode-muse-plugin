@@ -79,13 +79,16 @@ const RUNNING_STATES = new Set([
 export function subagentRunningState(json) {
   try {
     if (!json || typeof json !== "object") return { known: false, running: 0 };
-    const count = json.running ?? json.running_count ?? json.active
+    const r = json.result && typeof json.result === "object" ? json.result : json;
+    const count = r.active_count ?? json.running ?? json.running_count
       ?? json.active_count ?? json.count;
     if (Number.isInteger(count) && count >= 0) {
       return { known: true, running: count };
     }
     let agents = null;
-    if (Array.isArray(json)) agents = json;
+    if (Array.isArray(r.active)) agents = r.active;
+    else if (r.row && typeof r.row === "object") agents = [r.row];
+    else if (Array.isArray(json)) agents = json;
     else {
       for (const key of ["agents", "subagents", "items", "results", "workers"]) {
         if (Array.isArray(json[key])) { agents = json[key]; break; }

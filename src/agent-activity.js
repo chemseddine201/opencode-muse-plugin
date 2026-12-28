@@ -41,7 +41,7 @@ export function _resetAgentActivity() {
 export function agentStatusConfig(env = process.env, threadId = null) {
   const pick = (name) => env[`OPENCODE_MUSE_PLUGIN_${name}`];
   if (pick("AGENT_STATUS") === "off") return null;
-  const route = pick("AGENT_STATUS_ROUTE") || "subagents.status";
+  const route = pick("AGENT_STATUS_ROUTE") || "subagents.list";
   const args = ["raw", route];
   const query = pick("AGENT_STATUS_QUERY");
   if (query) {

@@ -19,6 +19,13 @@ import json
 import sys
 import time
 
+# Windows consoles default to charmap; raw records carry Arabic/emoji.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def main(argv):
     if not argv:

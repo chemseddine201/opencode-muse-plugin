@@ -160,15 +160,15 @@ if (args[0] === "watch") {
   } else {
     setTimeout(() => process.exit(0), 300);
   }
-} else if (args[0] === "raw" && args[1] === "subagents.status"
+} else if (args[0] === "raw" && args[1] === "subagents.list"
     && process.env.FAKE_MUSE_STATUS === "fail") {
   // What the owner's logs show: the route fails on every call.
   console.error("gateway error 404: route not found");
   process.exit(1);
-} else if (args[0] === "raw" && args[1] === "subagents.status") {
+} else if (args[0] === "raw" && args[1] === "subagents.list") {
   const state = readState();
   const running = state && Date.now() < state.until ? 2 : 0;
-  console.log(JSON.stringify({ running }));
+  console.log(JSON.stringify({ ok: true, result: { active_count: running, recent_count: 0, active: running ? [{ agent_id: "f1", status: "running", prompt: "fake worker" }, { agent_id: "f2", status: "running", prompt: "fake worker 2" }] : [], recent: running ? [] : [{ agent_id: "f1", status: "completed", prompt: "fake worker" }, { agent_id: "f2", status: "completed", prompt: "fake worker 2" }] } }));
   process.exit(0);
 } else if (args[0] === "send") {
   const waitIdx = args.indexOf("--wait");

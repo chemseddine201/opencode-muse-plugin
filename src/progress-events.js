@@ -101,6 +101,22 @@ export function watchRowToProgress(line, seen = new Set()) {
 function agentArray(json) {
   if (Array.isArray(json)) return json;
   if (!json || typeof json !== "object") return null;
+  // Proven shape (Phase 0 probe, 2026-12-28): subagents.list ->
+  // {ok, result:{active_count, recent_count, active:[...], recent:[...]}}
+  // rows carry agent_id/parent_agent_id/status/prompt. status with
+  // agent_id -> {ok, result:{row:{...}}}.
+  const r = json.result && typeof json.result === "object" ? json.result : json;
+  if (r.row && typeof r.row === "object") return [r.row];
+  const rows = [...(Array.isArray(r.active) ? r.active : []),
+    ...(Array.isArray(r.recent) ? r.recent : [])];
+  if (rows.length || Array.isArray(r.active)) {
+    const seen = new Set();
+    return rows.filter((a) => {
+      const id = a?.agent_id ?? a?.id;
+      if (!id || seen.has(id)) return Boolean(id) ? false : true;
+      seen.add(id); return true;
+    });
+  }
   for (const key of ["agents", "subagents", "items", "results", "workers"]) {
     if (Array.isArray(json[key])) return json[key];
   }
@@ -130,13 +146,15 @@ export function subagentStatusLines(json, state = new Map()) {
       const labelById = new Map();
       agents.forEach((agent) => {
         const id = firstString(agent, ["id", "agent_id", "session_id"]);
-        const name = firstString(agent, ["name", "label", "title", "task"]);
+        const name = firstString(agent, ["name", "label", "title", "task"])
+          || clean(String(agent.prompt ?? "").split("\n")[0]).slice(0, 80);
         if (id && name) labelById.set(id, name);
       });
       agents.forEach((agent, i) => {
         if (!agent || typeof agent !== "object") return;
         const id = firstString(agent, ["id", "agent_id", "session_id"]) || `#${i}`;
-        const name = firstString(agent, ["name", "label", "title", "task"]);
+        const name = firstString(agent, ["name", "label", "title", "task"])
+          || clean(String(agent.prompt ?? "").split("\n")[0]).slice(0, 80);
         const status = firstString(agent, ["status", "state", "phase"]);
         if (!name && !status) return;
         const label = name || "subagent";
@@ -160,7 +178,8 @@ export function subagentStatusLines(json, state = new Map()) {
       return out;
     }
     // Count-only shape, e.g. {running: 2}: report changes in the count.
-    const running = json?.running ?? json?.running_count ?? json?.active;
+    const running = json?.running ?? json?.running_count
+      ?? json?.result?.active_count ?? json?.active_count;
     if (Number.isInteger(running) && state.get("__running") !== running) {
       const firstObservation = !state.has("__running");
       state.set("__running", running);

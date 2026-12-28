@@ -69,7 +69,7 @@ export function startProgressEvents(opts, threadId, onProgress, abortSignal, bas
     statusInFlight = (async () => {
       try {
         const res = await runOnce({
-          command: opts.command, args: ["raw", "subagents.status"],
+          command: opts.command, args: ["raw", "subagents.list"],
           timeoutMs: 30_000, abortSignal, env: opts.env, spawnImpl: opts._spawn,
         });
         const json = parseJsonOutput(res, "subagents.status");

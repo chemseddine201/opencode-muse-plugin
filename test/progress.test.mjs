@@ -41,8 +41,8 @@ test("sendToMuse emits event-driven progress during slow turn (no polling)", asy
   }, undefined, (ev) => events.push(ev.text));
   assert.equal(text, "slow reply");
   assert.deepEqual([...events].sort(),
-    ["2 subagents running", "Started 2 subagents", "Subagents completed"]);
-  assert.ok(counters.watchRows >= 2 && counters.emitted === 3);
+    ["Started 2 subagents", "fake worker 2: completed", "fake worker 2: running", "fake worker: completed", "fake worker: running"]);
+  assert.ok(counters.watchRows >= 2 && counters.emitted === 5);
   assert.ok(counters.statusChecks >= 1 && counters.statusErrors === 0);
 });
 
@@ -60,7 +60,7 @@ test("OpenCode stream: real progress lines in reasoning part before reply", asyn
   for await (const part of stream) parts.push(part);
   const reasoning = parts.filter((p) => p.type === "reasoning-delta").map((p) => p.delta).join("");
   assert.match(reasoning, /Started 2 subagents/);
-  assert.match(reasoning, /2 subagents running/);
+  assert.match(reasoning, /fake worker: running/);
   const text = parts.filter((p) => p.type === "text-delta").map((p) => p.delta).join("");
   assert.equal(text, "slow reply");
 });
