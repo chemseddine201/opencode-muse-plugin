@@ -8,7 +8,7 @@ import {
   createLineSplitter, formatProgressCounters, isMeaningfulWatchRow,
   newProgressCounters, subagentStatusLines, watchRowToProgress,
 } from "./progress-events.js";
-import { logLine } from "./debug.js";
+import { logLine } from "./debug.js"; import { createPanelTurn } from "./panel-bus.js";
 import { collectTurnReplies, subagentRunningState } from "./turn-completion.js";
 import { extractProgressEvents, historyBaseline } from "./progress.js";
 
@@ -447,7 +447,7 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
   // Subscribe before the final send so this turn's events are caught.
   // The subscription now lives through collection: watch
   // activity extends the quiet deadline after the first reply.
-  const events = startProgressEvents(opts, threadId, onProgress, abortSignal, baselineSeq);
+  const panel = createPanelTurn(opts); const events = startProgressEvents(opts, threadId, panel.wrap(onProgress), abortSignal, baselineSeq);
   try {
     const res = await runOnce({
       command: opts.command,
@@ -466,7 +466,7 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
       );
     }
     if (!opts.turnCollectEnabled || baselineSeq === null) {
-      return { text: reply, threadId };
+      panel.finish(reply); return { text: reply, threadId };
     }
     // muse-cli send returns the FIRST reply; if subagents are still
     // working, the final report is a later message. Collect it.
@@ -489,9 +489,9 @@ export async function sendToMuse(promptText, options = {}, abortSignal, onProgre
       (counters.collectedReplies ?? 0) + collected.replies.length;
     counters.closedBy = collected.closedBy;
     counters.collectMs = Date.now() - collectStartedAt;
-    return { text: collected.text, threadId };
+    panel.finish(collected.text); return { text: collected.text, threadId };
   } finally {
-    events.stop();
+    events.stop(); panel.close();
     // Counters in every leg (OpenCode / proxy / Antigravity extend):
     // numbers only, to the --log file when configured.
     logLine(`[muse-turn] ${formatProgressCounters(counters)}`);
