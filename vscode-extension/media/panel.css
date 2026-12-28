@@ -1,0 +1,53 @@
+/* Muse Panel styles (0.1.0) — VS Code theme variables only. */
+* { box-sizing: border-box; }
+body {
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+  margin: 0; padding: 10px;
+}
+button { font: inherit; color: inherit; background: none; border: none;
+  cursor: pointer; padding: 0; text-align: left; }
+.empty { color: var(--vscode-descriptionForeground); }
+.turn-head { display: flex; gap: 8px; align-items: baseline;
+  padding-bottom: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+.turn-title { font-weight: 600; }
+.turn-status { text-transform: capitalize;
+  color: var(--vscode-descriptionForeground); }
+.turn-status.status-done { color: var(--vscode-testing-iconPassed, #4caf7d); }
+.turn-status.status-error { color: var(--vscode-errorForeground); }
+.duration { margin-left: auto; color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.checklist { padding: 8px 2px; display: grid; gap: 4px;
+  border-bottom: 1px solid var(--vscode-panel-border); }
+.check { display: flex; gap: 8px; align-items: baseline; }
+.check.status-done { color: var(--vscode-descriptionForeground); }
+.check.status-pending { opacity: 0.55; }
+.stage { margin-top: 10px; border: 1px solid var(--vscode-panel-border);
+  border-radius: 8px; overflow: hidden;
+  background: var(--vscode-editorWidget-background); }
+.stage-head { display: flex; gap: 8px; align-items: baseline; width: 100%;
+  padding: 8px 10px; font-weight: 600; }
+.stage-head:hover { background: var(--vscode-list-hoverBackground); }
+.rows { padding: 2px 10px 8px; display: grid; gap: 6px; }
+.row { display: flex; gap: 8px; align-items: flex-start; }
+.row-main { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.row-title { overflow-wrap: anywhere; }
+.status-icon { width: 1em; text-align: center; flex: none; }
+.row.status-done .status-icon, .check.status-done .status-icon {
+  color: var(--vscode-testing-iconPassed, #4caf7d); }
+.row.status-error .status-icon, .check.status-error .status-icon {
+  color: var(--vscode-errorForeground); }
+.row.status-canceled, .check.status-canceled { opacity: 0.55; }
+.spin-true { display: inline-block; animation: muse-spin 1.2s linear infinite; }
+@keyframes muse-spin { to { transform: rotate(360deg); } }
+.type-icon { color: var(--vscode-descriptionForeground); flex: none; }
+.target { color: var(--vscode-textLink-foreground); overflow-wrap: anywhere; }
+.target:hover { text-decoration: underline; }
+.toggle { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+.detail { margin: 4px 0 2px; padding: 8px; white-space: pre-wrap;
+  overflow-wrap: anywhere; max-height: 320px; overflow: auto;
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-panel-border); border-radius: 6px;
+  font-family: var(--vscode-editor-font-family); font-size: 0.92em; }

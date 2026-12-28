@@ -1,0 +1,171 @@
+// Muse Panel extension host (0.1.0).
+// Watches the opencode-muse-plugin panel bus file with fs.watch
+// (event-driven, no polling), keeps the latest turn's stages/rows,
+// and forwards them to the sidebar webview via postMessage — the
+// same surface pattern Antigravity uses for its progress card.
+// All rendering code is ours; no Google code or assets.
+
+"use strict";
+const vscode = require("vscode");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+function eventsFile() {
+  const configured = vscode.workspace
+    .getConfiguration("musePanel").get("eventsFile");
+  if (configured) return configured;
+  const base = process.env.XDG_CONFIG_HOME
+    || path.join(os.homedir(), ".config");
+  return path.join(base, "opencode-muse-plugin", "panel-events.ndjson");
+}
+
+/** Latest-turn state: stages and rows keyed by id, order preserved. */
+function createState() {
+  return { turnId: null, turn: null, stages: new Map(), rows: new Map() };
+}
+
+function applyEvent(state, ev) {
+  if (!ev || ev.v !== 1) return false;
+  if (ev.kind === "turn" && ev.status === "running"
+      && ev.turnId !== state.turnId) {
+    state.turnId = ev.turnId;
+    state.stages.clear();
+    state.rows.clear();
+  }
+  if (ev.turnId !== state.turnId) return false;
+  if (ev.kind === "turn") state.turn = ev;
+  else if (ev.kind === "stage") state.stages.set(ev.id, ev);
+  else if (ev.kind === "row") state.rows.set(ev.id, ev);
+  else return false;
+  return true;
+}
+
+function snapshot(state) {
+  return { type: "snapshot", turn: state.turn,
+    stages: [...state.stages.values()], rows: [...state.rows.values()] };
+}
+
+class PanelProvider {
+  constructor(context) {
+    this.context = context;
+    this.state = createState();
+    this.offset = 0;
+    this.leftover = "";
+    this.view = null;
+    this.watcher = null;
+    this.file = eventsFile();
+    this.readTail(true);
+    this.watch();
+  }
+
+  watch() {
+    const dir = path.dirname(this.file);
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* read-only */ }
+    const onChange = () => this.readTail(false);
+    try {
+      this.watcher = fs.watch(dir, (_event, name) => {
+        if (!name || name === path.basename(this.file)) onChange();
+      });
+    } catch { this.watcher = null; }
+  }
+
+  /** Read only appended bytes; truncation/rotation resets offset. */
+  readTail(initial) {
+    let stat;
+    try { stat = fs.statSync(this.file); } catch { return; }
+    if (stat.size < this.offset) { this.offset = 0; this.leftover = ""; }
+    if (stat.size === this.offset && !initial) return;
+    let text = "";
+    try {
+      const fd = fs.openSync(this.file, "r");
+      const len = stat.size - this.offset;
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, this.offset);
+      fs.closeSync(fd);
+      text = buf.toString("utf8");
+    } catch { return; }
+    this.offset = stat.size;
+    const lines = (this.leftover + text).split("\n");
+    this.leftover = lines.pop() ?? "";
+    let changed = false;
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try { changed = applyEvent(this.state, JSON.parse(line)) || changed; }
+      catch { /* one malformed line never breaks the panel */ }
+    }
+    if (changed) this.post();
+  }
+
+  post() {
+    if (this.view) this.view.webview.postMessage(snapshot(this.state));
+  }
+
+  clear() {
+    this.state = createState();
+    this.post();
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(
+        this.context.extensionUri, "media")] };
+    view.webview.html = this.html(view.webview);
+    view.webview.onDidReceiveMessage((msg) => this.onMessage(msg));
+    this.post();
+  }
+
+  async onMessage(msg) {
+    try {
+      if (msg?.type === "openFile" && msg.path) {
+        const doc = await vscode.workspace.openTextDocument(
+          vscode.Uri.file(msg.path));
+        const editor = await vscode.window.showTextDocument(doc);
+        if (msg.line) {
+          const pos = new vscode.Position(Math.max(0, msg.line - 1), 0);
+          editor.selection = new vscode.Selection(pos, pos);
+          editor.revealRange(new vscode.Range(pos, pos),
+            vscode.TextEditorRevealType.InCenter);
+        }
+      } else if (msg?.type === "openUrl" && /^https?:\/\//.test(msg.url)) {
+        await vscode.env.openExternal(vscode.Uri.parse(msg.url));
+      } else if (msg?.type === "ready") {
+        this.post();
+      }
+    } catch { /* target may not exist locally; panel stays usable */ }
+  }
+
+  html(webview) {
+    const nonce = Math.random().toString(36).slice(2)
+      + Math.random().toString(36).slice(2);
+    const media = (name) => webview.asWebviewUri(vscode.Uri.joinPath(
+      this.context.extensionUri, "media", name));
+    return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+<link rel="stylesheet" href="${media("panel.css")}">
+</head><body>
+<div id="app"><p class="empty">Waiting for a Muse turn…</p></div>
+<script nonce="${nonce}" src="${media("panel.js")}"></script>
+</body></html>`;
+  }
+
+  dispose() { this.watcher?.close(); }
+}
+
+function activate(context) {
+  const provider = new PanelProvider(context);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider("muse.panel", provider),
+    // muse.panel.focus is auto-provided by VS Code for the view id.
+    vscode.commands.registerCommand("muse.panel.clear", () =>
+      provider.clear()),
+    provider,
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate,
+  _test: { createState, applyEvent, snapshot, eventsFile } };
