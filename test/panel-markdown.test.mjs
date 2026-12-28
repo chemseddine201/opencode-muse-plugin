@@ -1,0 +1,95 @@
+// Muse Panel markdown: responses render as real Markdown
+// (headings, lists, code, tables, links) with safe escaping --
+// a response can never inject markup or a javascript: URL.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import vm from "node:vm";
+import { panelSourceDir } from "../src/panel-install.js";
+
+function load() {
+  const win = {};
+  for (const file of ["panel-markdown.js", "panel-render.js"]) {
+    vm.runInNewContext(readFileSync(
+      join(panelSourceDir(), "media", file), "utf8"),
+    { window: win });
+  }
+  return win;
+}
+
+test("markdown: headings, lists, code, table, links render", () => {
+  const { MusePanelMarkdown: md } = load();
+  const html = md.mdHtml([
+    "# Result",
+    "",
+    "Done **now** with `npm test` and [docs](https://example.com/a).",
+    "",
+    "- first",
+    "- second",
+    "  - nested",
+    "- [x] shipped",
+    "",
+    "1. one",
+    "2. two",
+    "",
+    "```js",
+    "const x = 1 < 2;",
+    "```",
+    "",
+    "| Name | Count |",
+    "| --- | ---: |",
+    "| tasks | 4 |",
+    "",
+    "> quoted *line*",
+    "",
+    "---",
+  ].join("\n"));
+  assert.match(html, /<h3 class="md-h">Result<\/h3>/);
+  assert.match(html, /<strong>now<\/strong>/);
+  assert.match(html, /<code>npm test<\/code>/);
+  assert.match(html,
+    /<button class="md-link" data-md-url="https:\/\/example\.com\/a">docs<\/button>/);
+  assert.match(html, /<ul><li>first<\/li><li>second<ul><li>nested<\/li><\/ul><\/li>/);
+  assert.match(html, /md-task">\u2611<\/span> shipped/);
+  assert.match(html, /<ol><li>one<\/li><li>two<\/li><\/ol>/);
+  assert.match(html,
+    /<pre class="md-code"><code>const x = 1 &lt; 2;<\/code><\/pre>/);
+  assert.match(html, /<table>/);
+  assert.match(html, /<th style="text-align:left">Name<\/th>/);
+  assert.match(html, /<td style="text-align:right">4<\/td>/);
+  assert.match(html, /<blockquote class="md-quote"><p>quoted <em>line<\/em><\/p><\/blockquote>/);
+  assert.match(html, /<hr class="md-hr">/);
+});
+
+test("markdown: escaping is safe against injection", () => {
+  const { MusePanelMarkdown: md } = load();
+  const html = md.mdHtml([
+    '<script>alert(1)</script>',
+    "",
+    '[click](javascript:alert(1)) and ![x](https://e.com/i.png" onerror="alert(1))',
+    "",
+    "`<b>literal</b>` and **<i>bold</i>**",
+  ].join("\n"));
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.doesNotMatch(html, /onerror="/);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /<code>&lt;b&gt;literal&lt;\/b&gt;<\/code>/);
+  assert.match(html, /<strong>&lt;i&gt;bold&lt;\/i&gt;<\/strong>/);
+});
+
+test("markdown: summary/details body renders Markdown, not raw text", () => {
+  const win = load();
+  const R = win.MusePanelRender;
+  const html = R.detailHtml({ kind: "completed",
+    detailTitle: "Summary", startedAt: 1000,
+    detail: "## Done\n\n- panel 0.8.2\n- **four** task boxes" });
+  assert.match(html, /<h2 class="detail-title">Summary<\/h2>/);
+  assert.match(html, /<div class="detail-text md">/);
+  assert.match(html, /<h4 class="md-h">Done<\/h4>/);
+  assert.match(html, /<li>panel 0\.8\.2<\/li>/);
+  assert.match(html, /<strong>four<\/strong>/);
+  assert.doesNotMatch(html, /## Done/);
+});

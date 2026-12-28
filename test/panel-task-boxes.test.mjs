@@ -1,0 +1,189 @@
+// Muse Panel webview: one column of task boxes. Several tasks
+// stack chronologically, each box holds its own timeline and
+// details under the task, click opens/collapses. Minimal DOM stub
+// (no jsdom in this repo) covering what panel.js touches.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import vm from "node:vm";
+import { panelSourceDir } from "../src/panel-install.js";
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = []; this.parent = null;
+    this.className = ""; this.dataset = {}; this.style = {};
+    this.attrs = {}; this.hidden = false; this.id = "";
+    this._text = ""; this._html = ""; this.listeners = {};
+  }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get textContent() {
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }
+  set innerHTML(html) {
+    this._html = html; this.children = []; this._text = "";
+    const stack = [this];
+    const re = /<(\/?)([a-zA-Z][\w-]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g;
+    let m;
+    while ((m = re.exec(html))) {
+      if (m[4] != null) {
+        if (m[4].trim()) stack.at(-1)._text += m[4];
+        continue;
+      }
+      if (m[1] === "/") { if (stack.length > 1) stack.pop(); continue; }
+      const el = new El(m[2]);
+      for (const a of m[3].matchAll(/([\w-]+)(?:="([^"]*)")?/g)) {
+        if (a[1] === "class") el.className = a[2] ?? "";
+        else if (a[1] === "id") el.id = a[2] ?? "";
+        else if (a[1] === "hidden") el.hidden = true;
+        else if (a[1].startsWith("data-")) {
+          const key = a[1].slice(5).replace(/-(\w)/g,
+            (_, c) => c.toUpperCase());
+          el.dataset[key] = a[2] ?? "";
+        } else el.attrs[a[1]] = a[2] ?? "";
+      }
+      stack.at(-1).append(el);
+      stack.push(el);
+    }
+  }
+  get innerHTML() { return this._html; }
+  append(child) {
+    child.remove();
+    child.parent = this;
+    this.children.push(child);
+  }
+  remove() {
+    if (!this.parent) return;
+    const i = this.parent.children.indexOf(this);
+    if (i >= 0) this.parent.children.splice(i, 1);
+    this.parent = null;
+  }
+  matches(sel) {
+    if (sel.startsWith(".")) {
+      return this.className.split(/\s+/).includes(sel.slice(1));
+    }
+    if (sel.startsWith("#")) return this.id === sel.slice(1);
+    const data = sel.match(/^\[data-([\w-]+)\]$/);
+    if (data) {
+      const key = data[1].replace(/-(\w)/g, (_, c) => c.toUpperCase());
+      return key in this.dataset;
+    }
+    return this.tagName === sel.toUpperCase();
+  }
+  querySelector(sel) {
+    for (const child of this.children) {
+      if (child.matches(sel)) return child;
+      const found = child.querySelector(sel);
+      if (found) return found;
+    }
+    return null;
+  }
+  closest(sel) {
+    let el = this;
+    while (el) {
+      if (el.matches?.(sel)) return el;
+      el = el.parent;
+    }
+    return null;
+  }
+  setAttribute(name, value) { this.attrs[name] = value; }
+  getAttribute(name) { return this.attrs[name]; }
+  addEventListener(type, fn) { this.listeners[type] = fn; }
+}
+
+function loadPanel() {
+  const app = new El("div");
+  app.id = "app";
+  const document = {
+    hidden: false,
+    createElement: (tag) => new El(tag),
+    getElementById: (id) => (id === "app" ? app
+      : app.querySelector("#" + id)),
+    addEventListener: () => {},
+  };
+  const win = { listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; } };
+  const ctx = { window: win, document, console,
+    setInterval: () => 1, clearInterval: () => {} };
+  for (const file of ["panel-markdown.js", "panel-render.js"]) {
+    vm.runInNewContext(readFileSync(join(panelSourceDir(),
+      "media", file), "utf8"), ctx);
+  }
+  vm.runInNewContext(readFileSync(join(panelSourceDir(),
+    "media", "panel.js"), "utf8"), ctx);
+  const send = (data) => win.listeners.message({ data });
+  const click = (el) => app.listeners.click({ target: el });
+  return { app, send, click };
+}
+
+const task = (n, status) => ({
+  turnId: `t${n}`, title: `Task ${n} title`,
+  turn: { status, prompt: `Do task ${n}`, startedAt: n * 10000,
+    endedAt: status === "done" ? n * 10000 + 5000 : null },
+  stages: [],
+  rows: [
+    { id: `a${n}`, type: "subagent", agent: `worker-${n}`,
+      task: `work on task ${n}`, status, order: 2,
+      startedAt: n * 10000 + 1000, title: `Subagent: worker-${n}` },
+    { id: `s${n}`, type: "view_file", agent: `worker-${n}`,
+      parentId: `a${n}`, status, order: 3,
+      startedAt: n * 10000 + 2000, title: `Read file-${n}.js` },
+    ...(status === "done" ? [{ id: `f${n}`, entry: "final",
+      type: "generic", agent: "main", status: "done", order: 4,
+      startedAt: n * 10000 + 4000, title: "Final report",
+      detail: `Summary of task ${n}.` }] : []),
+  ],
+});
+
+test("webview: four task boxes, content inside, click toggles", () => {
+  const { app, send, click } = loadPanel();
+  send({ type: "snapshotAll", tasks: [
+    task(1, "done"), task(2, "done"),
+    task(3, "running"), task(4, "done"),
+  ] });
+  const boxes = () => app.querySelector(".tasks").children;
+  assert.deepEqual(boxes().map((b) => b.dataset.turnId),
+    ["t1", "t2", "t3", "t4"], "chronological stack, one column");
+  const [b1, b2, b3, b4] = boxes();
+  // Running + newest open by default, older finished collapsed.
+  assert.equal(b1.querySelector(".task-body").hidden, true);
+  assert.equal(b2.querySelector(".task-body").hidden, true);
+  assert.equal(b3.querySelector(".task-body").hidden, false);
+  assert.equal(b4.querySelector(".task-body").hidden, false);
+  assert.match(b4.querySelector(".badge").textContent, /Complete/);
+  assert.match(b3.querySelector(".badge").textContent, /In Progress/);
+  // Content lives inside its own box, never another task's.
+  assert.match(b4.querySelector(".side").textContent,
+    /SUBAGENT 01/);
+  assert.match(b4.querySelector(".side").textContent,
+    /Read file-4\.js/);
+  assert.doesNotMatch(b4.querySelector(".side").textContent,
+    /file-3/);
+  assert.match(b4.querySelector(".detail-pane").innerHTML,
+    /Summary of task 4/);
+  // Click a collapsed head: box opens with its own content.
+  click(b1.querySelector(".task-head"));
+  assert.equal(b1.querySelector(".task-body").hidden, false);
+  assert.equal(b1.querySelector(".task-head")
+    .getAttribute("aria-expanded"), "true");
+  assert.match(b1.querySelector(".side").textContent,
+    /Read file-1\.js/);
+  assert.match(b1.querySelector(".detail-pane").innerHTML,
+    /Summary of task 1/);
+  // Click again: collapses, others untouched.
+  click(b1.querySelector(".task-head"));
+  assert.equal(b1.querySelector(".task-body").hidden, true);
+  assert.equal(b4.querySelector(".task-body").hidden, false);
+  // A delta for t2 updates only t2.
+  send({ type: "delta", turnId: "t2", title: "Task 2 renamed",
+    turn: null, stages: [], rows: [] });
+  assert.match(b2.querySelector(".task-title").textContent,
+    /Task 2 renamed/);
+  assert.match(b1.querySelector(".task-title").textContent,
+    /work on task 1|Task 1/);
+  // Order message evicts a box from the stack.
+  send({ type: "order", turnIds: ["t2", "t3", "t4"] });
+  assert.deepEqual(boxes().map((b) => b.dataset.turnId),
+    ["t2", "t3", "t4"]);
+});

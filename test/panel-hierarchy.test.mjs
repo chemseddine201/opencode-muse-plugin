@@ -136,7 +136,7 @@ test("host posts only the items an event changed", () => {
     const { createState, applyEvent } = ext._test;
     const s = createState();
     assert.equal(applyEvent(s, { v: 1, kind: "turn", turnId: "t1",
-      status: "running" }), "reset");
+      status: "running" }), "turn");
     assert.equal(applyEvent(s, { v: 1, kind: "row", turnId: "t1",
       id: "row-3" }), "row:row-3");
     assert.equal(applyEvent(s, { v: 1, kind: "row", turnId: "old",
@@ -273,12 +273,15 @@ test("sidebar model: badge, timeline, subagent section, detail pane", () => {
     "utf8");
   assert.ok(src.includes("badge") && src.includes("detail-pane")
     && src.includes("data-select-item"),
-  "header badge, selectable timeline, right detail pane");
+  "task box badge, selectable timeline, details under the task");
   const css = readFileSync(join(panelSourceDir(), "media", "panel.css"),
     "utf8");
-  assert.ok(css.includes(".badge-done") && css.includes(".section-head")
+  assert.ok(css.includes(".badge-done") && css.includes(".task-box")
     && css.includes(".file-card") && css.includes(".side-item.selected"),
-  "sidebar design: badge, sections, file cards, selected item");
+  "sidebar design: badge, task boxes, file cards, selected item");
+  assert.ok(src.includes("data-toggle-task")
+    && src.includes("snapshotAll") && !src.includes("turn-tab"),
+  "one column of task boxes, click opens/collapses, no tabs");
 });
 
 test("hierarchy: 7+ nested agents, first two open, rest collapsed", () => {
