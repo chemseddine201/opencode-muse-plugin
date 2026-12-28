@@ -22,7 +22,7 @@ const MAX_TURNS = 6;
 const MAX_TABS = 6;
 // Generic heartbeat titles never name a tab; the tab carries the
 // real task name instead.
-const GENERIC_TITLE = /^(muse is working|working|muse is thinking|muse|done|not working)[.!]?$/i;
+const GENERIC_TITLE = /^(muse is working|working|muse is thinking|muse|done|not working|started \d+ subagents?|muse is writing the reply|sending your request to muse|muse received the request|final report|later report from muse|turn failed)[.!]?$/i;
 
 function tabTitle(st) {
   const stages = [...st.stages.values()].reverse();
