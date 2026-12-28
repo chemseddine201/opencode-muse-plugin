@@ -191,9 +191,10 @@
   }
 
   function render() {
-    // Chronological stack: re-appending in order moves each box
-    // to its place without rebuilding it.
-    for (const turnId of order) {
+    // Newest task on top (owner decision): re-appending in
+    // reverse order moves each box without rebuilding it. The
+    // timeline inside a task stays chronological.
+    for (const turnId of [...order].reverse()) {
       const task = tasks.get(turnId);
       if (task) tasksEl.append(task.el);
     }

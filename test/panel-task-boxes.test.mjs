@@ -1,5 +1,5 @@
 // Muse Panel webview: one column of task boxes. Several tasks
-// stack chronologically, each box holds its own timeline and
+// stack newest firstly, each box holds its own timeline and
 // details under the task, click opens/collapses. Minimal DOM stub
 // (no jsdom in this repo) covering what panel.js touches.
 import { test } from "node:test";
@@ -144,8 +144,8 @@ test("webview: four task boxes, content inside, click toggles", () => {
   ] });
   const boxes = () => app.querySelector(".tasks").children;
   assert.deepEqual(boxes().map((b) => b.dataset.turnId),
-    ["t1", "t2", "t3", "t4"], "chronological stack, one column");
-  const [b1, b2, b3, b4] = boxes();
+    ["t4", "t3", "t2", "t1"], "newest first stack, one column");
+  const [b4, b3, b2, b1] = boxes(); // newest on top
   // Running + newest open by default, older finished collapsed.
   assert.equal(b1.querySelector(".task-body").hidden, true);
   assert.equal(b2.querySelector(".task-body").hidden, true);
@@ -224,7 +224,7 @@ test("webview: four task boxes, content inside, click toggles", () => {
   assert.match(b1.querySelector(".task-title").textContent,
     /work on task 1|Task 1/);
   // Order message evicts a box from the stack.
-  send({ type: "order", turnIds: ["t2", "t3", "t4"] });
+  send({ type: "order", turnIds: ["t4", "t3", "t2"] });
   assert.deepEqual(boxes().map((b) => b.dataset.turnId),
     ["t2", "t3", "t4"]);
 });
