@@ -1,30 +1,62 @@
-// Automatic Muse Panel extension install: copies panel-extension/
-// into the editor's extensions directory so the user never copies
-// anything by hand. A previous install of the same version is moved
-// aside as a timestamped backup (never deleted) and its path printed.
+// Automatic Muse Panel extension install.
+//
+// Why VSIX: copying the extension folder into an editor's
+// extensions directory is NOT an install. Modern editors keep a
+// registry (extensions.json); an unregistered folder is treated as
+// removed on startup ("Marked extension as removed" in the editor
+// log, folder listed in .obsolete) and never loads. The supported
+// path is packaging a .vsix and handing it to each editor's own
+// CLI (--install-extension), which registers it properly.
+//
+// Editors are auto-detected by their data folder in the home
+// directory (Antigravity IDE first, then the other editor), and
+// the panel is installed into every detected editor. If an
+// editor CLI is missing or fails, we fall back to copy +
+// registration in extensions.json (and clearing any .obsolete
+// mark), which is exactly what the CLI would have written.
+// A previous install of the same version is moved aside as a
+// timestamped backup on the copy path (never deleted).
+import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync,
+  cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
+  renameSync, statSync, writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Data-folder names are the editors' own on-disk conventions.
+const EDITORS = [
+  { id: "antigravity-ide", dataDir: ".antigravity-ide",
+    clis: ["antigravity-ide", "antigravity"] },
+  { id: "editor", dataDir: ".vscode", clis: ["code"] },
+];
 
 export function panelSourceDir(root = PACKAGE_ROOT) {
   return join(root, "panel-extension");
 }
 
-/**
- * Default extensions directory of the editor. The directory name is
- * the editor's own on-disk convention; --extensions-dir overrides it
- * for editors that keep extensions elsewhere.
- */
-export function defaultExtensionsDir(env = process.env, home = homedir()) {
+/** Editors present on this machine, Antigravity IDE first. */
+export function detectEditors(env = process.env, home = homedir()) {
   if (env.OPENCODE_MUSE_PLUGIN_EXTENSIONS_DIR) {
-    return env.OPENCODE_MUSE_PLUGIN_EXTENSIONS_DIR;
+    return [{ id: "custom", clis: [],
+      extensionsDir: env.OPENCODE_MUSE_PLUGIN_EXTENSIONS_DIR }];
   }
-  return join(home, ".vscode", "extensions");
+  const found = EDITORS
+    .filter((e) => existsSync(join(home, e.dataDir)))
+    .map((e) => ({ id: e.id, clis: e.clis,
+      extensionsDir: join(home, e.dataDir, "extensions") }));
+  if (found.length) return found;
+  const fallback = EDITORS[EDITORS.length - 1];
+  return [{ id: fallback.id, clis: fallback.clis,
+    extensionsDir: join(home, fallback.dataDir, "extensions") }];
+}
+
+/** First detected editor's extensions directory (compat helper). */
+export function defaultExtensionsDir(env = process.env, home = homedir()) {
+  return detectEditors(env, home)[0].extensionsDir;
 }
 
 export function panelManifest(sourceDir = panelSourceDir()) {
@@ -53,33 +85,170 @@ function timestamp(now = new Date()) {
     + `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
+// --- minimal ZIP writer (stored entries, no compression) --------
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let crc = -1;
+  for (const byte of buf) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ byte) & 0xff];
+  return (crc ^ -1) >>> 0;
+}
+
+function zipStore(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    chunks.push(local, nameBuf, data);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(20, 4);
+    dir.writeUInt16LE(20, 6);
+    dir.writeUInt16LE(0x0800, 8);
+    dir.writeUInt32LE(crc, 16);
+    dir.writeUInt32LE(data.length, 20);
+    dir.writeUInt32LE(data.length, 24);
+    dir.writeUInt16LE(nameBuf.length, 28);
+    dir.writeUInt32LE(offset, 42);
+    central.push(dir, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const centralBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, centralBuf, end]);
+}
+
+function listFiles(dir, base = dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFiles(full, base));
+    else if (entry.isFile()) {
+      out.push({ full, rel: relative(base, full).split(sep).join("/") });
+    }
+  }
+  return out;
+}
+
+const xmlEscape = (s) => String(s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Package panel-extension/ as a .vsix the editor CLI accepts. */
+export function buildVsix(sourceDir, manifest, outPath) {
+  const engine = manifest.engines?.vscode ?? "^1.85.0";
+  const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="${xmlEscape(manifest.name)}" Version="${xmlEscape(manifest.version)}" Publisher="${xmlEscape(manifest.publisher)}"/>
+    <DisplayName>${xmlEscape(manifest.displayName ?? manifest.name)}</DisplayName>
+    <Description xml:space="preserve">${xmlEscape(manifest.description ?? "")}</Description>
+    <Categories>${xmlEscape((manifest.categories ?? ["Other"]).join(","))}</Categories>
+  </Metadata>
+  <Installation>
+    <InstallationTarget Id="Microsoft.VisualStudio.Code"/>
+  </Installation>
+  <Dependencies/>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+  </Assets>
+  <Properties>
+    <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${xmlEscape(engine)}"/>
+  </Properties>
+</PackageManifest>
+`;
+  const contentTypes = `<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="json" ContentType="application/json"/>
+  <Default Extension="js" ContentType="application/javascript"/>
+  <Default Extension="css" ContentType="text/css"/>
+  <Default Extension="svg" ContentType="image/svg+xml"/>
+  <Default Extension="md" ContentType="text/markdown"/>
+  <Default Extension="vsixmanifest" ContentType="text/xml"/>
+  <Default Extension="xml" ContentType="text/xml"/>
+</Types>
+`;
+  const entries = [
+    { name: "[Content_Types].xml", data: Buffer.from(contentTypes) },
+    { name: "extension.vsixmanifest", data: Buffer.from(vsixManifest) },
+    ...listFiles(sourceDir).map(({ full, rel }) => ({
+      name: `extension/${rel}`, data: readFileSync(full),
+    })),
+  ];
+  writeFileSync(outPath, zipStore(entries));
+  return outPath;
+}
+
+// --- registry (extensions.json + .obsolete) ----------------------
+function readJson(file, fallback) {
+  try { return JSON.parse(readFileSync(file, "utf8")); }
+  catch { return fallback; }
+}
+
 /**
- * Install (or dry-run) the panel extension.
- * Returns { sourceDir, extensionsDir, target, backupPath, dryRun }.
+ * Register the copied folder the way the editor CLI would, and
+ * clear any "removed" mark. Without this the editor deletes the
+ * folder's registration on startup and the panel never appears.
  */
-export function installPanel(options = {}) {
-  const {
-    dryRun = false,
-    env = process.env,
-    home = homedir(),
-    log = console.log,
-    now = new Date(),
-  } = options;
-  const sourceDir = resolve(options.sourceDir ?? panelSourceDir());
-  const extensionsDir = resolve(
-    options.extensionsDir ?? defaultExtensionsDir(env, home));
-  const { manifest, target } = panelInstallTarget({ sourceDir, extensionsDir });
+export function registerInstall(extensionsDir, manifest, folder, now = new Date()) {
+  const id = `${manifest.publisher}.${manifest.name}`;
+  const target = join(extensionsDir, folder);
+  const registryPath = join(extensionsDir, "extensions.json");
+  const registry = readJson(registryPath, []);
+  const kept = (Array.isArray(registry) ? registry : [])
+    .filter((e) => e?.identifier?.id !== id);
+  kept.push({
+    identifier: { id },
+    version: manifest.version,
+    location: { $mid: 1,
+      path: `/${target.split(sep).join("/")}`.replace(/^\/\//, "/")
+        .replace(/^\/([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}:`),
+      scheme: "file" },
+    relativeLocation: folder,
+    metadata: { installedTimestamp: now.getTime(),
+      pinned: false, source: "vsix" },
+  });
+  if (existsSync(registryPath)) {
+    cpSync(registryPath,
+      `${registryPath}.bak-panel-${timestamp(now)}`);
+  }
+  writeFileSync(registryPath, JSON.stringify(kept));
+  const obsoletePath = join(extensionsDir, ".obsolete");
+  const obsolete = readJson(obsoletePath, null);
+  if (obsolete && folder in obsolete) {
+    delete obsolete[folder];
+    writeFileSync(obsoletePath, JSON.stringify(obsolete));
+  }
+  return target;
+}
+
+function copyInstall({ sourceDir, extensionsDir, manifest, folder, log, now }) {
+  const target = join(extensionsDir, folder);
   const existed = existsSync(target);
   let backupPath = null;
-
-  if (dryRun) {
-    log(`Would install Muse Panel ${manifest.version} from ${sourceDir}`);
-    log(`  to ${target}`);
-    if (existed) log("  (previous install would be moved aside as a backup)");
-    log("Dry run: nothing was written.");
-    return { sourceDir, extensionsDir, target, backupPath, dryRun };
-  }
-
   mkdirSync(extensionsDir, { recursive: true });
   if (existed) {
     if (!statSync(target).isDirectory()) {
@@ -95,7 +264,98 @@ export function installPanel(options = {}) {
       || !existsSync(join(target, "extension.js"))) {
     throw new Error(`Install verification failed: ${target} is incomplete.`);
   }
-  log(`Muse Panel ${manifest.version} installed to ${target}`);
+  registerInstall(extensionsDir, manifest, folder, now);
+  return { target, backupPath, method: "copy+register" };
+}
+
+function defaultRunCli(cli, args) {
+  if (process.platform === "win32") {
+    // Editor CLIs are .cmd shims; quote every argument ourselves
+    // instead of passing args with shell:true (DEP0190).
+    const quoted = args.map((a) => `"${String(a).replace(/"/g, "")}"`);
+    return spawnSync(`${cli} ${quoted.join(" ")}`,
+      { encoding: "utf8", shell: true, timeout: 120000 });
+  }
+  return spawnSync(cli, args, { encoding: "utf8", timeout: 120000 });
+}
+
+function cliInstall({ editor, vsixPath, manifest, folder, log, runCli }) {
+  for (const cli of editor.clis) {
+    const res = runCli(cli, ["--install-extension", vsixPath, "--force"]);
+    if (res?.error?.code === "ENOENT") continue;
+    const target = join(editor.extensionsDir, folder);
+    const registry = readJson(
+      join(editor.extensionsDir, "extensions.json"), []);
+    const registered = Array.isArray(registry) && registry.some(
+      (e) => e?.identifier?.id === `${manifest.publisher}.${manifest.name}`);
+    if (res?.status === 0 && existsSync(target) && registered) {
+      return { target, backupPath: null, method: `cli:${cli}` };
+    }
+    const detail = (res?.stderr || res?.stdout || res?.error?.message || "")
+      .toString().trim().split("\n").slice(-2).join(" ");
+    log(`Editor CLI ${cli} did not install the panel`
+      + (detail ? ` (${detail})` : "") + "; falling back to copy+register.");
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Install (or dry-run) the panel extension into every detected
+ * editor (Antigravity IDE included), or into --extensions-dir /
+ * the env override when given.
+ * Returns { sourceDir, extensionsDir, target, backupPath, dryRun,
+ *           installs: [{ editor, extensionsDir, target, method }] }.
+ */
+export function installPanel(options = {}) {
+  const {
+    dryRun = false,
+    env = process.env,
+    home = homedir(),
+    log = console.log,
+    now = new Date(),
+    runCli = defaultRunCli,
+  } = options;
+  const sourceDir = resolve(options.sourceDir ?? panelSourceDir());
+  const manifest = panelManifest(sourceDir);
+  const folder = `${manifest.publisher}.${manifest.name}-${manifest.version}`;
+  const editors = options.extensionsDir
+    ? [{ id: "custom", clis: [],
+        extensionsDir: resolve(options.extensionsDir) }]
+    : detectEditors(env, home)
+        .map((e) => ({ ...e, extensionsDir: resolve(e.extensionsDir) }));
+
+  if (dryRun) {
+    for (const editor of editors) {
+      log(`Would install Muse Panel ${manifest.version} `
+        + `into ${editor.id} at ${join(editor.extensionsDir, folder)}`);
+    }
+    log("Dry run: nothing was written.");
+    const first = editors[0];
+    return { sourceDir, extensionsDir: first.extensionsDir,
+      target: join(first.extensionsDir, folder), backupPath: null,
+      dryRun, installs: [] };
+  }
+
+  let vsixPath = null;
+  const installs = [];
+  for (const editor of editors) {
+    let result = null;
+    if (editor.clis.length) {
+      vsixPath ??= buildVsix(sourceDir, manifest,
+        join(tmpdir(), `${folder}.vsix`));
+      result = cliInstall({ editor, vsixPath, manifest, folder, log, runCli });
+    }
+    result ??= copyInstall({ sourceDir, extensionsDir: editor.extensionsDir,
+      manifest, folder, log, now });
+    log(`Muse Panel ${manifest.version} installed to ${result.target} `
+      + `(${editor.id}, ${result.method})`);
+    installs.push({ editor: editor.id,
+      extensionsDir: editor.extensionsDir, ...result });
+  }
   log("Restart the editor, then open the Muse icon in the activity bar.");
-  return { sourceDir, extensionsDir, target, backupPath, dryRun };
+  const first = installs[0];
+  return { sourceDir, extensionsDir: first.extensionsDir,
+    target: first.target, backupPath: first.backupPath,
+    dryRun, installs };
 }
