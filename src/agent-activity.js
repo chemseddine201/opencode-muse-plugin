@@ -89,6 +89,16 @@ export function backgroundHint(row) {
     && /\b(start|spawn|launch|running|working)/i.test(text);
 }
 
+/** Root agent id of a side chat, from its history events, or null. */
+export function rootAgentIdFromHistory(raw) {
+  const events = Array.isArray(raw?.chat_events) ? raw.chat_events : [];
+  for (const ev of events) {
+    const id = ev?.parent_agent_id ?? ev?.payload?.parent_agent_id;
+    if (typeof id === "string" && id.trim()) return id;
+  }
+  return null;
+}
+
 /**
  * One turn's activity view. emit(ev) receives subagent status lines
  * (identity changes) when the status route answers.
@@ -102,6 +112,10 @@ export function createAgentActivity({ opts, threadId, abortSignal, counters,
   let inFlight = null;
   let lastRoute = { known: false, running: 0 };
   let lastCheckAt = 0;
+  // This side chat's root agent. subagents.list is global, so
+  // without it the route answer is about other chats too and must
+  // not be used (unknown -> quiet fallback, no panel pollution).
+  let rootAgentId = opts.rootAgentId ?? null;
 
   const fromLifecycle = () => {
     if (!lifecycle.size) return null;
@@ -111,15 +125,17 @@ export function createAgentActivity({ opts, threadId, abortSignal, counters,
   };
 
   const callRoute = async () => {
-    if (!config || breakerOpen) return { known: false, running: 0 };
+    if (!config || breakerOpen || !rootAgentId) {
+      return { known: false, running: 0 };
+    }
     counters && counters.statusChecks++;
     try {
       const res = await runOnce({ command: opts.command, args: config.args,
         timeoutMs: 20_000, abortSignal, env: opts.env, spawnImpl: opts._spawn });
       const json = parseJsonOutput(res, config.route);
       consecutiveFailures = 0;
-      for (const ev of subagentStatusLines(json, statusMemory)) emit(ev);
-      const state = subagentRunningState(json);
+      for (const ev of subagentStatusLines(json, statusMemory, rootAgentId)) emit(ev);
+      const state = subagentRunningState(json, rootAgentId);
       if (state.known && state.running > 0) evidence = true;
       return state;
     } catch (e) {
@@ -137,6 +153,10 @@ export function createAgentActivity({ opts, threadId, abortSignal, counters,
   };
 
   return {
+    setRootAgentId(id) {
+      if (typeof id === "string" && id.trim()) rootAgentId = id;
+    },
+    rootAgentId: () => rootAgentId,
     /** Feed every watch row / progress event. */
     observe(row) {
       try {
@@ -150,6 +170,9 @@ export function createAgentActivity({ opts, threadId, abortSignal, counters,
     },
     /** Shared in-flight check -> {known, running, source}. */
     check() {
+      // No root yet: not a real check, must not consume the throttle
+      // (the post-delivery check would be swallowed by it).
+      if (!rootAgentId) return Promise.resolve({ known: false, running: 0, source: "none" });
       if (inFlight) return inFlight;
       // One route call per 1.5 s at most; between calls the last answer
       // stands (events can still move a structured lifecycle state).

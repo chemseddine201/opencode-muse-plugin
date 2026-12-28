@@ -131,15 +131,44 @@ function firstString(obj, keys) {
 }
 
 /**
+ * Agents belonging to one side chat: descendants of its root agent
+ * (parent_agent_id chain, transitive). subagents.list is global --
+ * measured 2026-12-28 it lists every chat's agents, so unscoped it
+ * both pollutes the panel and keeps a finished turn open while
+ * unrelated work runs. No root id -> null (caller must not guess).
+ */
+export function scopedAgents(agents, rootAgentId) {
+  if (!Array.isArray(agents) || !rootAgentId) return null;
+  const mine = new Set([rootAgentId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const a of agents) {
+      const id = a?.agent_id ?? a?.id;
+      const parent = a?.parent_agent_id ?? a?.parentAgentId;
+      if (id && parent && mine.has(parent) && !mine.has(id)) {
+        mine.add(id); grew = true;
+      }
+    }
+  }
+  return agents.filter((a) => mine.has(a?.agent_id ?? a?.id)
+    && (a?.agent_id ?? a?.id) !== rootAgentId);
+}
+
+/**
  * Defensive subagents.status/list -> progress lines for CHANGES only.
  * `state` is a Map id->status kept by the caller across checks; a line
  * is emitted when an agent appears or its status changes. Unknown
  * shapes return []. Never throws, never invents names/statuses.
  */
-export function subagentStatusLines(json, state = new Map()) {
+export function subagentStatusLines(json, state = new Map(), rootAgentId = null) {
   const out = [];
   try {
-    const agents = agentArray(json);
+    const all = agentArray(json);
+    // Scoped to this side chat when its root is known; a global
+    // count-only shape is never emitted for a scoped turn.
+    const agents = rootAgentId ? scopedAgents(all, rootAgentId) : all;
+    if (rootAgentId && !agents) return out;
     if (agents) {
       // A parent named by id resolves to that agent's own label,
       // so nesting matches the rows the panel keys by label.

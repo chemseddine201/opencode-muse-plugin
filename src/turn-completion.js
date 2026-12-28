@@ -76,10 +76,41 @@ const RUNNING_STATES = new Set([
  * known=false when the shape is unrecognized (caller must not treat
  * that as "empty"). Never throws, never guesses a count.
  */
-export function subagentRunningState(json) {
+export function subagentRunningState(json, rootAgentId = null) {
   try {
     if (!json || typeof json !== "object") return { known: false, running: 0 };
     const r = json.result && typeof json.result === "object" ? json.result : json;
+    if (rootAgentId) {
+      // subagents.list is global: only this side chat's descendants
+      // count. A bare global count proves nothing about this turn.
+      const rows = [...(Array.isArray(r.active) ? r.active : []),
+        ...(Array.isArray(r.recent) ? r.recent : []),
+        ...(Array.isArray(json.agents) ? json.agents : [])];
+      if (!Array.isArray(r.active) && !Array.isArray(json.agents)) {
+        return { known: false, running: 0 };
+      }
+      const mine = new Set([rootAgentId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const a of rows) {
+          const id = a?.agent_id ?? a?.id;
+          const parent = a?.parent_agent_id ?? a?.parentAgentId;
+          if (id && parent && mine.has(parent) && !mine.has(id)) {
+            mine.add(id); grew = true;
+          }
+        }
+      }
+      let running = 0;
+      for (const a of rows) {
+        const id = a?.agent_id ?? a?.id;
+        if (!id || id === rootAgentId || !mine.has(id)) continue;
+        const status = String(a?.status ?? a?.state ?? a?.phase ?? "")
+          .trim().toLowerCase();
+        if (RUNNING_STATES.has(status)) running++;
+      }
+      return { known: true, running };
+    }
     const count = r.active_count ?? json.running ?? json.running_count
       ?? json.active_count ?? json.count;
     if (Number.isInteger(count) && count >= 0) {

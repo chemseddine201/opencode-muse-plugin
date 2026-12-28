@@ -46,6 +46,21 @@ test("subagentRunningState: count, array, empty, unknown shapes", () => {
     { known: false, running: 0 });
 });
 
+test("subagentRunningState scoped to a side-chat root ignores other chats", () => {
+  const list = { ok: true, result: { active_count: 3, active: [
+    { agent_id: "mine", parent_agent_id: "root-a", status: "running" },
+    { agent_id: "grandchild", parent_agent_id: "mine", status: "running" },
+    { agent_id: "theirs", parent_agent_id: "root-b", status: "running" },
+  ], recent: [
+    { agent_id: "done-mine", parent_agent_id: "root-a", status: "completed" },
+  ] } };
+  assert.deepEqual(subagentRunningState(list, "root-a"), { known: true, running: 2 });
+  assert.deepEqual(subagentRunningState(list, "root-c"), { known: true, running: 0 });
+  // A bare global count proves nothing about this chat.
+  assert.deepEqual(subagentRunningState({ running: 2 }, "root-a"),
+    { known: false, running: 0 });
+});
+
 test("collector: intermediate + long silence + running agents + final report", async () => {
   const started = Date.now();
   let finalWritten = false;
